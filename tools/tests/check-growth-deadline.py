@@ -30,6 +30,8 @@ import tempfile
 import time
 from types import SimpleNamespace
 
+from host_app import host_lvgl, stage_app
+
 CASES = ('bridge', 'error', 'adaptive-off')
 READY = {
     'online': True, 'webhooks': {'state': 'ready'}, 'idle_timeout': {'state': 'Idle'},
@@ -39,66 +41,6 @@ READY = {
     'mmu': {'action': 'Idle'},
 }
 ERROR = {**READY, 'print_stats': {'state': 'error', 'message': 'fixture prior job failed'}}
-
-
-def stage_app(work, base):
-    """Link the app into a private directory, with main.py logging into it."""
-    for item in base.iterdir():
-        if item.name != 'main.py':
-            (work / item.name).symlink_to(item)
-    text = (base / 'main.py').read_text()
-    (work / 'main.py').write_text(text.replace("'/tmp/kobra-ui.log'", repr(str(work / 'app.log'))))
-
-
-def host_lvgl(work):
-    """Import main.py against host LVGL with a memory framebuffer and a no-op pointer."""
-    os.environ.setdefault('KOBRA_DIM_AFTER', '900')
-    sys.path.insert(0, os.environ['KOBRA_HOST_LVGL'])
-    sys.path.insert(1, str(work))
-    import lvgl as lv
-
-    ffi, lib = lv.ffi, lv._lvgl
-    framebuffer = ffi.new('uint8_t[]', 800 * 480 * 4)
-
-    @ffi.callback('void (*)(lv_display_t*, lv_area_t*, uint8_t*)')
-    def flush(display, _area, _pixels):
-        lib.lv_display_flush_ready(display)
-
-    @ffi.callback('void (*)(lv_indev_t*, lv_indev_data_t*)')
-    def read(_indev, data):
-        data.point.x = data.point.y = 0
-        data.state = 0
-
-    def fbdev():
-        display = lv.display_create(800, 480)
-        lib.lv_display_set_color_format(display._pointer, 0x11)   # XRGB8888, as on the printer
-        display.set_buffers(framebuffer, None, 800 * 480 * 4, lv.DISPLAY_RENDER_MODE.FULL)
-        display.set_flush_cb(flush)
-        return display
-
-    def evdev(_kind, _path):
-        indev = lv.indev_create()
-        indev.set_type(lv.INDEV_TYPE.POINTER)
-        indev.set_read_cb(read)
-        return indev
-
-    lv.linux_fbdev_create = fbdev
-    lv.linux_fbdev_set_file = lambda *_: None
-    lv.display.set_rotation = lambda *_: None
-    lv.evdev_create = evdev
-    lv.evdev_grab_device = lambda *_: None
-    lv.evdev_set_calibration = lambda *_: None
-    host_lvgl.keep = (framebuffer, flush, read)
-
-    import moon
-    import main
-    main.HERE = moon.GCODES = str(work)
-    main.App.reset_touch_axes = staticmethod(lambda: None)
-    main.App.backlight = lambda *_: None
-    main.App.reboot = lambda *_args, **_kwargs: None
-    main.App.to_stock = lambda *_args, **_kwargs: None
-    main.App.keep_stock_paused = lambda *_: None
-    return main, moon, lv
 
 
 def fake_kms(work, physical_boot):

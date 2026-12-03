@@ -233,9 +233,15 @@ class _Buffer:
                                      alpha[i - width] >= 40 or alpha[i + width] >= 40):
                     self.view[i * 4:i * 4 + 4] = rim
 
-    def load_patch(self, path, size, width, height, inflater):
+    def load_patch(self, path, size, width, height, inflater, *, bare=False):
         _read_into(path, inflater.encoded, size)
-        inflater.decode(size, self, width * height * 4)
+        pixels = width * height
+        inflater.decode(size, self, pixels * 4)
+        if bare:
+            # Keep the strand patch's coverage and darken the empty tube.
+            self.view[0:pixels * 4:4] = b'\x20' * pixels
+            self.view[1:pixels * 4:4] = b'\x1b' * pixels
+            self.view[2:pixels * 4:4] = b'\x16' * pixels
         self.describe(width, height, width * 4)
 
     def expand_alpha(self, inflater, size, alpha, pixels):
@@ -849,7 +855,8 @@ class Hero3D:
                 and (frame, light, cached is not None) == (self.frame, self.variant, self.from_cache)):
             return True
         bank = 1 - self.bank
-        layers = a.frames[frame][1][light] if self.color is not None else (None, None)
+        patch, mask = a.frames[frame][1][light]
+        layers = (patch, mask if self.color is not None else None)
         if cached is not None:
             path, size = cached
             try:
@@ -868,7 +875,7 @@ class Hero3D:
                             dark_color = self.color if dark_tube(self.color) else None
                             layer.load_alpha(path, size, w, h, self.inflater, self.mask_alpha, dark_color)
                         else:
-                            layer.load_patch(path, size, w, h, self.inflater)
+                            layer.load_patch(path, size, w, h, self.inflater, bare=self.color is None)
         except (OSError, ValueError, zlib.error) as exc:
             self._fail(exc)
             return False

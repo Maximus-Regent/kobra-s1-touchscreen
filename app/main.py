@@ -47,7 +47,7 @@ except (ImportError, OSError) as exc:
     import lvgl as lv  # noqa: E402
 else:
     tuned_error = None
-from moon import Moon, filament_allowed, file_revision, loaded_gate, parse_hex, paused_runout  # noqa: E402
+from moon import Moon, filament_allowed, file_revision, gate_has_spool, loaded_gate, parse_hex, paused_runout  # noqa: E402
 from filament_color import colors_match
 from boot_handoff import BOOT_VIEW, BootFrame, BootOwnershipError, BootReveal, waiting_for_printer  # noqa: E402
 from boot_handoff import native_image, wait_hero, wait_status
@@ -1417,6 +1417,7 @@ class App:
         self.err_seen = None       # print_seq whose print error was dismissed
         self.paused_by_user = False
         self.heat_progress = {}
+        self.heating_heater = None
         self.load_progress = 0.0, None
         self.last_print = None     # {'file','result','duration','progress'}
         self.cur = {}              # live info about the running print
@@ -1434,6 +1435,7 @@ class App:
         self.attn = None
         self.targets = {}          # heater -> (target, monotonic) sent but not yet reported
         self.pending = None
+        self.resume_warning = None  # (slot, needs a fresh Loaded transition)
         self.toast_obj = None
         self.toast_key = None
         self.toast_modal = False
@@ -2041,11 +2043,15 @@ class App:
                 self.print_seq += 1
                 self.browse = False
                 self.cur = {'file': fn}
+                self.resume_warning = None
+            if self.resume_warning is not None:
+                self.update_resume_warning(st)
             self.cur['progress'] = self.progress()
             self.cur['duration'] = num(pst.get('print_duration'))
             return 'browse' if self.browse else 'print'
         if self.in_print:   # the print just ended
             self.in_print = False
+            self.resume_warning = None
             res = ps if ps in ('complete', 'cancelled', 'error') else (
                 'complete' if self.cur.get('progress', 0) >= .995 else 'cancelled')
             self.last_print = dict(self.cur, result=res, end=time.time())
@@ -2077,6 +2083,9 @@ class App:
             self.pending = None
             if k == 'pause' and done:
                 self.paused_by_user = True
+            if done and p.get('resume_warning') is not None and p['override_file'] == self.cur_file():
+                self.resume_warning = p['resume_warning']
+                self.update_resume_warning(self.st())
             if k == 'start':
                 self.started_file = None
             if late and not done and not failed:
@@ -2088,6 +2097,18 @@ class App:
             return None
         return k
 
+    def update_resume_warning(self, state):
+        if state.get('stale'):
+            return
+        slot, waiting_for_unload = self.resume_warning
+        mmu = state.get('mmu') or EMPTY
+        filament = str(mmu.get('filament', '')).casefold()
+        if filament == 'unloaded' or (filament == 'loaded' and mmu.get('gate') != slot):
+            self.resume_warning = slot, False
+        elif loaded_gate(mmu) == slot and not self.moon.filament_moving(state):
+            if not waiting_for_unload or self.moon.runout_status(state)[2]:
+                self.resume_warning = None
+
     def act(self, kind, *, runout_hold=None, **kw):
         if DEBUG:
             log.info('dbg act %s', kind)
@@ -2098,9 +2119,17 @@ class App:
                     (kind == 'resume' and (state != 'paused' or self.moon.busy.get('filament') or
                                            not self.moon.resume_allowed(self.st(), runout_hold=runout_hold)))):
                 return
+        self.pending = {'kind': kind, 't': time.monotonic()}
         if kind == 'resume' and runout_hold is not None:
             kw['runout_hold'] = runout_hold
-        self.pending = {'kind': kind, 't': time.monotonic()}
+            state = self.st()
+            _, slot, recovered = self.moon.runout_status(state)
+            if slot is not None and not recovered:
+                mmu = state.get('mmu') or EMPTY
+                # Inserting a spool can reveal a stale Loaded reading from before the runout.
+                waiting_for_unload = mmu.get('gate') == slot and str(mmu.get('filament', '')).casefold() == 'loaded'
+                self.pending['resume_warning'] = slot, waiting_for_unload
+                self.pending['override_file'] = self.cur_file()
         if kind == 'start':
             self.update_priority(command_pending=True)
         self.moon.send(kind, **kw)
@@ -3509,9 +3538,10 @@ class App:
         elif present:
             spool(o, 12, (ch - 40) // 2, 40, gate['c'], surface=S, pressed=S2)
             name = color_name(gate['c']) if not gate.get('color_missing') else 'Unknown'
-            # Keep the colour name and a readable label even on narrow tiles.
-            title = name if on else gate['mat']
-            detail, fg = ('Loaded', ring or SILVER) if on else (name, TX2)
+            title, detail, fg = gate['mat'], name, TX2
+            if on:
+                top -= lh('caption') // 2
+                text(o, 'Loaded', 64, top + lh('body_s') + lh('caption'), 'caption', ring or SILVER, width=sw - 76)
         else:
             spool(o, 12, (ch - 40) // 2, 40, 0, empty=True)
             title, detail, fg = 'Empty', 'Slot %d' % (i + 1), TX3
@@ -3672,8 +3702,6 @@ class App:
                         return 'heating', max(0, current), round(100 * max(0, min(1, current / target))), None
                     # The heating face also covers the preparation phase before the first target.
                     return 'heating', max(0, round(self.heater('extruder')[0])), 0, None
-            if face[0] == 'printing':
-                return (*face[:3], accent(self._feed_color()))
             return face
 
         self.mount_home_hero(self.current, face_status)
@@ -3743,7 +3771,7 @@ class App:
             fn = self.cur_file() if printing else last
             metadata = self.meta(fn) if fn else None
             paused = ps == 'paused'
-            color = HEAT if face[0] == 'heating' else accent(self._feed_color()) if printing else SILVER
+            color = HEAT if heating and self.heating_step() else SILVER
             key = (fn, metadata, thumbnail_key(metadata), printing, starting, bool(hist), paused, color,
                    self.moon.files_ready)
             changed = card.update(key, draw_card, fn, metadata, printing, starting, bool(hist), paused, color,
@@ -5101,11 +5129,20 @@ class App:
         return (temp - origin) / (target - origin) if target > origin else 1
 
     def heating_step(self):
-        for obj, name in (('heater_bed', 'bed'), ('extruder', 'nozzle')):
-            temp, target = self.heater(obj)
-            if target and temp < target - 3:
-                return name, round(temp), round(target)
-        return None
+        bed, bed_target = self.heater('heater_bed')
+        nozzle, nozzle_target = self.heater('extruder')
+        bed_gap = bed_target - bed if bed_target > 0 else 0
+        nozzle_gap = nozzle_target - nozzle if nozzle_target > 0 else 0
+        if max(bed_gap, nozzle_gap) <= 3:
+            self.heating_heater = None
+            return None
+        heater = 'bed' if bed_gap >= nozzle_gap else 'nozzle'
+        if min(bed_gap, nozzle_gap) > 3 and 0 < abs(bed_gap - nozzle_gap) < 3:
+            heater = self.heating_heater or heater
+        self.heating_heater = heater
+        if heater == 'bed':
+            return heater, round(bed), round(bed_target)
+        return heater, round(nozzle), round(nozzle_target)
 
     def update_starting_button(self, button):
         heat = self.heating_step()
@@ -5162,6 +5199,7 @@ class App:
         pause_sub.add_flag(lv.OBJ_FLAG.HIDDEN)
         text(self.scr, 'FILAMENT', 528, BODY_Y, 'label', TX3, ls=1)
         filament = Region(self.scr, 528, BODY_Y + lh('label') + 12, 256, 78)
+        filament_warning = text(self.scr, '', 528, 184, 'caption', WARN, width=256)
         lay = text(self.scr, '', FX, 304, 'body', TX2, width=400)
         pct = text(self.scr, '', W - M - 200, 304, 'body_s', TX, width=200, align='right')
         fill, move_bar = bar(self.scr, FX, 340, FW, 16, SILVER)
@@ -5182,7 +5220,7 @@ class App:
             fc = self._feed_color()
             starting, heating = self.print_phase()
             warming = bool(starting and heating)
-            acc = WARN if now_paused else HEAT if warming else accent(fc)
+            acc = WARN if now_paused else HEAT if warming else SILVER
             g, slots = self.active_gate(), self.gates()
             slot = slots[g] if g is not None and g < len(slots) and slots[g]['ok'] else None
             changed = title.update((fn, now_paused, acc), self.print_title, fn, now_paused, acc)
@@ -5196,20 +5234,22 @@ class App:
                 for part in fill.parts:
                     set_fill(part, acc)
                 color = acc
-            runout, runout_slot, recovered = self.moon.runout_status(self.st())
-            needs_spool = runout and not recovered
+            state = self.st()
+            runout, runout_slot, recovered = self.moon.runout_status(state)
+            moving = paused and self.moon.filament_moving(state)
+            needs_spool = runout and (moving or not recovered)
+            replacement = needs_spool and not moving and gate_has_spool(state.get('mmu') or EMPTY, runout_slot)
             phase = 'Heating' if warming else 'Preparing' if starting else ''
-            changed = filament.update((g, slot, fc, now_paused, needs_spool, runout_slot, phase), self.print_filament,
-                                      g, slot, fc, now_paused, needs_spool, runout_slot, phase) or changed
-            moving = paused and self.moon.filament_moving(self.st())
+            args = g, slot, fc, now_paused, needs_spool, runout_slot, phase, replacement, runout and moving
+            changed = filament.update(args, self.print_filament, *args) or changed
             lock = ('load a spool first' if runout_slot is not None else 'check the ACE slot') if needs_spool else None
             if moving:
                 lock = 'filament moving'
             runout_hold = self.moon.runout_token if needs_spool and not moving else None
-            args = pk, paused, lock, runout_slot, runout_hold
+            args = pk, paused, lock, runout_slot, runout_hold, replacement
             changed = primary.update(args, self.print_primary, *args) or changed
-            changed = feed.update((g, fc, needs_spool, runout_slot), self.print_feed_button,
-                                  g, fc, needs_spool, runout_slot) or changed
+            args = g, fc, needs_spool, runout_slot, replacement, runout and moving
+            changed = feed.update(args, self.print_feed_button, *args) or changed
             changed = stop.update(pk == 'cancel', self.print_stop, pk == 'cancel') or changed
             return changed
 
@@ -5237,8 +5277,12 @@ class App:
                 if paused:
                     reason = self.pause_reason().replace("'", '\u2019')
                     runout, slot, recovered = self.moon.runout_status(st)
-                    if recovered:
+                    if runout and self.moon.filament_moving(st):
+                        reason = 'Filament moving. Wait for the ACE to finish.'
+                    elif recovered:
                         reason = 'Slot %d loaded. Tap Resume.' % (slot + 1)
+                    elif runout and gate_has_spool(st.get('mmu') or EMPTY, slot):
+                        reason = 'New spool found in slot %d.\nTap Filament, then Load.' % (slot + 1)
                     elif runout:
                         first = 'Slot %d ran out of filament.' % (slot + 1) if slot is not None else 'The filament ran out.'
                         reason = first + '\nLoad a new spool on the Filament screen,\nthen tap Resume.'
@@ -5259,6 +5303,8 @@ class App:
                     self.cache['print_heating'] = warm
                     run_sub.set_style_text_color(lv_color(HEAT if warm else TX2), 0)
                 self.setx('run_sub', run_sub, sub)
+            warning = self.resume_warning
+            self.setx('filament_warning', filament_warning, 'Slot %d still empty' % (warning[0] + 1) if warning else '')
             if tl_:
                 pair = self.cache.get('layers')
                 if not isinstance(pair, tuple) or pair[0] != cl or pair[1] != tl_:
@@ -5293,11 +5339,18 @@ class App:
         x = 132 - FX
         name_text(parent, short_name(fn), x, 0, 'label', 480 - x, 1, TX2)
 
-    def print_filament(self, parent, gate, slot, color, paused, runout, empty_slot, phase):
+    def print_filament(self, parent, gate, slot, color, paused, runout, empty_slot, phase, replacement, moving):
         if runout:
             box(parent, 0, 0, 56, 56, r=CIRCLE, border=WARN, bw=3)
             caption = 'Slot %d · ran out' % (empty_slot + 1) if empty_slot is not None else 'Load a new spool'
-            text(parent, 'Out of filament', 72, 2, 'body_s', width=184)
+            title = 'Out of filament'
+            if moving:
+                title = 'ACE busy'
+                caption = 'Slot %d' % (empty_slot + 1) if empty_slot is not None else 'ACE Pro'
+            elif replacement:
+                title = 'Spool present'
+                caption = 'Slot %d · not loaded' % (empty_slot + 1)
+            text(parent, title, 72, 2, 'body_s', width=184)
             text(parent, caption, 72, 2 + lh('title'), 'caption', WARN)
         elif slot:
             spool(parent, 0, 0, 56, slot['c'])
@@ -5316,17 +5369,20 @@ class App:
             text(parent, color_name(color), 72, 2, 'title', width=184)
             text(parent, 'waiting for the ACE', 72, 2 + lh('title'), 'caption', TX2, width=184)
 
-    def print_primary(self, parent, kind, paused, lock, runout_slot, runout_hold):
+    def print_primary(self, parent, kind, paused, lock, runout_slot, runout_hold, replacement):
         if kind in PENDING_LABELS:
             button(parent, 0, 0, 240, ACT_H, PENDING_LABELS[kind], 'busy')
         elif paused and runout_hold is not None:
-            warning = ('Slot %d · feed unverified' % (runout_slot + 1)
-                       if runout_slot is not None else 'No filament detected')
-            resume = button(parent, 0, 0, 240, ACT_H, 'Resume', 'dim', t='label',
-                            sub=warning + '\nHold to resume anyway', sub_color=WARN,
-                            hold_tip='Load a spool first\nHold to resume anyway',
+            warning = 'No filament detected'
+            if runout_slot is not None:
+                warning = ('Slot %d needs loading' if replacement else 'Slot %d is empty') % (runout_slot + 1)
+            tip = 'Tap Filament, then Load' if replacement else 'Load a spool first'
+            resume = button(parent, 0, 0, 240, ACT_H, 'Resume', 'dim',
+                            sub=warning + ' ·\nhold to resume anyway', sub_color=WARN,
+                            hold_tip=tip + '\nHold to resume anyway',
                             on_hold=lambda: self.act('resume', what='Resume', runout_hold=runout_hold))
             resume.set_style_pad_bottom(6, 0)
+            resume.title.set_style_text_color(lv_color(TX2), 0)
             resume.subtitle.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
         elif paused and lock:
             button(parent, 0, 0, 240, ACT_H, 'Resume', 'dim', 'play', sub=lock)
@@ -5335,17 +5391,23 @@ class App:
         else:
             button(parent, 0, 0, 240, ACT_H, 'Pause', 'pri', 'pause', cb=lambda: self.act('pause', what='Pause'))
 
-    def print_feed_button(self, parent, gate, color, runout, empty_slot):
+    def print_feed_button(self, parent, gate, color, runout, empty_slot, replacement, moving):
         caption = 'Slot %d' % (gate + 1) if gate is not None else 'ACE Pro'
         if runout:
-            caption = 'Slot %d · ran out' % (empty_slot + 1) if empty_slot is not None else 'Spool ran out'
+            if moving:
+                caption = 'Slot %d' % (empty_slot + 1) if empty_slot is not None else 'ACE Pro'
+            elif empty_slot is not None:
+                caption = ('Slot %d · load spool' if replacement else 'Slot %d · ran out') % (empty_slot + 1)
+            else:
+                caption = 'Spool ran out'
         elif color is not None:
             detail = caption + ' · ' + color_name(color)
             if measure(detail, 'caption') <= 176 - 24 - 28 - 12:
                 caption = detail
         glyph = None if runout else (lambda o, x, y: spool(o, x, y, 28, color, surface=S)) if color is not None else 'spool'
-        button(parent, 0, 0, 176, ACT_H, 'Filament', 'pri' if runout else 'n', glyph, sub=caption,
-               sub_color=mix(ONPRI, WARN, .43) if runout else None,
+        prominent = runout and not moving
+        button(parent, 0, 0, 176, ACT_H, 'Filament', 'pri' if prominent else 'n', glyph, sub=caption,
+               sub_color=mix(ONPRI, WARN, .43) if prominent else None,
                cb=lambda: (setattr(self, 'browse', True), self.nav('filament')))
 
     def print_stop(self, parent, stopping):

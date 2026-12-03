@@ -46,6 +46,7 @@ same LVGL commit and `lv_conf.h`. Point `KOBRA_HOST_LVGL` at the directory that 
 
 ```sh
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-growth-deadline.py all
+KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-runout-resume.py
 ```
 
 ### Screenshot matrix
