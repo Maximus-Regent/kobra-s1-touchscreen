@@ -19,9 +19,9 @@ KS1 firmware `2.7.0.9` and `2.7.2.7`.
 | | |
 |---|---|
 | Release | **Unreleased** (latest tag: `v0.9.0-rc1`) |
-| Integration layer | `L17.1-touch-grab` (frozen) |
-| Layer manifest SHA-256 | `3f574e45d9b96ce17914ed4416f6860382646f8c9751fa81727f459d8b12009b` |
-| `main.py` SHA-256 | `36677d99ae43bf8d08b2715639f6309653943c79c62a46cca3f6d2c390f2ab8b` |
+| Integration layer | `L17.1-UX1` (frozen) |
+| Layer manifest SHA-256 | `a330c8f60970dd1b7d24e1f1f5bf3ef91e229edd8dcea5ec765f9db254dfb04f` |
+| `main.py` SHA-256 | `71565f9eca36e8606b8237b5060d67892b27658816bee6d3b06c07ef92bea9bf` |
 | Repo manifest | [`app/SHA256SUMS`](../app/SHA256SUMS) (verify with `scripts/verify.sh`) |
 
 The runtime files in `app/` are byte-identical to the frozen layer. Build-time sources move to `native/`,
@@ -64,4 +64,5 @@ host, and, where noted in the [changelog](../CHANGELOG.md), checked on the panel
 | L15 | Memory budget review | `910b1ffad784` |
 | L16 | PrintMode RICH/LEAN | `d4b201a67441` |
 | L17 | Adaptive RICH memory and the adaptive tint worker | `6edb5a89c2a6` |
-| **L17.1** | **PID-tagged log marker after a successful touchscreen grab** | **`3f574e45d9b9`** |
+| L17.1 | PID-tagged log marker after a successful touchscreen grab | `3f574e45d9b9` |
+| **L17.1-UX1** | **Runout recovery, colour matching and walkthrough fixes** | **`a330c8f60970`** |

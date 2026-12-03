@@ -159,7 +159,7 @@ The app is a display and touch client. It never changes the printer's firmware o
 
 ## Status
 
-**Release candidate.** The current app tree is built from the frozen *L17.1-touch-grab* integration layer.
+**Release candidate.** See [Versions and provenance](docs/VERSIONS.md) for the current integration checkpoint.
 The latest tagged release is **v0.9.0-rc1**.
 
 Open before 1.0. The full list is in [docs/RUNBOOK.md#open-items](docs/RUNBOOK.md#open-items):

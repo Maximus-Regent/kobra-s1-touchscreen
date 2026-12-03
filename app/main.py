@@ -47,12 +47,12 @@ except (ImportError, OSError) as exc:
     import lvgl as lv  # noqa: E402
 else:
     tuned_error = None
-from moon import Moon, file_revision, parse_hex  # noqa: E402
+from moon import Moon, filament_allowed, file_revision, parse_hex, paused_runout  # noqa: E402
+from filament_color import colors_match
 from boot_handoff import BOOT_VIEW, BootFrame, BootOwnershipError, BootReveal, waiting_for_printer  # noqa: E402
 from boot_handoff import native_image, wait_hero, wait_status
 from hero_layout import HOME_HERO_RECT
-from waiting_art import BODY_BASELINE, COPY as WAIT_COPY, STATUS_X, STATUS_Y, STATUS_W, STATUS_H
-from waiting_art import TITLE_BASELINE, TITLE_X
+from waiting_art import STATUS_X, STATUS_W
 from heap_trim import HeapTrim  # noqa: E402
 from fbdev_180 import DisplayPipeline
 from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SNAPSHOT_LIMIT, available_kib
@@ -344,6 +344,18 @@ def mat_key(m):
 def mat_ok(want, have):
     w, h = mat_key(want), mat_key(have)
     return not w or w == '?' or w == h or w.startswith(h) or h.startswith(w)
+
+
+def slot_match(want, color, gate):
+    if not gate or not gate['ok']:
+        return 'empty'
+    if not mat_ok(want, gate['mat']):
+        return 'mismatch'
+    if mat_key(want) in ('', '?') or mat_key(gate['mat']) in ('', '?'):
+        return 'unknown_material'
+    if color is None or gate.get('color_missing'):
+        return 'unknown_color'
+    return 'match' if colors_match(color, gate['c']) else 'different_color'
 
 
 def clock(t=None):
@@ -782,32 +794,37 @@ def warm_hero_font():
 
 ERROR_COPY = (
     (r'must home axis first', 'Home the printer first', 'Open Controls, then tap Home all before moving the axes.'),
-    (r'not heating at expected rate', "The nozzle didn't heat up as expected", 'Check the heater cable and the nozzle sock.'),
-    (r'timer too close', "The printer's controller stopped", 'The printer was too busy. Restart the firmware to continue.'),
+    (r'heater[_ ]bed.*not heating at expected rate', 'The bed didn’t heat up as expected', 'Check the bed heater connection.'),
+    (r'not heating at expected rate', 'The nozzle didn’t heat up as expected', 'Check the heater cable and the nozzle sock.'),
+    (r'timer too close', 'The printer’s controller stopped', 'The printer was too busy. Restart the firmware to continue.'),
     (r'move out of range', 'The move is outside the print area', 'Check the model position and printer settings in your slicer.'),
+    (r'extrude below minimum temp|extruder.*too cold', 'The nozzle is too cold', 'Let the nozzle reach temperature before feeding filament.'),
+    (r'no trigger on .* after full movement|endstop .*still triggered|homing failed', 'Homing didn’t finish',
+     'Clear anything blocking the printer’s travel, then try Home all again.'),
+    (r'extrude only move too long', 'The filament move was too long', 'Check the filament feed path before trying again.'),
     (r'adc out of range', 'A temperature sensor stopped responding', 'Check the heater and temperature sensor connections.'),
     (r'lost communication with mcu', 'The printer lost its controller connection', 'Check the controller connection and restart the firmware.'),
+    (r'filament didn.t reach the toolhead', 'Filament didn’t reach the toolhead', 'Check that the spool turns freely and the filament feeds into the ACE.'),
+    (r'slot \d+ is still in the toolhead', 'Filament is still in the toolhead', 'Check the spool and filament path before trying Unload again.'),
+    (r'ace didn.t take the slot choice', 'The ACE couldn’t set the slots', 'Open the file again and check the selected slots before starting.'),
+    (r'ace didn.t (?:start|stop) drying', 'The dryer didn’t respond', 'Check the current dryer status on the Filament screen.'),
+    (r'printer is busy|another job is being prepared', 'The printer is busy', 'Wait for the current job to appear, then check its status before starting another.'),
+    (r'device\s+chamber_light\s+not found', 'The chamber light is unavailable', 'Check the chamber light settings in the printer service.'),
+    (r'filament controls are locked', 'Filament controls are locked', 'Wait for the print to finish or pause for a filament runout.'),
     (r'(?:\bace\b.*(?:timed?\s*out|timeout)|(?:timed?\s*out|timeout).*\bace\b)',
-     'The ACE did not respond in time', 'Check the ACE connection and try again.'),
+     'The ACE didn’t respond in time', 'Check the ACE connection and try again.'),
+    (r'no answer from the printer|connection refused|timed out|timeout', 'The printer service didn’t respond',
+     'Wait a moment for the connection to recover, then check the printer’s status.'),
 )
-COORDINATES = re.compile(r'(?:[+-]?\d+\.\d{3}\s+)+[+-]?\d+\.\d{3}\s+\[[^\]]*\]')
-APP_LOG = '/tmp/kobra-ui.log'
 
 
-def error_copy(raw, default_title, default_body):
+def error_copy(raw, default_title, default_body, *, jog=False):
+    if jog and 'move out of range' in raw.lower():
+        return ('That move would go past the printer’s limits', 'Home the printer or try a smaller step.')
     for pattern, title, body in ERROR_COPY:
         if re.search(pattern, raw, re.I | re.S):
             return title, body
     return default_title, default_body
-
-
-def error_details(p, message, x, y, width):
-    raw = ' '.join(COORDINATES.sub('', message).split()).rstrip(' :')
-    box(p, x, y, width, HAIR, bg=S2)
-    technical = wrap(p, raw, x, y + 8, 'caption', TX3, width, 3)
-    end = technical.get_y() + technical.get_height() + 4
-    text(p, 'Log · ' + APP_LOG, x, end, 'caption', TX3, width=width)
-    return end + lh('caption')
 
 
 def text(p, s, x, y, size='caption', weight=None, color=TX, width=None, align=None, ls=None, lines=1, face=None):
@@ -898,7 +915,7 @@ def outline_flash(o):
     return start
 
 
-def hold(o, cb, w, h, secs=HOLD_SECONDS, color=BAD, pad_left=0):
+def hold(o, cb, w, h, secs=HOLD_SECONDS, color=BAD, pad_left=0, hint=None):
     """Press-and-hold: lifting early or sliding off cancels immediately."""
     o.add_flag(lv.OBJ_FLAG.CLICKABLE)
     o.remove_flag(lv.OBJ_FLAG.PRESS_LOCK)
@@ -953,6 +970,11 @@ def hold(o, cb, w, h, secs=HOLD_SECONDS, color=BAD, pad_left=0):
             armed = True
             MOTION.start(underline, draw, (secs, None), done=complete)
 
+    def released(e):
+        if armed and hint is not None and not GUARD[0](True):
+            hint()
+        up(e)
+
     def pressing(e):
         if armed and GUARD[0](True):
             up(e)
@@ -963,7 +985,8 @@ def hold(o, cb, w, h, secs=HOLD_SECONDS, color=BAD, pad_left=0):
 
     widget_event(o, down, lv.EVENT_CODE.PRESSED)
     widget_event(o, pressing, lv.EVENT_CODE.PRESSING)
-    for event in (lv.EVENT_CODE.RELEASED, lv.EVENT_CODE.PRESS_LOST, lv.EVENT_CODE.INDEV_RESET):
+    widget_event(o, released, lv.EVENT_CODE.RELEASED)
+    for event in (lv.EVENT_CODE.PRESS_LOST, lv.EVENT_CODE.INDEV_RESET):
         widget_event(o, up, event)
     widget_event(o, disarm, lv.EVENT_CODE.DELETE)
     return o
@@ -997,6 +1020,7 @@ def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=N
             icon(o, ic, 0, 0, icon_size, fg)
         else:
             ic(o, 0, 0)
+    glyph = o.get_child(0) if on_hold and sub and ic is not None and kind != 'busy' else None
     col = box(o, 0, 0, 10, 10)
     col.set_size(lv.SIZE_CONTENT, lv.SIZE_CONTENT)
     col.set_flex_flow(lv.FLEX_FLOW.COLUMN)
@@ -1030,7 +1054,23 @@ def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=N
     if cb:
         tap(o, cb, pressed)
     if on_hold:
-        hold(o, on_hold, w, h, color=BAD if kind == 'dng' else TX, pad_left=12)
+        hide_glyph = glyph is not None and measure('Hold to confirm', 'caption') > w - 36 - icon_size
+
+        def restore_subtitle():
+            o.subtitle.set_text(sub)
+            if hide_glyph:
+                glyph.remove_flag(lv.OBJ_FLAG.HIDDEN)
+                col.set_flex_align(lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START, lv.FLEX_ALIGN.START)
+
+        def hold_hint():
+            o.subtitle.set_text('Hold to confirm')
+            if hide_glyph:
+                glyph.add_flag(lv.OBJ_FLAG.HIDDEN)
+                col.set_flex_align(lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
+            MOTION.start(o.subtitle, lambda _: False, (3, None), done=restore_subtitle)
+
+        hold(o, on_hold, w, h, color=BAD if kind == 'dng' else TX, pad_left=12,
+             hint=hold_hint if sub else None)
     return o
 
 
@@ -1330,6 +1370,7 @@ class App:
         self.print_seq = 0         # bumps each time a print starts (seen by us)
         self.done_seen = 0         # print_seq whose Done screen was dismissed
         self.err_seen = None       # print_seq whose print error was dismissed
+        self.paused_by_user = False
         self.heat_progress = {}
         self.load_progress = 0.0, None
         self.last_print = None     # {'file','result','duration','progress'}
@@ -1512,7 +1553,8 @@ class App:
             for i in range(n):
                 try:
                     c = parse_hex(colors[i])
-                    out.append({'c': c if c is not None else 0x5c626b, 'mat': materials[i] or '?',
+                    out.append({'c': c if c is not None else 0x5c626b, 'color_missing': c is None,
+                                'mat': materials[i] or '?',
                                 'ok': states[i] not in (0, None, -1)})
                 except (TypeError, IndexError, KeyError):
                     out.append({'c': 0x5c626b, 'mat': '?', 'ok': False})
@@ -1776,6 +1818,8 @@ class App:
             return 'error'
         ps = self.pstate()
         pst = st.get('print_stats') or {}
+        if ps != 'paused':
+            self.paused_by_user = False
         if ps in ACTIVE:
             fn = self.cur_file()
             if not self.in_print or self.cur.get('file') != fn:   # a new print began (panel, slicer, anywhere)
@@ -1817,6 +1861,8 @@ class App:
         late = time.monotonic() >= p['t'] + (100 if k == 'start' else 40)
         if done or failed or late:
             self.pending = None
+            if k == 'pause' and done:
+                self.paused_by_user = True
             if k == 'start':
                 self.started_file = None
             if late and not done and not failed:
@@ -1834,7 +1880,8 @@ class App:
         if kind in PENDING_LABELS:
             state = self.pstate()
             if (state not in ACTIVE or self.pending_kind() == kind or
-                    (kind == 'pause' and state != 'printing') or (kind == 'resume' and state != 'paused')):
+                    (kind == 'pause' and state != 'printing') or
+                    (kind == 'resume' and (state != 'paused' or self.moon.busy.get('filament')))):
                 return
         self.pending = {'kind': kind, 't': time.monotonic()}
         if kind == 'start':
@@ -1846,10 +1893,6 @@ class App:
         now = time.monotonic()
         off, su = self.moon.offline_since, self.startup_since
         return (off is not None and now >= off + 45) or (su is not None and now >= su + 90)
-
-    def signal_word(self):
-        sig = self.moon.net.get('signal')
-        return '' if sig is None else ('strong' if sig > -60 else 'ok' if sig > -72 else 'weak')
 
     def booting(self):
         st = self.st()
@@ -2561,6 +2604,8 @@ class App:
             elif msg:
                 browse = self.view[0] == 'browse'
                 x = (248 if self.view[1] == 'start' else 120) if browse else 152
+                if self.view == BROWSE_VIEWS['filament'] and paused_runout(self.st())[0]:
+                    x = 352  # Leave Back to print available after the replacement spool loads.
                 w = 656 - x
                 t = box(lv.layer_top(), x, 8, w, 48, bg=S3, r=R_CTL)
                 icon(t, IC['info'], 12, 12, 24, TX2)
@@ -2571,16 +2616,14 @@ class App:
             MOTION.request_frame()
 
     def error_card(self, msg):
-        """Map the reported reason to a headline and plain sentence, followed by the original reason."""
+        """Map the logged command error to owner-facing guidance."""
         msg = msg.replace("'", '’')
         if ' didn’t work: ' in msg:
-            title, body = msg.split(': ', 1)
-        elif '. ' in msg.strip().rstrip('.'):
-            title, body = msg.split('. ', 1)
+            title, raw = msg.split(': ', 1)
+            title, body = error_copy(raw, title, 'Check the printer’s status before trying this action again.',
+                                     jog=title == 'Move didn’t work')
         else:
-            title, body = msg, ''
-        raw = body or msg
-        title, body = error_copy(raw, title.rstrip('.'), 'Try again when the printer is ready.')
+            title, _, body = msg.partition('. ')
         precondition = title == 'Home the printer first'
         if precondition and self.view == ('browse', 'controls') and self.ctl_tab == 'move':
             body = 'Tap Home all, then try the move again.'
@@ -2591,10 +2634,9 @@ class App:
         icon(c, 'info' if precondition else 'warn', 24, 24, IC_L, TX2 if precondition else BAD)
         tl = wrap(c, title, 24 + IC_L + 12, 20, 'headline', TX, cw - 48 - IC_L - 12, 2)
         y = max(24 + IC_L, tl.get_y() + tl.get_height()) + 12
-        bl = wrap(c, body, 24, y, 'body', TX2, cw - 48, 3)
-        y = bl.get_y() + bl.get_height()
-        if not precondition:
-            y = error_details(c, raw, 24, y + 12, cw - 48)
+        if body:
+            bl = wrap(c, body, 24, y, 'body', TX2, cw - 48, 3)
+            y = bl.get_y() + bl.get_height()
         button(c, 24, y + 16, cw - 48, 64, 'OK', 'pri', cb=self.dismiss_toast)
         ch = y + 16 + 64 + 24
         c.set_height(ch)
@@ -2702,16 +2744,17 @@ class App:
             left(cx, TOP_Y)
             cx += 120 + 16
         if title:
-            tl_ = text(parent, title, cx, baseline(40, 'title'), 'title')
             if status:
-                tl_.update_layout()
-                sx = cx + tl_.get_width() + 16
-                dot = box(parent, sx, cy - 5, 10, 10, bg=status[1], r=CIRCLE)
-                label = text(parent, status[0], sx + 18, baseline(40, 'body_s'), 'body_s', TX, width=150)
+                text(parent, title, cx, baseline(27, 'title'), 'title')
+                dot = box(parent, cx, 40, 10, 10, bg=status[1], r=CIRCLE)
+                label = text(parent, status[0], cx + 18, baseline(53, 'caption'), 'caption', TX, width=206)
                 status_refs = dot, label
-        sun = None
+            else:
+                text(parent, title, cx, baseline(40, 'title'), 'title')
+        light_label = sun = None
         if not offline:
-            _, sun = pill(parent, rx, TOP_Y, 112, 'Light', 'sun', cb=self.toggle_light, on=bool(self.moon.light))
+            light, sun = pill(parent, rx - 12, TOP_Y, 124, 'Light', 'sun', cb=self.toggle_light)
+            light_label = light.get_child(1)
         clock_right = rx - 16
         tl = None if offline else text(parent, '', clock_right - 112, baseline(40, 'body'), 'body', TX2,
                                        width=112, align='right')
@@ -2725,7 +2768,7 @@ class App:
         def u():
             st = self.moon.last_online if offline else self.st()
             if tl is not None:
-                self.setx('tb_t', tl, 'reconnecting' if st.get('stale') else clock())
+                self.setx('tb_t', tl, 'Retrying…' if st.get('stale') else clock())
             for key, label, obj in (('tb_n', nl, 'extruder'), ('tb_b', bl, 'heater_bed')):
                 temp = (st.get(obj) or {}).get('temperature')
                 self.setx(key, label, '' if temp is None else '%d°' % round(num(temp)))
@@ -2733,6 +2776,7 @@ class App:
             if sun is not None and self.cache.get('tb_l') != on:
                 self.cache['tb_l'] = on
                 recolor(sun, LIGHT if on else TX)
+                light_label.set_text('Light on' if on else 'Light off')
                 self.current.snapshot_revision += 1
         u()
         self.upd.append(u)
@@ -2760,7 +2804,7 @@ class App:
 
         def refresh():
             gates = self.gates()
-            active, printing = self.active_gate(), self.printing()
+            active, printing = self.active_gate(), self.pstate() == 'printing'
             changed = False
             for i, tile in enumerate(tiles):
                 gate = gates[i] if i < len(gates) else None
@@ -2991,8 +3035,14 @@ class App:
             status = 'Connecting…', TX3
         elif starting:
             status = 'Starting…', TX
+        elif (self.moon.busy.get('filament') or '').startswith('Loading'):
+            status = 'Loading filament…', TX
         elif ps == 'printing':
             status = 'Printing', accent(self._feed_color())
+        elif ps == 'cancelled' and self.done_seen == self.print_seq:
+            status = 'Ready', OK
+        elif ps == 'error' and self.err_seen == self.print_seq:
+            status = 'Ready', OK
         else:
             status = HOME_STATUS.get(ps, ('Ready', OK))
         self.setx('home_status', label, status[0])
@@ -3405,21 +3455,35 @@ class App:
     def start_slot_tile(self, parent, cw, path, row, gate):
         if row is None:
             return
+        match = slot_match(row['want'], row['color'], gate)
         bad = row['status'] != 'ok'
         severity = BAD if row['status'] == 'empty' else WARN
         o = box(parent, 3, 3, cw, 64, bg=S, r=R_CARD, outline=severity if bad else None)
-        spool(o, 16, 16, 32, row['color'] if row['color'] is not None else SILVER, surface=S)
-        top = (64 - lh('body_s') - lh('caption')) // 2
-        text(o, row['want'] or 'Any', 60, top, 'body_s', width=cw - 232)
-        text(o, color_name(row['color']) or 'any color', 60, top + lh('body_s'), 'caption', TX2, width=cw - 232)
         top = (64 - lh('label') - lh('caption')) // 2
-        tx = cw - 164
-        text(o, 'Slot %d' % (row['g'] + 1) if gate else 'No slot', tx, top, 'label', TX if gate else BAD, width=124)
-        detail = ('Matches' if not bad else 'Shared spool' if row['status'] == 'shared' else gate['mat'] + ' loaded') if gate else 'pick one'
-        text(o, detail, tx, top + lh('label'), 'caption', severity if bad else OK, width=124)
-        if not bad:
-            icon(o, 'check', tx + measure(detail, 'caption') + 4, top + lh('label') - 1, IC_S, OK)
-        icon(o, 'down', cw - 12 - IC_S, (64 - IC_S) // 2, IC_S, TX2)
+        if match == 'different_color' and not bad:
+            spool(o, 12, 4, 28, gate['c'], surface=S)
+            text(o, 'Slot %d · %s %s' % (row['g'] + 1, color_name(gate['c']), gate['mat']),
+                 48, top, 'label', width=cw - 88)
+            text(o, 'Same material · different colour', 12, top + lh('label'), 'caption', WARN, width=cw - 24)
+            icon(o, 'down', cw - 12 - IC_S, 8, IC_S, TX2)
+        else:
+            show_loaded = gate and row['status'] != 'mismatch'
+            c = gate['c'] if show_loaded else row['color']
+            material = gate['mat'] if show_loaded else row['want'] or 'Any'
+            name = color_name(c) if not (show_loaded and gate.get('color_missing')) else ''
+            spool(o, 16, 16, 32, c if c is not None else SILVER, surface=S)
+            text(o, material, 60, top, 'label', width=cw - 232)
+            text(o, name or 'Unknown', 60, top + lh('label'), 'caption', TX2, width=cw - 232)
+            tx = cw - 164
+            text(o, 'Slot %d' % (row['g'] + 1) if gate else 'No slot', tx, top, 'label', TX if gate else BAD, width=124)
+            detail, fg = {'shared': ('Shared spool', WARN), 'mismatch': ((gate['mat'] if gate else '?') + ' loaded', WARN),
+                          'empty': ('pick one', BAD)}.get(row['status'],
+                          ('Matches', OK) if match == 'match' else ('Color unknown', TX2) if match == 'unknown_color'
+                          else ('Check material', TX2))
+            text(o, detail, tx, top + lh('label'), 'caption', fg, width=124)
+            if fg == OK:
+                icon(o, 'check', tx + measure(detail, 'caption') + 4, top + lh('label') - 1, IC_S, OK)
+            icon(o, 'down', cw - 12 - IC_S, (64 - IC_S) // 2, IC_S, TX2)
         tap(o, lambda: self.pick_slot(path, row), S2)
 
     def start_hint(self, parent, received, meta_failed, problem, gates, wrapped):
@@ -3501,26 +3565,29 @@ class App:
         ov = self.overlay
         title = text(pnl, '', 24, 18, 'title', width=592)
         title_text = None
-        material = None
         choices = Region(pnl, 21, 65, 598, 138)
 
-        def draw_choices(parent, gates, selected, want):
+        def draw_choices(parent, gates, selected, want, color):
             bw = (592 - 8 * (len(gates) - 1)) // len(gates)
             for i, g in enumerate(gates):
                 o = box(parent, 3 + i * (bw + G), 3, bw, 132, bg=S2 if g['ok'] else DIM, r=R_CARD,
                         outline=TX if i == selected else None)
                 spool(o, (bw - 56) // 2, 12, 56, g['c'] if g['ok'] else None, empty=not g['ok'],
                       surface=S2, pressed=S3 if g['ok'] else None)
-                text(o, 'Slot %d' % (i + 1), 0, 76, 'label', TX if g['ok'] else TX3, width=bw, align='center')
-                match = g['ok'] and mat_ok(want, g['mat'])
-                detail = g['mat'] + (' \u2713' if match else ' \u00b7 different') if g['ok'] else 'Empty'
-                text(o, detail, 0, 76 + lh('label'), 'caption', (OK if match else WARN) if g['ok'] else TXOFF,
-                     width=bw, align='center')
+                text(o, 'Slot %d' % (i + 1), 0, 68, 'label', TX if g['ok'] else TX3, width=bw, align='center')
+                match = slot_match(want, color, g)
+                detail, fg = {'match': ('Matches ✓', OK), 'different_color': ('Color differs', WARN),
+                              'mismatch': ('Material differs', WARN), 'empty': ('Empty', TXOFF)}.get(match, ('Check spool', TX2))
+                if g['ok']:
+                    name = color_name(g['c']) if not g.get('color_missing') else ''
+                    text(o, ' '.join(filter(None, (name, g['mat']))), 4, 68 + lh('label'), 'caption', TX2,
+                         width=bw - 8, align='center')
+                text(o, detail, 4, 68 + lh('label') + lh('caption'), 'caption', fg, width=bw - 8, align='center')
                 if g['ok']:
                     tap(o, lambda i=i: self.choose_slot(path, tool, i, close), S3)
 
         def refresh():
-            nonlocal title_text, material
+            nonlocal title_text
             present = path == self.start_file and any(f['path'] == path for f in self.moon.files)
             m = self.meta(path) if present else None
             rows = self.plan(path, m) if m is not None else []
@@ -3533,11 +3600,8 @@ class App:
             if heading != title_text:
                 title.set_text(heading)
                 title_text = heading
-            if want != material:
-                choices.key = None
-                material = want
             gates = self.gates()
-            return choices.update((gates, cur['g']), draw_choices, gates, cur['g'], want)
+            return choices.update((gates, cur['g'], want, cur['color']), draw_choices, gates, cur['g'], want, cur['color'])
 
         self.overlay_update = refresh
         button(pnl, 24, 224, 592, 64, 'Close', 's2', cb=close)
@@ -3622,6 +3686,7 @@ class App:
             rows.append(row)
         detail = Region(root, 120, 358, 400, 24)
         dryer_status = Region(root, 528, 357, 256, 26)
+        return_to_print = Region(root, 228, TOP_Y, 116, TOP_H)
         bw = (w - 2 * G) // 3
         feed = Region(root, x0, ACT_Y, 2 * bw + G, ACT_H)
         dry = Region(root, x0 + 2 * (bw + G), ACT_Y, bw, ACT_H)
@@ -3630,30 +3695,37 @@ class App:
             nonlocal feed_button
             feed_button = self.filament_buttons(parent, *args)
 
+        def draw_return(parent, recovery):
+            if recovery:
+                back = button(parent, 0, 0, 116, TOP_H, 'Back to print', t='label', cb=self.back_to_print)
+                back.set_style_pad_hor(2, 0)
+
         def refresh():
             nonlocal selection, selectable
             gs = self.gates()[:4]
             gs.extend({'ok': False, 'mat': '?', 'c': TXOFF} for _ in range(4 - len(gs)))
             act, printing = self.active_gate(), self.printing()
+            running = self.pstate() == 'printing'
+            recovery, runout_slot = paused_runout(self.st())
             busy = self.moon.busy.get('filament')
             load = re.fullmatch(r'Loading slot ([1-4])', busy or '')
             loading = int(load[1]) - 1 if load else None
             selectable = not printing and busy is None
             slot = max(0, min(self.sel_slot, 3))
-            if printing and act is not None and act < 4 and gs[act]['ok']:
+            if runout_slot is not None:
+                slot = runout_slot
+            elif printing and act is not None and act < 4 and gs[act]['ok']:
                 slot = act
             elif loading is not None:
                 slot = loading
             self.sel_slot = slot
             gate = gs[slot]
-            ring = accent(gate['c']) if printing and act == slot else TX
+            ring = WARN if runout_slot is not None else accent(gate['c']) if running and act == slot else TX
             colours = tuple(g['c'] if g['ok'] else None for g in gs)
             # The selection ring and the bay LED share one refresh.
             defer = active() and not ace.selection_only(colours, slot + 1)
             ace.set_interactive(selectable)
-            pixels = ace.set_state(colours, slot + 1,
-                                   accent(gate['c']) if (printing and act == slot) or loading == slot else TX,
-                                   defer=defer)
+            pixels = ace.set_state(colours, slot + 1, accent(gate['c']) if loading == slot else ring, defer=defer)
             changed = pixels and not defer
             if selection != (slot, ring):
                 if selection is not None and selection[0] != slot:
@@ -3662,15 +3734,27 @@ class App:
                 rows[slot].obj.set_style_outline_opa(255, 0)
                 selection = slot, ring
                 changed = True
-            line, load_status = self.filament_message(gate, act == slot, printing, busy, loading, act)
+            line, load_status = self.filament_message(gate, act == slot, running, busy, loading)
+            if runout_slot is not None and not busy:
+                fmt = 'Slot %d · replacement spool present' if gate['ok'] else 'Slot %d ran out · insert a new spool'
+                line = fmt % (slot + 1)
+            elif recovery and not busy:
+                line = 'Runout slot unavailable'
             for i, g in enumerate(gs):
                 here = act == i
-                status = load_status if loading == i else ('Feeding' if printing else 'In toolhead') if here else 'Ready'
-                changed = rows[i].update((g, here, here and printing, status), self.filament_tile,
-                                         i, g, status) or changed
+                status = 'Feeding' if here and running else 'In toolhead' if here and not recovery else 'Ready'
+                if loading == i:
+                    status = load_status
+                changed = rows[i].update((g, status, runout_slot == i), self.filament_tile,
+                                         i, g, status, runout_slot == i) or changed
             changed = detail.update(line, self.filament_detail, line) or changed
-            feed_key = (printing, busy, gate['ok'], act, act == slot) if selectable else (printing, busy)
-            changed = feed.update(feed_key, draw_feed, bw, printing, busy, gate['ok'], act, slot) or changed
+            changed = return_to_print.update(recovery, draw_return, recovery) or changed
+            locked = printing and runout_slot is None
+            can_load = gate['ok'] and (not printing and act != slot or
+                                      recovery and filament_allowed(self.st(), slot))
+            can_unload = act is not None and (not printing or recovery and filament_allowed(self.st(), None))
+            changed = feed.update((locked, busy, can_load, can_unload, gate['ok'], act, slot), draw_feed,
+                                  bw, locked, busy, can_load, can_unload, gate['ok'], act, slot) or changed
             drying = self.dryer()['on']
             dbusy = self.moon.busy.get('dryer')
             changed = dry.update((drying, dbusy, bool(self.dry_started), gs),
@@ -3714,11 +3798,14 @@ class App:
         self.setx('filament_phase', button.subtitle, line)
         button.busy_progress(progress)
 
-    def filament_tile(self, parent, i, g, status):
+    def filament_tile(self, parent, i, g, status, runout):
         loaded = g['ok']
-        spool(parent, 12, 12, 40, g['c'], empty=not loaded, surface=S)
+        if runout and not loaded:
+            box(parent, 12, 12, 40, 40, r=CIRCLE, border=WARN, bw=3)
+        else:
+            spool(parent, 12, 12, 40, g['c'], empty=not loaded, surface=S)
         material = g['mat'] if loaded else 'Empty'
-        caption = color_name(g['c']) if loaded else 'put a spool in'
+        caption = color_name(g['c']) if loaded else 'ran out' if runout else 'put a spool in'
         status = status if loaded else ''
         accented = status in ('Feeding', 'In toolhead')
         fg = accent(g['c']) if accented else TX if status in ('Loading…', 'Heating…', 'Feeding…') else TX3
@@ -3727,7 +3814,7 @@ class App:
         status_x = 284 - status_width
         text(parent, material, 64, 9, 'body_s', TX if loaded else TX3, width=status_x - 64 - (G if status else 0))
         text(parent, 'Slot %d · %s' % (i + 1, caption), 64, 9 + lh('body_s'), 'caption',
-             TX2 if loaded else TX3, width=220)
+             WARN if runout else TX2 if loaded else TX3, width=220)
         if status:
             y = ty(9 + lh('body_s') / 2, 'label')
             if dot:
@@ -3735,7 +3822,7 @@ class App:
             else:
                 text(parent, status, status_x, y, 'label', fg, width=status_width, align='right')
 
-    def filament_message(self, gate, here, printing, busy, loading, act):
+    def filament_message(self, gate, here, printing, busy, loading):
         if busy:
             temp, target = self.heater('extruder')
             if target and temp < target - 3:
@@ -3756,20 +3843,21 @@ class App:
         icon(parent, 'dry', x - G - IC_S, 0, IC_S, TX if drying else TX3)
         text(parent, status, x, 1, 'caption', TX if drying else TX2)
 
-    def filament_buttons(self, parent, bw, printing, busy, loaded, active, slot):
-        if printing:
+    def filament_buttons(self, parent, bw, locked, busy, can_load, can_unload, loaded, active, slot):
+        if locked:
             button(parent, 0, 0, 2 * bw + G, ACT_H, 'Load / unload', 'dim', 'load', sub='after the print')
         elif busy:
             return button(parent, 0, 0, 2 * bw + G, ACT_H, busy + '\u2026', 'busy', sub='this can take a minute or two')
         else:
-            if not loaded or active == slot:
+            if not can_load:
                 button(parent, 0, 0, bw, ACT_H, 'Load', 'dim', 'load',
-                       sub='already loaded' if active == slot else 'slot is empty')
+                       sub='already loaded' if loaded else 'slot is empty')
             else:
-                button(parent, 0, 0, bw, ACT_H, 'Load', 'pri', 'load', sub='heats nozzle',
-                       cb=lambda: self.filament_op(self.sel_slot))
-            if active is None:
-                button(parent, bw + G, 0, bw, ACT_H, 'Unload', 'dim', 'unload', sub='nothing loaded')
+                sub = 'Unloads slot %d' % (active + 1) if active is not None and active != slot else 'heats nozzle'
+                button(parent, 0, 0, bw, ACT_H, 'Load', 'pri', 'load', sub=sub, cb=lambda: self.filament_op(slot))
+            if not can_unload:
+                button(parent, bw + G, 0, bw, ACT_H, 'Unload', 'dim', 'unload',
+                       sub='nothing loaded' if active is None else 'other slot loaded')
             else:
                 button(parent, bw + G, 0, bw, ACT_H, 'Unload', 'n', 'unload', sub='slot %d to the ACE' % (active + 1),
                        cb=lambda: self.filament_op(None))
@@ -3780,10 +3868,8 @@ class App:
         elif drying:
             button(parent, 0, 0, bw, ACT_H, 'Stop drying', 'n', 'dry', cb=lambda: self.dry(False))
         else:
-            temp, mats = self.dry_temp()
-            count = mats.count('+') + 1
-            button(parent, 0, 0, bw, ACT_H, 'Dry 4 h', 'n', 'dry', sub='%d° · %s' % (temp, mats),
-                   short_sub='%d° · %d material%s' % (temp, count, '' if count == 1 else 's'),
+            temp, _ = self.dry_temp()
+            button(parent, 0, 0, bw, ACT_H, 'Dry 4 h', 'n', 'dry', sub='Dry all at %d°' % temp,
                    cb=lambda: self.dry(True, temp))
 
     def dry_temp(self):
@@ -3808,7 +3894,10 @@ class App:
         self.render()
 
     def filament_op(self, gate):
-        if self.printing() or self.moon.busy.get('filament'):
+        state = self.moon.state
+        recovery, _ = paused_runout(state)
+        if (not state.get('online') or not filament_allowed(state, gate) or self.moon.busy.get('filament') or
+                (recovery and self.pending_kind())):
             return
         if 'target' not in (self.st().get('extruder') or {}):
             return
@@ -3818,7 +3907,7 @@ class App:
         self.update_priority(command_pending=True)
         self.load_progress = 0.0, None
         self.heat_progress.pop(('filament', 'extruder'), None)
-        self.moon.send('filament', gate=gate, cool=not tt, tag='filament', what=what,
+        self.moon.send('filament', gate=gate, cool=not tt and not recovery, recovering=recovery, tag='filament', what=what,
                        done=('Slot %d loaded' % (gate + 1)) if gate is not None else 'Filament unloaded')
         self.render()
 
@@ -3915,7 +4004,8 @@ class App:
             self.upd.append(live)
 
         box(parent, 0, 163, w, HAIR, bg=S2)
-        note = text(parent, 'Presets are locked while printing; −/+ still adjust.', 2, H - 26 - 122, 18, 'm', TX3, width=w)
+        note = text(parent, 'Printing locks presets\n−/+ still work', 0, 268, 'caption', TX3,
+                    width=224, lines=2)
         note.add_flag(lv.OBJ_FLAG.HIDDEN)
         last_printing = None
 
@@ -3987,13 +4077,14 @@ class App:
             sw = (w - 108 - 24) // 4
             for j, s in enumerate((-10, -1, 1, 10)):
                 label = ('%+d' % s).replace('-', '\u2212')
+                direction = ('Bed up' if s < 0 else 'Bed down') if ax == 'Z' else None
                 x = 108 + j * (sw + 8)
                 if enabled:
-                    button(parent, x, y, sw, 72, label, size=22,
+                    button(parent, x, y, sw, 72, label, size=22, sub=direction,
                            cb=lambda ax=ax, s=s, feed=feed: self.move_command(
                                ax, scripts=['G91', 'G1 %s%d F%d' % (ax, s, feed)], after=['G90'], what='Move'))
                 else:
-                    tap(button(parent, x, y, sw, 72, label, 'dim', size=22), hint)
+                    tap(button(parent, x, y, sw, 72, label, 'dim', size=22, sub=direction), hint)
 
     def move_command(self, axis=None, **command):
         if not self.printing() and not self.moon.busy.get('move') and (axis is None or axis.lower() in self.homed()):
@@ -4033,10 +4124,9 @@ class App:
 
         def refresh():
             net = self.moon.net
-            address = ' · '.join(v for v in (net.get('ssid'), net.get('ip')) if v) or 'Not connected'
-            signal = self.signal_word()
-            changed = wifi.update((address, signal), self.settings_row, 0, 0, cw, 'wifi', 'Wi-Fi',
-                                  address + (' · ' + signal if signal else ''))
+            ssid, ip = net.get('ssid'), net.get('ip')
+            signal = net.get('signal')
+            changed = wifi.update((ssid, ip, signal), self.settings_wifi, cw, ssid, ip, signal)
             gates = self.gates()
             n, loaded = len(gates), sum(g['ok'] for g in gates)
             changed = ace.update((n, loaded), self.settings_row, 0, 0, cw, 'spool', 'ACE Pro',
@@ -4053,6 +4143,24 @@ class App:
         top = (76 - lh('body_s') - lh('caption')) // 2
         text(o, title, 16 + IC_S + 12, top, 'body_s', width=w - 68)
         text(o, detail, 16 + IC_S + 12, top + lh('body_s'), 'caption', TX2, width=w - 68)
+
+    def settings_wifi(self, parent, width, ssid, ip, signal):
+        o = box(parent, 0, 0, width, 76, r=R_CARD, border=S2, bw=HAIR)
+        icon(o, 'wifi', 16, (76 - IC_S) // 2, IC_S, TX3)
+        x, w = 52, width - 68
+        text(o, 'Wi-Fi', x, 2, 'body_s', width=w)
+        if signal is not None and ssid:
+            strength = 'Strong' if signal > -60 else 'Fair' if signal > -72 else 'Weak'
+            text(o, strength, x + 80, 3, 'caption', TX3, width=w - 80, align='right')
+        title = ssid or ('Connected' if ip else 'Not connected')
+        face = text_font(title, 'caption')
+        if measure(title, 'caption', face) > w:
+            while measure(title + '…', 'caption', face) > w:
+                title = title[:-1]
+            title += '…'
+        text(o, title, x, 26, 'caption', TX2, width=w, face=face)
+        text(o, ip or ('Getting an IP address…' if ssid else 'See printer guide for setup'), x, 48,
+             'caption', TX2 if ip else TX3, width=w)
 
     def settings_actions(self, parent, bw, printing):
         if printing:
@@ -4127,13 +4235,6 @@ class App:
         r = ((st.get('mmu') or {}).get('reason_for_pause') or '').strip()
         return r or ((st.get('print_stats') or {}).get('message') or '').strip()
 
-    def paused_runout(self, active):
-        reason = self.pause_reason()
-        if not re.search(r'\b(?:run[ -]?out|ran out|out of filament|filament depleted)\b', reason, re.I):
-            return False, None
-        slot = re.search(r'\bslot\s+(\d+)\b', reason, re.I)
-        return True, int(slot[1]) - 1 if slot else active
-
     def thermal_progress(self, scope, heater, temp, target):
         key = (scope, heater)
         previous, origin = self.heat_progress.get(key, (None, temp))
@@ -4141,10 +4242,6 @@ class App:
             self.heat_progress[key] = (target, temp)
             origin = temp
         return (temp - origin) / (target - origin) if target > origin else 1
-
-    @staticmethod
-    def heating_copy(name, temp, target):
-        return 'Heating %s · %d° → %d°' % (name, temp, target)
 
     def heating_step(self):
         for obj, name in (('heater_bed', 'bed'), ('extruder', 'nozzle')):
@@ -4190,7 +4287,7 @@ class App:
         title = Region(self.scr, FX, BODY_Y, 480, 24)
         readout, tint_readout = hero_readout(self.scr, TX)
         run_sub = text(self.scr, '', FX, 236, 'body', TX2, width=496)
-        pause_sub = text(self.scr, '', FX, 236, 'body', WARN, width=496, lines=2)
+        pause_sub = text(self.scr, '', FX, 224, 'body', WARN, width=496, lines=3)
         pause_sub.set_long_mode(lv.LABEL_LONG_MODE.CLIP)
         pause_sub.add_flag(lv.OBJ_FLAG.HIDDEN)
         text(self.scr, 'FILAMENT', 528, BODY_Y, 'label', TX3, ls=1)
@@ -4227,11 +4324,13 @@ class App:
                 for part in fill.parts:
                     set_fill(part, acc)
                 color = acc
-            runout, empty_slot = self.paused_runout(g) if now_paused else (False, None)
-            empty = slots[empty_slot] if empty_slot is not None and 0 <= empty_slot < len(slots) else None
-            changed = filament.update((g, slot, fc, now_paused, runout, empty_slot, empty), self.print_filament,
-                                      g, slot, fc, now_paused, runout, empty_slot, empty) or changed
-            changed = primary.update((pk, paused), self.print_primary, pk, paused) or changed
+            runout, empty_slot = paused_runout(self.st())
+            starting, heating = self.print_phase()
+            phase = 'Heating' if starting and heating else 'Preparing' if starting else ''
+            changed = filament.update((g, slot, fc, now_paused, runout, empty_slot, phase), self.print_filament,
+                                      g, slot, fc, now_paused, runout, empty_slot, phase) or changed
+            filament_busy = bool(self.moon.busy.get('filament'))
+            changed = primary.update((pk, paused, filament_busy), self.print_primary, pk, paused, filament_busy) or changed
             changed = feed.update((g, fc, runout, empty_slot), self.print_feed_button,
                                   g, fc, runout, empty_slot) or changed
             changed = stop.update(pk == 'cancel', self.print_stop, pk == 'cancel') or changed
@@ -4244,26 +4343,25 @@ class App:
             p = self.progress()
             info = ps.get('info') or {}
             cl, tl_ = int(num(info.get('current_layer'))), int(num(info.get('total_layer')))
-            heating = self.heating_step()
-            starting = cl == 0 and p < .01 and not paused and (tl_ > 0 or heating or num(ps.get('print_duration')) < 240)
+            starting, heating = self.print_phase()
             overline = 'HEATING' if starting and heating else 'STARTING' if starting else 'PAUSED' if paused else 'PRINTING'
             self.setx('print_overline', title.obj.get_child(0), overline)
             if starting:
-                readout('%d°' % heating[2] if heating else 'Starting')
-                sub = self.heating_copy(*heating) if heating else 'Leveling and loading filament'
+                readout('%d° → %d°' % heating[1:] if heating else 'Starting')
+                sub = 'Heating ' + heating[0] if heating else 'Leveling and loading filament'
             else:
                 left = self.time_left()
                 readout(dur(left))
                 if paused:
                     reason = self.pause_reason().replace("'", '\u2019')
-                    runout, slot = self.paused_runout(self.active_gate())
+                    runout, slot = paused_runout(st)
                     if runout:
                         first = 'Slot %d ran out of filament.' % (slot + 1) if slot is not None else 'The filament ran out.'
-                        reason = first + ' Load a new spool, then tap Resume.'
-                    elif reason.lower().rstrip('.') in ('paused on the screen', 'print paused from the screen'):
-                        reason = 'You paused the print.'
-                    lines = fit_lines(status_lines(reason or 'Left once resumed'), 496,
-                                      lambda value: measure(value, 'body'), 2)
+                        reason = first + '\nLoad a new spool on the Filament screen,\nthen tap Resume.'
+                    elif self.paused_by_user or reason.lower().rstrip('.') in ('paused on the screen', 'print paused from the screen'):
+                        reason = 'Paused by you · time left after you resume'
+                    lines = fit_lines(status_lines(reason or 'Time left after you resume'), 496,
+                                      lambda value: measure(value, 'body'), 3)
                     self.setx('pause_sub', pause_sub, '\n'.join(lines))
                 else:
                     done_at = time.time() + left
@@ -4290,18 +4388,24 @@ class App:
         self.current.parts.append(refresh)
         self.upd.append(live)
 
+    def print_phase(self):
+        stats = self.st().get('print_stats') or {}
+        info = stats.get('info') or {}
+        heat = self.heating_step()
+        return (self.pstate() == 'printing' and not num(info.get('current_layer')) and self.progress() < .01 and
+                (bool(num(info.get('total_layer'))) or heat is not None or num(stats.get('print_duration')) < 240)), heat
+
     def print_title(self, parent, fn, paused, color):
         self.cache.pop('print_overline', None)
         text(parent, 'PAUSED' if paused else 'PRINTING', 0, 0, 'label', color, ls=1)
         x = 132 - FX
         name_text(parent, short_name(fn), x, 0, 'label', 480 - x, 1, TX2)
 
-    def print_filament(self, parent, gate, slot, color, paused, runout, empty_slot, empty):
+    def print_filament(self, parent, gate, slot, color, paused, runout, empty_slot, phase):
         if runout:
             box(parent, 0, 0, 56, 56, r=CIRCLE, border=WARN, bw=3)
-            label = '%s %s' % (color_name(empty['c']), empty['mat']) if empty and empty['ok'] else 'Filament runout'
             caption = 'Slot %d · ran out' % (empty_slot + 1) if empty_slot is not None else 'Load a new spool'
-            text(parent, label, 72, 2, 'title', width=184)
+            text(parent, 'Out of filament', 72, 2, 'body_s', width=184)
             text(parent, caption, 72, 2 + lh('title'), 'caption', WARN)
         elif slot:
             spool(parent, 0, 0, 56, slot['c'])
@@ -4309,7 +4413,9 @@ class App:
             slot_name = 'Slot %d' % (gate + 1)
             y = 2 + lh('title')
             text(parent, slot_name, 72, y, 'caption', TX2)
-            if not paused:
+            if phase:
+                text(parent, phase, 72 + measure(slot_name, 'caption') + G, y, 'caption', TX2)
+            elif not paused:
                 offset = 72 + measure(slot_name, 'caption') + G
                 self.feeding_label(parent, offset, y, 256 - offset, color)
         elif color is not None:
@@ -4317,9 +4423,11 @@ class App:
             text(parent, color_name(color), 72, 2, 'title', width=184)
             text(parent, 'waiting for the ACE', 72, 2 + lh('title'), 'caption', TX2, width=184)
 
-    def print_primary(self, parent, kind, paused):
+    def print_primary(self, parent, kind, paused, filament_busy):
         if kind in PENDING_LABELS:
             button(parent, 0, 0, 240, ACT_H, PENDING_LABELS[kind], 'busy')
+        elif paused and filament_busy:
+            button(parent, 0, 0, 240, ACT_H, 'Resume', 'dim', 'play', sub='filament moving')
         elif paused:
             button(parent, 0, 0, 240, ACT_H, 'Resume', 'pri', 'play', cb=lambda: self.act('resume', what='Resume'))
         else:
@@ -4333,10 +4441,13 @@ class App:
             detail = caption + ' · ' + color_name(color)
             if measure(detail, 'caption') <= 176 - 24 - 28 - 12:
                 caption = detail
-        glyph = (lambda o, x, y: spool(o, x, y, 28, color, surface=S)) if color is not None else 'spool'
-        button(parent, 0, 0, 176, ACT_H, 'Filament', 'n', glyph, sub=caption,
-               sub_color=WARN if runout else None, compact=runout,
-               cb=lambda: (setattr(self, 'browse', True), self.nav('filament')))
+        glyph = None if runout else (lambda o, x, y: spool(o, x, y, 28, color, surface=S)) if color is not None else 'spool'
+        action = button(parent, 0, 0, 176, ACT_H, 'Filament', 'n', glyph, sub=caption,
+                        sub_color=WARN if runout else None,
+                        cb=lambda: (setattr(self, 'browse', True), self.nav('filament')))
+        if runout:
+            ring = box(action, 8, 16, 20, 20, r=CIRCLE, border=WARN, bw=3)
+            ring.add_flag(lv.OBJ_FLAG.IGNORE_LAYOUT)
 
     def print_stop(self, parent, stopping):
         if stopping:
@@ -4408,7 +4519,7 @@ class App:
             changed = again.update(fn, draw_again, fn) or changed
             elapsed(dur(lp.get('duration') or 0))
             if ok:
-                value = 'Finished at ' + clock(lp.get('end'))
+                value = 'Took %s · Finished at %s' % (dur(lp.get('duration') or 0), clock(lp.get('end')))
                 if metadata and metadata.get('weight'):
                     value += ' · %d g' % round(num(metadata['weight']))
             else:
@@ -4439,23 +4550,23 @@ class App:
         chrome = box(self.scr, 0, 0, W, TOP_Y + TOP_H)
         self.topbar(FX, offline=True, parent=chrome, overline='OFFLINE')
         view = self.current
-        body = Region(self.scr, STATUS_X, STATUS_Y, STATUS_W, STATUS_H)
+        body = Region(self.scr, STATUS_X, 124, STATUS_W, 156)
         ip = text(self.scr, '', STATUS_X + 16, 284, 'caption', TX3, width=STATUS_W - 32)
         actions = Region(self.scr, STATUS_X, 312, STATUS_W, 152)
 
         def draw_body(parent, phase, was):
             view.waiting_status = wait_status(os.path.join(HERE, 'boot-assets'), phase)
-            if view.waiting_status is not None:
-                pixels = lv.ffi.new('uint8_t[]', view.waiting_status)
-                native_image(lv, parent, pixels, 0, 0, STATUS_W, STATUS_H)
-            else:
-                icon(parent, 'offline' if phase == 'printer_offline' else 'restart', 16, 24, 24, TX3)
-                text(parent, WAIT_COPY[phase][0], TITLE_X, baseline(TITLE_BASELINE, 'title'), 'title', TX,
-                     width=STATUS_W - TITLE_X - 16)
-            if was and phase != 'starting':
-                text(parent, 'A print was running.\nIt may still be running.', TITLE_X,
-                     baseline(BODY_BASELINE, 'body'), 'body', TX2,
-                     width=STATUS_W - TITLE_X - 16, lines=2)
+            headline = {'printer_offline': 'Printer offline', 'starting': 'Almost ready…',
+                        'loading': 'Waiting for printer…'}[phase]
+            icon(parent, 'offline' if phase == 'printer_offline' else 'restart', 16, 8, IC_S, TX3)
+            text(parent, headline, 48, 4, 'title', width=STATUS_W - 64)
+            explanation = ('The printer firmware is starting.' if phase == 'starting' else
+                           'Can’t reach the printer service.\nIt usually recovers by itself.\nWait a minute or check Wi-Fi.')
+            width = STATUS_W - 32
+            text(parent, explanation, 16, 40, 'caption', TX2, width=width, lines=3)
+            if was:
+                text(parent, 'A print was running.\nIt may still be running.', 16, 108, 'caption', WARN,
+                     width=width, lines=2)
             if self.boot_reveal is not None and self.view == VIEWS['offline']:
                 self.boot_reveal.use_wait_status(view.waiting_status)
 
@@ -4509,17 +4620,18 @@ class App:
         self.current.parts.append(refresh)
 
     def error_body(self, parent, firmware, msg, ip):
+        log.warning('%s: %s', 'Firmware stopped' if firmware else 'Print failed', msg)
         title, body = error_copy(msg, 'The printer needs attention' if firmware else 'The print stopped with an error',
                                  'Check the printer before restarting the firmware.' if firmware
                                  else 'Check the printer before starting a new print.')
         heading = wrap(parent, title, 0, 0, 'headline', TX, FW, 2)
         y = heading.get_height() + M
         card = box(parent, 0, y, FW, ACT_Y - BODY_Y - y - M, r=R_CARD, border=S2, bw=HAIR)
-        width = 624 if ip else FW - 2 * PAD
+        width = 576 if ip else FW - 2 * PAD
         inset = PAD - HAIR
         plain = wrap(card, body, inset, inset, 'body', TX2, width, 2)
-        end = error_details(card, msg, inset, inset + plain.get_height() + 12, width)
-        card.set_height(max(end, inset + 96 if ip else 0) + PAD + HAIR)
+        qr_content = 96 + G + 2 * lh('caption') if ip else 0
+        card.set_height(inset + max(plain.get_height(), qr_content) + PAD + HAIR)
         if ip:
             white = box(card, FW - PAD - 96 - HAIR, inset, 96, 96, bg=QR_LIGHT)
             qr = lv.qrcode(white)
@@ -4528,6 +4640,8 @@ class App:
             qr.set_pos(8, 8)
             qr.remove_flag(lv.OBJ_FLAG.CLICKABLE)
             qr.update('http://%s:7125/server/files/klippy.log' % ip)
+            text(card, 'Scan for the\ntechnical log', FW - PAD - 112, inset + 96 + G, 'caption', TX2,
+                 width=128, align='center', lines=2)
 
     def error_actions(self, parent, firmware):
         if firmware:
