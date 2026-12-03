@@ -2025,11 +2025,28 @@ class App:
             self.ui_priority.interaction()
         snapshots = self.snapshots
         entry = None
+        prepared_cut = False
         if snapshots is not None:
             snapshots.waiting = False
             if (view == self.rail_target and screen is not previous and self.toast_obj is None and
                     not self.modal_open() and self.pstate() in ('standby', 'complete')):
-                entry = snapshots.candidate(previous, screen, self.parts_changed, self.snapshot_stamp)
+                cut = snapshots.effect == 'cut'
+                if (cut and self.frame_pending is None and not self.moon.busy.get('filament')
+                        and not self.printmode.lean_requested()
+                        and snapshots.cached_destination(previous, screen, self.snapshot_stamp) is not None
+                        and not any(key in PRESS_RELEASES or key in PRESSED_FILLS for key in screen.rail_buttons)):
+                    # Verify the actual destination widgets after projecting live state.
+                    try:
+                        self.prepare_snapshot(screen)
+                    except BootOwnershipError:
+                        raise
+                    except Exception:
+                        self.rail_target = None
+                        self.view_failed(view, screen, previous)
+                        return
+                    prepared_cut = True
+                if not cut or prepared_cut:
+                    entry = snapshots.candidate(previous, screen, self.parts_changed, self.snapshot_stamp)
                 if entry is not None and not snapshots.start(previous, entry):
                     if snapshots.backend is not None:
                         snapshots.waiting = self.render_pending = True
@@ -2060,8 +2077,10 @@ class App:
                 self.use_view(screen)
             if entry is not None:
                 snapshots.activate(screen)
-            changed = self.refresh_parts()
-            self.refresh_labels()
+            changed = False
+            if not prepared_cut or (entry is None and self.parts_changed(screen)):
+                changed = self.refresh_parts()
+                self.refresh_labels()
             if entry is not None:
                 self.scr.update_layout()
                 if snapshots.transition is None:
@@ -2958,6 +2977,7 @@ class App:
         items = [('home', 'home', 'Home'), ('filament', 'spool', 'Filament'), ('files', 'folder', 'Files'),
                  ('controls', 'controls', 'Controls'), ('settings', 'settings', 'Settings')]
         name = self.current.key[1]
+        self.current.rail_buttons = buttons = []
         for i, (k, ic, lab) in enumerate(items):
             y = 8 + i * 80 if k != 'settings' else H - 8 - 72
             on = name == k or (k == 'files' and name == 'start')
@@ -2966,6 +2986,7 @@ class App:
             icon(it, ic, (88 - IC_L) // 2, 9, IC_L, c)
             text(it, lab, 0, 9 + IC_L + 4, 'label', c, width=88, align='center')
             tap(it, (lambda k=k: self.nav(k, rail=True)), S2)
+            buttons.append(it._pointer)
 
     def topbar(self, x0, title=None, left=None, full=False, status=None, offline=False, parent=None, overline=None, overline_color=TX3):
         """Top bar row (y 8..56): [left pill | title (+ status)] ... nozzle · bed · clock · Light pill."""
