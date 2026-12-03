@@ -4563,7 +4563,7 @@ class App:
             tap(target, cb, TX, press_opa=46)
 
         ace_dir = os.environ.get('KOBRA_ACE_DIR') or os.path.join(HERE, 'assets', 'ace')
-        ace = AceWidget(root, 104, 72, ace_dir, safe(lambda slot: select_slot(slot - 1)),
+        ace = AceWidget(root, RAIL_W, TOP_Y + TOP_H, ace_dir, safe(lambda slot: select_slot(slot - 1)),
                         widget_event=widget_event, delete_widgets=delete_widgets, on_present=presented,
                         bind_target=bind_bay)
         view.snapshot_busy = lambda: ace.pending

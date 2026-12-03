@@ -11,14 +11,14 @@ from pixel_memory import buffer as pixel_buffer, fill, inflate
 import lvgl as lv
 
 
-WIDTH, HEIGHT = 368, 280
-STRIDE = WIDTH * 4
+PACK_SIZES = ((368, 280), (384, 296))
 SLOTS = ('1', '2', '3', '4')
 EMPTY_RUNS = ('1', '2', '3', '4', '12', '23', '34', '123', '234', '1234')
 XRGB = lv.COLOR_FORMAT.XRGB8888.value
 ARGB = lv.COLOR_FORMAT.ARGB8888.value
 ffi, C = lv.ffi, lv._lvgl
 log = logging.getLogger(__name__)
+_CANVAS_PARK = ffi.new('uint8_t[4]')
 
 
 @lru_cache(maxsize=32)
@@ -61,9 +61,13 @@ class _Pack:
         self.path = Path(path)
         with (self.path / 'manifest.json').open('rb') as stream:
             manifest = json.loads(stream.read(65537))
-        if (manifest['width'], manifest['height'], manifest['format'], manifest['mask_format'],
-                manifest['patch_format']) != (WIDTH, HEIGHT, 'xrgb8888-zlib', 'a8-zlib', 'argb8888-zlib'):
+        self.width, self.height = manifest['width'], manifest['height']
+        if (type(self.width) is not int or type(self.height) is not int or
+                (self.width, self.height) not in PACK_SIZES or
+                (manifest['format'], manifest['mask_format'], manifest['patch_format']) !=
+                ('xrgb8888-zlib', 'a8-zlib', 'argb8888-zlib')):
             raise ValueError('incompatible ACE image pack')
+        self.stride = self.width * 4
         self.base = self._asset(manifest['base'], manifest['base_bytes'])
         self.patches = self._layers(manifest['empty_patches'], EMPTY_RUNS)
         self.spools = self._layers(manifest['spool_masks'], SLOTS)
@@ -72,7 +76,7 @@ class _Pack:
         bays = [tuple(manifest['bays'][slot][k] for k in ('x0', 'y0', 'x1', 'y1')) for slot in SLOTS]
         for x0, y0, x1, y1 in bays:
             if (any(type(n) is not int for n in (x0, y0, x1, y1)) or
-                    not (0 <= x0 < x1 < WIDTH and 0 <= y0 < y1 < HEIGHT)):
+                    not (0 <= x0 < x1 < self.width and 0 <= y0 < y1 < self.height)):
                 raise ValueError('bay outside ACE image')
         if any(left[2] >= right[0] for left, right in zip(bays, bays[1:])):
             raise ValueError('overlapping ACE bays')
@@ -81,7 +85,8 @@ class _Pack:
 
     def _asset(self, name, size):
         name = Path(name)
-        if name.is_absolute() or '..' in name.parts or type(size) is not int or not 0 < size <= STRIDE * HEIGHT + 1024:
+        if (name.is_absolute() or '..' in name.parts or type(size) is not int or
+                not 0 < size <= self.stride * self.height + 1024):
             raise ValueError('invalid ACE asset path or size')
         return self.path / name, size
 
@@ -91,7 +96,7 @@ class _Pack:
             item = group[key]
             x, y, w, h = (item[k] for k in ('x', 'y', 'w', 'h'))
             if (any(type(n) is not int for n in (x, y, w, h)) or
-                    not (0 <= x < x + w <= WIDTH and 0 <= y < y + h <= HEIGHT)):
+                    not (0 <= x < x + w <= self.width and 0 <= y < y + h <= self.height)):
                 raise ValueError(f'ACE layer {key} outside image')
             layers[key] = (self._asset(item['file'], item['bytes']), x, y, w, h)
         return layers
@@ -169,7 +174,7 @@ class AceWidget:
         self._pack_dir = str(pack_dir)
         self.on_select = on_select
         self.on_present = on_present
-        self._state = self._target = self._timer = None
+        self._state = self._target = self._timer = self._canvas = None
         self._base, self._masks = b'', {}
         self._pack = self._data = self._dsc = self._pointer = None
         self.image = lv.image(parent)
@@ -274,7 +279,7 @@ class AceWidget:
             self._drop_frame()
             _warn_unavailable(self._pack_dir, str(exc))
             if changed and self.on_present is not None:
-                self.on_present((0, 0, WIDTH, HEIGHT))
+                self.on_present((0, 0, self._pack.width, self._pack.height))
             return changed
         if self._state is None:
             C.lv_image_set_src(self.image._pointer, self._dsc)
@@ -292,10 +297,10 @@ class AceWidget:
         return rect is not None
 
     def _dirty(self, colours, selected, led_colour, runs):
-        if self._state is None:
-            return 0, 0, WIDTH, HEIGHT
-        old_colours, old_slot, old_led = self._state
         pack = self._pack
+        if self._state is None:
+            return 0, 0, pack.width, pack.height
+        old_colours, old_slot, old_led = self._state
         entries = [pack.spools[slot] for slot, old, new in zip(SLOTS, old_colours, colours) if old != new]
         entries.extend(pack.patches[key] for key in set(_runs(old_colours)).symmetric_difference(runs))
         if (old_slot, old_led) != (selected, led_colour):
@@ -314,25 +319,27 @@ class AceWidget:
         x, y, right, bottom = rect
         width, height = right - x, bottom - y
         row_bytes = width * 4
-        offsets = range(y * STRIDE + x * 4, bottom * STRIDE + x * 4, STRIDE)
+        stride = pack.stride
+        offsets = range(y * stride + x * 4, bottom * stride + x * 4, stride)
         origin_x, origin_y, edge_x, edge_y = pack.overlay_bounds
         base_width = edge_x - origin_x
         if self._state is None:
-            base = _inflate(*pack.base, STRIDE * HEIGHT)
+            base = _inflate(*pack.base, stride * pack.height)
             if not self._base:
-                self._base = _copy_rect(base, STRIDE, origin_x, origin_y, base_width, edge_y - origin_y)
+                self._base = _copy_rect(base, stride, origin_x, origin_y, base_width, edge_y - origin_y)
             staging = base
         else:
             # All later dirty regions are contained in the pack's overlay bounds.
             staging = _copy_rect(self._base, base_width * 4, x - origin_x, y - origin_y, width, height)
         pointer = ffi.from_buffer('uint8_t[]', staging)
-        get_draw_buf = C.lv_canvas_get_draw_buf
-        holder = lv.canvas(self.image.get_parent())
-        canvas = holder._pointer
-        if canvas == ffi.NULL:
-            raise ValueError('could not allocate ACE draw canvas')
+        if self._canvas is None:
+            holder = lv.canvas(self.image)
+            if holder._pointer == ffi.NULL:
+                raise ValueError('could not allocate ACE draw canvas')
+            holder.add_flag(lv.OBJ_FLAG.HIDDEN)
+            self._canvas = holder
+        canvas = self._canvas._pointer
         try:
-            C.lv_obj_add_flag(canvas, lv.OBJ_FLAG.HIDDEN.value)
             C.lv_canvas_set_buffer(canvas, pointer, width, height, XRGB)
             layer = ffi.new('lv_layer_t *')
             entries = [(pack.patches[run], None) for run in runs]
@@ -345,13 +352,11 @@ class AceWidget:
                 if lx < right and lr > x and ly < bottom and lb > y:
                     _draw(canvas, layer, entry, x, y, color, self._masks.get(entry[0][0]))
         finally:
-            draw_buf = get_draw_buf(canvas)
-            if draw_buf != ffi.NULL:
-                C.lv_image_cache_drop(draw_buf)
-            self.delete_widgets(holder)
+            # Keep the hidden canvas valid without retaining the staging pixels.
+            C.lv_canvas_set_buffer(canvas, _CANVAS_PARK, 1, 1, XRGB)
         if self._data is None:
             self._data, self._pointer = staging, pointer
-            self._dsc = _image_dsc(pointer, WIDTH, HEIGHT, XRGB)
+            self._dsc = _image_dsc(pointer, pack.width, pack.height, XRGB)
         else:
             visible, pixels = memoryview(self._data), memoryview(staging)
             for row, offset in enumerate(offsets):
@@ -369,7 +374,7 @@ class AceWidget:
         self._cancel_timer()
         self._drop_frame()
         self._base, self._masks = b'', {}
-        self.image = None
+        self.image = self._canvas = None
         self._targets.clear()
         self._handle = self.on_select = self.on_present = None
 

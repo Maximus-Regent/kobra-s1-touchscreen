@@ -82,13 +82,13 @@ and no banding. A bake-time 6-bit ordered dither matches the panel glass.
 - **Home hero.** A 72-frame turntable, 336×428, elevation 18°, in two light states. Each frame carries a filament
   strand patch and an A8 tint mask, so the app can recolour the feed tube to whatever is loaded. Frames ship as
   zlib-packed XRGB8888 (`app/hero/kobra_printer/`).
-- **ACE Pro.** One straight-front still, 368×280. A base with all spools black, plus per-slot additive spool masks,
+- **ACE Pro.** One straight-front still, 384×296. A base with all spools black, plus per-slot additive spool masks,
   empty-bay patches for every run of adjacent empty slots, and per-slot tray-LED glows (`app/assets/ace/`).
 - **Boot frames.** The same turntable baked into panel-native boot frames by `native/boot_player/build_frames.py`.
 
 ### Hero r4.1 and live status faces
 
-The runtime packs are the r4.1 printer pack (`63aed96f15af…`) and the v5 ACE pack (`ce53f18d015a…`). The printer was
+The r4.1 release shipped the printer pack (`63aed96f15af…`) and the v5 ACE pack (`ce53f18d015a…`). The printer was
 re-rendered with softer studio lighting and a low-reflectance cover on the door and the display, so the printer's
 own screen stays legible. The chamber lamp in the model follows the printer's real light. The strand renders with a
 minimal-alpha patch, so every filament colour, including black and white, stays visible against the empty tube.

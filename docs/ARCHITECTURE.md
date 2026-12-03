@@ -140,7 +140,7 @@ start/stop/abort at 68/66/63 MiB).
   (`hero/kobra_printer/`, zlib-packed XRGB8888 frames in light-on and light-off sets). The loaded filament is
   composited into the feed tube in its real colour using an A8 mask per frame. While the tint cache warms, a live
   tint overlay renders the same result. `hero_tint_worker` fills the cache in the background.
-- **Filament** shows the ACE Pro as one 368×280 still (`assets/ace/`). `ace_widget.py` composites per-slot spool
+- **Filament** shows the ACE Pro as one 384×296 still (`assets/ace/`). `ace_widget.py` composites per-slot spool
   tints, empty-bay patches, the selection ring and the bay LED in the same frame.
 - Layout constants live in `hero_layout.py` and are shared with the boot player, so boot and Home line up
   pixel for pixel.
