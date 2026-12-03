@@ -1,0 +1,2 @@
+#!/bin/bash
+ssh -o BatchMode=yes -o ConnectTimeout=8 kobra 'up=$(cut -d" " -f1 /proc/uptime); for p in 3162 3307 3206; do st=$(cut -d" " -f22 /proc/$p/stat); echo "$p started_at_uptime=$((st/100))s"; done; echo uptime=$up; ls -t /useremain/tmp/*/bench-logs/ 2>/dev/null | head; for f in $(ls -t /useremain/tmp/*/bench-results/*/restore.log /useremain/tmp/*/bench-logs/*.log 2>/dev/null | head -4); do echo "== $f"; tail -5 $f; done; tail -8 /tmp/kobra-ui.out'

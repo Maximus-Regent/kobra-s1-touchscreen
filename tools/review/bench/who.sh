@@ -1,0 +1,2 @@
+#!/bin/bash
+ssh -o BatchMode=yes -o ConnectTimeout=8 kobra 'for p in $(ps | grep "python main.py" | grep -v grep | awk "{print \$1}"); do echo "$p cwd=$(readlink /proc/$p/cwd) ppid=$(cut -d" " -f4 /proc/$p/stat) rss=$(grep VmRSS /proc/$p/status) env=$(tr "\0" "\n" < /proc/$p/environ | grep -E "KOBRA_MOON|KOBRA_PERF" | tr "\n" " ")"; done; echo pidfile=$(cat /tmp/kobra-ui-app.pid) sup=$(cat /tmp/kobra-ui.pid); ps | grep -E "kobra-ui.sh|fakemoon|panel-run" | grep -v grep; cat /tmp/panel.lock/owner 2>/dev/null; grep MemAvailable /proc/meminfo'

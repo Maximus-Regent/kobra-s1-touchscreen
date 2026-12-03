@@ -13,7 +13,7 @@ by render_turntable.py, render_ace.py and render_stills.py, so every asset share
     light reaches them (light linking), so their reflections are the dim HDRI only and the interior, toolhead
     and strand read through.
   * printer screen: an emissive display (r5 Home or the live status face, see DISPLAY-BAKE.md) under an
-    anti-glare / AR cover: ~1.5 % specular, roughness 0.4.  No rig light reaches it (light linking), so no
+    anti-glare / AR cover: 1.0 % flat (AR multilayer, no Fresnel rise), roughness 0.45.  No rig light reaches it (light linking), so no
     key/rim highlight lands on it at any turntable angle.
   * chamber LED (light-on variant): warm-white 4000 K strip at the door header; bed, toolhead and interior lit
     by it, a soft glow reaching through the door.  Light-off: dark chamber.
@@ -37,14 +37,17 @@ STUDIO = dict(
     glass_rough=0.03,
     door_t=0.34,            # door transmission (materials.py: 0.28): interior + toolhead read through
     screen_strength=1.6,    # display emission for a WHITE texel (calibrated: ~200/255 at the centre, AgX)
-    screen_f0_level=0.19,   # Principled Specular IOR Level: 0.5 = 4 % (IOR 1.5), so 0.19 ~ 1.5 %
-    screen_rough=0.4,
+    screen_f0_level=0.19,   # Principled Specular IOR Level: 0.5 = 4 % (IOR 1.5), so 0.19 ~ 1.5 % (screen_ar=0 only)
+    screen_rough=0.45,
+    screen_ar=1.0,          # 1 = AR multilayer: flat reflectance screen_f0 at every angle (no Fresnel rise)
+    screen_f0=0.010,        # 1.0 %: the AR cover's reflectance (owner range 1-2 %)
+
     chamber_k=(1.0, 0.90, 0.78),   # 4000 K-ish warm white
     chamber_led=20.0, chamber_fill=14.0, chamber_fill_low=6.0,   # look-r4 L3: bed + toolhead clearly lit
 )
 RIG_LIGHTS = ("Key", "Fill", "RimL", "RimR", "Top", "Strip")
 SCREEN_OBS = ("S1_ScreenUI", "S1_ScreenGlass")
-GLASS_MATS = ("S1_SmokedPC", "S1_TopPC", "ACE_LidSmoke")
+GLASS_MATS = ("S1_SmokedPC", "S1_TopPC", "ACE_LidSmoke", "ACE_GuideClear")   # + the ACE lid's clear guide insert
 
 
 def _light(name, loc, target, size, w, color):
@@ -154,7 +157,25 @@ def screen(s, image=None, strength=None):
             nt.links.remove(l)                      # a display is black when off, not a printed picture
     b.inputs["Base Color"].default_value = (0.004, 0.004, 0.005, 1)
     b.inputs["Roughness"].default_value = s["screen_rough"]
-    b.inputs["Specular IOR Level"].default_value = s["screen_f0_level"]
+    b.inputs["Specular IOR Level"].default_value = 0.0 if s.get("screen_ar") else s["screen_f0_level"]
+    if s.get("screen_ar"):
+        # An AR multilayer keeps its ~1 % reflectance flat out to ~50 deg; a bare Fresnel cover doubles it at
+        # the 3/4 turntable angles, where the low studio HDRI then veiled the whole display (look-r4 glare QA:
+        # f014-16 / f066-69 at ~85/255).  Principled spec off + a flat-coloured GGX gloss = the AR cover.
+        out = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+        gl = nt.nodes.get("AR_Gloss") or nt.nodes.new("ShaderNodeBsdfGlossy")
+        gl.name = "AR_Gloss"
+        gl.distribution = "GGX"
+        gl.inputs["Roughness"].default_value = s["screen_rough"]
+        f = float(s["screen_f0"])
+        gl.inputs["Color"].default_value = (f, f, f, 1)
+        add = nt.nodes.get("AR_Add") or nt.nodes.new("ShaderNodeAddShader")
+        add.name = "AR_Add"
+        for l in list(out.inputs["Surface"].links):
+            nt.links.remove(l)
+        nt.links.new(b.outputs["BSDF"], add.inputs[0])
+        nt.links.new(gl.outputs["BSDF"], add.inputs[1])
+        nt.links.new(add.outputs["Shader"], out.inputs["Surface"])
     b.inputs["Coat Weight"].default_value = 0.0
     b.inputs["Emission Strength"].default_value = s["screen_strength"] if strength is None else strength
     g = bpy.data.materials.get("ScreenGlass")       # the black glass border around the active area

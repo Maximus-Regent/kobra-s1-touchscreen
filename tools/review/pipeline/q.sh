@@ -1,0 +1,1 @@
+ssh kobra 'grep -q "^review-pipeline " /tmp/panel.next 2>/dev/null || echo "review-pipeline $(date +%s)" >> /tmp/panel.next; cat /tmp/panel.next; D=/sys/kernel/debug/dri/0; cat $D/summary; echo ---fb; cat $D/framebuffer; echo ---clients; cat $D/clients; cat $D/internal_clients; echo ---mm; head -c 1500 $D/mm_dump; echo; echo ---state; head -40 $D/state'

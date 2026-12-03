@@ -1,0 +1,2 @@
+#!/bin/bash
+ssh kobra 'cat /tmp/panel.lock/owner 2>/dev/null || echo NOLOCK; free -m | head -2; ls -la /useremain/home/rinkhals/apps/90-kobra-ui/fonts/; ls /useremain/rinkhals/.current/opt/rinkhals/ui/assets/; F=/ac_lib/lib/third_bin/ffmpeg; export LD_LIBRARY_PATH=/ac_lib/lib/third_lib; $F -hide_banner -filters 2>/dev/null | grep -E " (scale|overlay|color|crop|unsharp|format|premultiply|cropdetect|alphaextract|pad|lut) " ; $F -hide_banner -encoders 2>/dev/null | grep -iE "png|rawvideo|bmp"; ls /useremain/app/gk/gcodes 2>/dev/null | head; df -h /useremain /tmp | cat'

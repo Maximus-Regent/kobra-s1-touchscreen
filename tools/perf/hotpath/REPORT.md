@@ -1,0 +1,78 @@
+| Metric | Before | After | How measured |
+| --- | --- | --- | --- |
+| Light touch → scanned pixel, p50 / p95 | 27.94 / 100.87 ms | 28.02 / 217.03 ms | One `hotpath` FIFO hold, 18:23 fbdev integration, 28 attempts per arm |
+| Separate KMS input/flush/flip diagnostic, p50 / p95 | — | 24.04 / 78.08 ms | 24 taps, fixed pipeline revision at nice +10 in the same hold |
+| LVGL color conversions | One cffi conversion per request | 35 conversions for 917 requests | Candidate cache counters on x86, host only |
+| GIL wait before native input callback, p95 | 0.0009 ms | 0.0011 ms | Paired host replay, 502 native callback reads per arm |
+| Base GIL wait at 5 ms / 1 ms switch interval, p95 | 0.0009 ms | 0.0009 ms | Same base/input replay, host only |
+| Longest post-startup GC pause in 1,000 taps | 0.19 ms, gen0 | 0.23 ms, gen1 | Final paired host replay, `gc.callbacks` |
+| RSS across 1,000 scripted taps | 45,040 → 45,204 KiB | 44,964 → 45,064 KiB | Final paired host replay, x86 `/proc/self/status` |
+| Traced heap peak above measurement start | 242,711 bytes | 261,540 bytes | Paired host replay, separate tracemalloc pass |
+| Host instruction count, Settings tap | 22,185,802 | 21,881,235 (−1.37%) | One paired Callgrind sample per scenario |
+| Host instruction count, cold Home | 1,153,210,611 | 1,165,618,811 (+1.08%) | One paired Callgrind sample, includes pre-input full collection |
+| Stop hold instructions, default PARTIAL, 18:23 base | 16,808,045 | 12,932,784 (−23.06%) | Three-run Callgrind medians. Queued-input fbdev integration |
+| Stop hold instructions, default PARTIAL, 18:47 base | 18,813,860 | 14,098,648 (−25.06%) | Three-run Callgrind medians. KMS source with host flush |
+| Stop hold instructions, final L1-touchfeel base | 21,563,821 | 16,833,198 (−21.94%) | Three-run default PARTIAL Callgrind medians. KMS and touch-feel source with host flush |
+| Stop hold instructions, perf-lab FULL | 216,129,735 | 211,975,916 (−1.92%) | Three-run Callgrind medians. Same pair with whole-frame draws |
+| Stop hold animation flush area | Variable-width 4 px strip | 61 flushes of 122 × 4 px | PARTIAL LVGL trace. Three other flushes for press and completion |
+
+## Patch
+
+[PATCH-INTEG.diff](PATCH-INTEG.diff) applies with `patch -p1` inside `scratch/integ/stack/L1-touchfeel/app`, based on the 18:47 KMS integration plus touch-feel. Its base `main.py` SHA-256 is `5eebdc5b2c22c79ef6bbf4161c60499495480cac45244855dd19aea026b1c123`. Only `main.py` changes. The final hold hunk preserves touch-feel's press guard and movement-based cancellation. The separately staged panel pair uses the original 18:23 input-queue and fbdev snapshot identified by [panel-base.sha256](panel-base.sha256). The earlier `PATCH.diff` was a prototype export.
+
+[PATCH-FLAG-DELTA.diff](PATCH-FLAG-DELTA.diff) applies at zero fuzz on `scratch/integ/stack/L4b-files/app` (`main.py` SHA-256 starts `9e9ba945`). Add it at the end of the existing stack. It makes `KOBRA_HOTPATH_TUNING=1` opt in to the GC and cache experiment. The default leaves those changes inactive and keeps the native Stop bar. `PATCH-INTEG.diff` remains the original pinned L2 patch. An L1 comparison with the flag off confirmed that Stop still uses 21.86% fewer instructions. The L4b hold smoke also confirmed the same 73,680 flushed pixels and exactly one fake cancel in both arms. [Flag-off Stop check](host/results/stack-final-hold.json) · [L4b flag smoke](host/results/l4b-flag-hold.json)
+
+The isolated flag test on L1 kept the original hold implementation in both arms. With tuning enabled, PARTIAL instruction deltas were −1.14% for Settings, −0.32% for Files next, +0.12% for a live tick and +0.54% for cold Home. Each comparison used three repeats and the same flushed pixel count in both arms. That mixed result does not justify enabling the experiment by default. Idle was excluded after the geometry replay disagreed with the counted run. [Isolated tuning data](host/results/stack-tuning.json)
+
+- Cache LVGL color values, short filenames and formatted durations in 128-entry caches. The binding returns `lv_color_t` by value and LVGL copies it into the style.
+- Skip CJK character scanning for ASCII. Compare the numeric progress and minute values before formatting or writing the Home printing label. Other retained labels already avoid identical `set_text` writes.
+- Collect generation 2 before opening input. After idle prebuild, collect generation 1 and freeze the retained startup graph once. Keep automatic collection enabled with thresholds 1,800, 20 and 20. Collect generation 0 when at least 700 net young allocations have accumulated and the existing idle-refresh path has no contact, modal or pending action. This experiment retains the ordinary collection of newly allocated cycles.
+- The separate `hold()` hunk gives hold controls a fixed-size native LVGL bar. Updating the numeric value keeps the animated draw inside the four-pixel strip and avoids resizing and moving separate child widgets. The animation retains its existing timing and input handling.
+
+## Host evidence
+
+The native input shim timestamps `PyGILState_Ensure()` from outside Python, immediately before the C→Python input transition. The timing pass measures that acquisition and the worker spans separately from tracemalloc and cProfile. The timing pass uses the real Moon worker threads with perf-lab’s in-process response replay. That excludes the network and confines commands to the fixture. Files, dialogs, controls, print telemetry and the confirmed Stop hold were exercised. [Host runner](host/run.sh) · [Raw logs](host/results/)
+
+The integrated baseline showed no generation-2 collection during its 1,000-tap host run. JSON decoding occurred entirely in worker spans. The timing pass measured 0.044 ms worker JSON p95 and 0.158 ms worker Moonraker metadata p95 on the base. A synthetic 3MF archive took about 2.0–2.4 ms end to end in the metadata worker. An additional replay ran the actual pipeline libpng decoder concurrently with Files entry. Across 48 decodes, worker wall time was 0.473 ms p95 and input GIL wait was 0.0010 ms p95. Worker spans include I/O and native calls. A 1 ms Python switch interval made no measurable difference to input GIL p95. These host runs did not reproduce the earlier 43–170 ms panel tail. [Thumbnail worker replay](host/results/thumbnail-worker.log)
+
+The first experiment performed its full collection after prebuild and that invocation cost approximately 4–6 ms on the host. The staged candidate moves the full collection before display/input setup. The final stress pair excludes growing diagnostic lists, verifies all 1,000 simulated presses reached the callback and samples the heap every 100 taps. Generation 0 ran five times in the base and twice in the candidate. The candidate ran one idle generation-1 collection and one pre-input generation-2 collection. Its frozen cohort stayed at 28,488 objects, while its live collected cohort went from 941 to 992 over the workload. RSS grew 100 KiB in the candidate and 164 KiB in the base. The separate prestaging allocation replay measured a higher traced peak on the GC/cache candidate. [Base stress](host/results/rss-base.log) · [Final candidate stress](host/results/rss-candidate.log)
+
+The cProfile rows identify frequently exercised binding and Python code. CFFI reentry and host scheduling make the cumulative wall times unsuitable for assigning panel milliseconds. The `refresh_parts`, `refresh_hidden`, `refresh_labels`, request, extraction and UI metadata spans provide separate wall and thread-CPU observations. A snapshot of the released perf-lab harness produced one Callgrind sample per each of 12 scenarios. Warm tab navigation showed 0.01–1.37% fewer instructions. The Files and dialog deltas were smaller, and cold Home cost 1.08% more. These results indicate small instruction-count changes on x86 and do not establish a panel latency effect. [Perf-lab table](host/results/perf-lab-rebased.log) · [Raw data](host/results/perf-lab.json)
+
+## Stop hold regression
+
+The published comparison's +54.82% coincided with 31 FULL-renderer flushes on stock and 56 on the earlier integrated revision. LVGL promotes every dirty rectangle to 800 × 480 in FULL mode. The revised perf-lab PARTIAL default reflects the stock fbdev mode and measured the unpatched integration at 41.6% fewer instructions than stock. In PARTIAL mode the existing animation already flushed a four-pixel-high strip each movement frame. Its repeated width and position writes caused 510 invalidation requests in a 902 ms sweep window. The native bar uses 114 in that window and reduces `get_selector_style_prop`, `get_prop_core`, and event dispatch instructions. It repaints the whole 122 × 4 px strip while moving the fill edge. Press and completion each retain their button redraws. [Published comparison](../perf-lab/REPORT.md) · [LVGL area trace](host/results/hold-areas.json) · [Isolated hold PARTIAL medians](host/results/hold-partial.log) · [FULL medians](host/results/hold-full.log)
+
+The official default-mode rerun used two 1,080-row buffers and returned identical counts within each set of three runs. The patched hold uses 23.06% fewer instructions and still flushes 64 times. It flushes 66,848 pixels versus 52,320 in the prior implementation because the new fixed strip is wider than early partial fill updates. The window saw zero GC collections in either arm. [Default perf-lab comparison](host/results/hold-default.log) · [Raw data](host/results/hold-default.json)
+
+The 18:47 KMS recheck measured 25.06% fewer instructions. The final L1-touchfeel pair measured 21.94% fewer instructions with 78 flushes in both arms and a maximum repeat deviation under 0.05%. Its early-release and slide-off replays passed without a cancel request. Host perf-lab replaces the physical display pipeline with its PARTIAL flush in both pairs. [18:47 KMS comparison](host/results/kms-hold-default.json) · [Final L1 comparison](host/results/stack-hold-default.json) · [Final L1 early release and slide-off](host/results/stack-hold-cancel.log)
+
+The final L1 timing replay exercised the real app's thumbnail worker, with 11 decode spans per arm. Native input GIL wait was 0.0010 ms p95 for both arms in that host run. The paired 1,000-tap L1 RSS growth was 188 KiB on base and 176 KiB on candidate, with every tap observed and no growing diagnostic lists. Starting RSS differed between the processes, so those values describe within-run growth. [L1 base timing](host/results/stack-base-timing.log) · [L1 candidate timing](host/results/stack-candidate-timing.log) · [L1 base RSS](host/results/stack-base-rss.log) · [L1 candidate RSS](host/results/stack-candidate-rss.log)
+
+The pixel trace shows the red fill advancing from four to 119 center-row pixels through the gesture and clearing upon confirmation. The real app action produced exactly one cancel request in the isolated fixture. A 400 ms release and sliding off after 340 ms each produced zero cancel requests. The final candidate also used 12.97M instructions against the deployed source's 28.79M in a separate three-repeat PARTIAL pair. [Painted pixel trace](host/results/hold-pixels.json) · [Early release](host/results/hold-short.json) · [Slide-off](host/results/hold-slide.json) · [Stock comparison](host/results/hold-stock-partial.log)
+
+## Panel and attribution
+
+The hotpath patch reduces Stop CPU work. It did not fix touch latency. In the 18:23 fbdev pair at nice +10, pooled touch-to-scanned-pixel medians were essentially unchanged and p95 worsened. This pair measures the patch before opt-in gating. Both arms used the same camera-on idle printer, fake Moonraker and rp.py probe. [Session log](panel-session.log) · [Per-tap timeline](panel-timeline.log)
+
+| Interleaved arm | Valid / attempts | Median ms | p95 ms | Range ms |
+| --- | ---: | ---: | ---: | ---: |
+| Base 1 | 13 / 14 | 25.88 | 59.37 | 9.78–59.37 |
+| Hotpath 1 | 14 / 14 | 26.61 | 221.55 | 8.85–221.55 |
+| Base 2 | 14 / 14 | 35.26 | 105.45 | 8.48–105.45 |
+| Hotpath 2 | 14 / 14 | 41.25 | 155.58 | 17.95–155.58 |
+
+The slow 221.55 and 155.58 ms taps spent 95–98 ms from the kernel input timestamp to the app read, and 50–106 ms from handler to flush. Neither overlapped a GC pause. Their measured GIL waits were 0.004 and 0.006 ms. In the separate KMS diagnostic, a 99.15 ms tap spent 76.44 ms between render and flush while the UI thread used only 0.58 ms of CPU. Submit to the kernel flip timestamp was 3.06 ms. These long off-CPU intervals locate the latency tail in scheduling before scanout submission. The kernel exposes neither `/proc/self/schedstat` nor `/proc/self/sched`, which prevents direct runqueue accounting. One other candidate tap experienced a 13.84 ms wall interval in the GIL acquisition probe, so the strict 2 ms per-touch goal remains unmet. That probe interval includes time the thread may itself be descheduled. [Per-tap timeline](panel-timeline.log)
+
+All six arms finished. Minimum `MemAvailable` was 74,484 KiB. The first cleanup check ran before the deployed app wrote its PID file. A follow-up verified exactly one deployed app, PID 2952 in the deployed directory, and released the lock after 3 min 37 s total. The runner now waits for the process and PID file to agree before releasing. [Session log](panel-session.log)
+
+Pipeline's separate same-slot nice comparison reproduced the long tail with the corrected KMS pipeline. At nice +10 the two runs had p95 values of 202.87 and 157.74 ms. At nice 0 the same revision had 12.44 and 20.21 ms p95, with 24 taps per setting. In the 202.87 ms case LVGL handled the press at 10.22 ms and submitted the flip at 200.05 ms. The overlapping flush span consumed 100.96 ms of wall time and 2.09 ms of UI thread CPU. The 157.74 ms case handled the press at 1.45 ms, submitted at 155.81 ms and recorded 77.97 ms wall versus 2.24 ms CPU in its overlapping flush. The trace logged no GC overlap on either. That puts the long delay before flip submission, and the idle nice A/B supports off-CPU contention as the dominant cause. Exact runqueue wait and which competing thread ran remain unmeasured. Nice 0 is supported for the tested idle workload. The slot did not exercise active printing. [Pipeline panel log](../pipeline/results/fix-round/panel.log) · [Phase correlation](../pipeline/summarize_panel.py)
+
+## Cross-track hunks and integration notes
+
+- **Moonclient.** No `moon.py` edits. Normal replay JSON cost did not justify a subprocess or global `sys.setswitchinterval` change. The host results cannot cover arbitrary payload sizes, single-core load or a future client. Keep status snapshots and request parsing on workers.
+- **Files-fast.** No Files or thumbnail edits. The integrated base still checks cached metadata paths from the UI and uses LVGL’s native image render path. This was visible in `Moon.meta` spans. The KMS trace hooks thumbnail decoding when a diagnostic copy provides a decode worker. Retain missing-thumbnail recovery if the check moves to the worker.
+- **Pipeline.** No production native code or priority hunk. The diagnostic C shim only measures GIL acquisition. Compare schedule conclusions to the pipeline track’s planned nice +10/0 comparison, and preserve its Klipper and camera safeguards.
+- **Motion.** The `hold()` change replaces that interaction’s `LinearFill` with a native bar. Print progress and the shared `Motion` scheduler keep their current geometry and timing. The Callgrind result compares the intermediate hotpath candidate and final hold candidate to isolate this hunk.
+
+No commit, deploy, or shared-source edit was made. Independent review is pending.

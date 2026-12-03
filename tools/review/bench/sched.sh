@@ -1,0 +1,2 @@
+#!/bin/bash
+ssh -o BatchMode=yes kobra 'p=$(cat /tmp/kobra-ui-app.pid 2>/dev/null); echo app=$p; cat /proc/$p/schedstat 2>&1; ls /proc/self/ | tr "\n" " " | head -c 600; echo; for d in /proc/[0-9]*; do read -r pid comm st ppid pg sid tty tp fl mi cmi ma cma ut stt rest < $d/stat 2>/dev/null || continue; echo "$((ut+stt)) $pid $comm $(cut -d" " -f19 $d/stat)"; done | sort -rn | head -12; cat /proc/loadavg; grep -c " D " /proc/[0-9]*/stat 2>/dev/null | grep -v ":0" | wc -l'

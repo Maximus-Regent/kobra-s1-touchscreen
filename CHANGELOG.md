@@ -42,6 +42,19 @@ Every PR updates the `Unreleased` section.
 
 ### Added
 
+- Archive the build sprint's working material from the local workspace:
+  - `model3d/`: the r4/r4.1 render code that made the shipped art (product-studio lighting with an AR screen
+    cover, the even far-wall feed-tube glow, the ACE flange key-only lighting, and the printer display bake and
+    pack), the saved base scene `kobra_s1_combo.blend` in Git LFS, per-module modelling notes and the reference
+    source lists. `.gitattributes` now sends `*.blend`, `*.exr`, `*.hdr`, `*.psd`, `*.tif(f)` and
+    `model3d/**/textures/*.png` to LFS.
+  - `tools/perf/`, `tools/retirement/`, `tools/design/`, `tools/design3d/`, `tools/integ/`, `tools/review/`,
+    `tools/ux/` and `tools/dev/`: the per-track harnesses, panel-session scripts, analyzers and verifiers, with each
+    track's report and result summaries.
+  - `docs/notes/`: the lead's decision log, briefs, reviews, walkthroughs and track reports, with an index.
+    `docs/HANDOFF.md`, `docs/PRODUCT-BAR.md`, `docs/SPEED-BAR.md`, draft doc rewrites in `docs/drafts/`, the v6
+    UI mockup and four before/after crops in `docs/media/before-after/`.
+
 - Ship the r4.1 printer hero pack (`63aed96f15af…`) and ACE pack (`ce53f18d015a…`): softer studio lighting, a legible
   printer screen, a chamber lamp that follows the real light, and visible strands for every filament colour.
   The printer's screen in the hero shows a live r4.2 status face (`libhero_display.so`), with a compact top-bar

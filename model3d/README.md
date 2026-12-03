@@ -16,7 +16,7 @@ runtime assets the app ships:
 
 | Path | What |
 |---|---|
-| `blender/build_kobra.py` | Builds the scene (modules → rig → look-dev) and saves `blender/kobra_s1_combo.blend` (git-ignored) |
+| `blender/build_kobra.py` | Builds the scene (modules → rig → look-dev) and saves `blender/kobra_s1_combo.blend` (tracked in Git LFS; a rebuild overwrites it) |
 | `blender/kobra/common.py`, `materials.py` | Scene conventions, geometry helpers, the thin-glass shader, palette and slot colours |
 | `blender/kobra/body.py`, `interior.py`, `ace.py` | S1 exterior, chamber (CoreXY, toolhead, bed), ACE Pro and spools |
 | `blender/kobra/rig.py`, `look.py`, `studio.py` | Cycles setup (OptiX → CUDA → Metal → CPU), look-dev materials, product-studio lighting |
@@ -52,9 +52,18 @@ Then copy `device/kobra_printer/` to `app/hero/kobra_printer/` and `device/ace/`
 the boot assets ([native/README.md](../native/README.md#boot-assets)), and regenerate the app manifest
 (`scripts/verify.sh --update`).
 
-Generated masters, packs, renders and the `.blend` are git-ignored. Reference photos of the real machine (used
-only for the comparison sheet) are third-party images. They aren't in the repository, so add your own under
-`model3d/refs/` if you need the sheet.
+Generated masters, packs and renders are git-ignored. The saved scene `blender/kobra_s1_combo.blend` is tracked
+in Git LFS: it is the base scene `build_kobra.py` saved on 2026-12-02 (modules, rig and look-dev; the render scripts
+apply `studio.py` and `printer_only.py` on top at render time), so the model can be opened without a build. A rebuild
+overwrites it. Reference photos of the real machine (used only for the comparison sheet) are third-party images.
+They aren't in the repository, but `refs/*/SOURCES.md` and `refs/specs/SPECS.md` list where each one came from, so
+you can fetch them into `model3d/refs/` if you need the sheet.
+
+Since r4 the printer turntable also bakes a **display layer** for the printer's own touchscreen (a per-frame gain
+mask plus a UV map), which the app uses to composite its live status face into the hero. `render_turntable.py
+--display-bake 1` renders it and `pack_device.py` packs it as `display/*.a8.z` and `display/uv_*.uv.z`. The format
+and the checks are described in [tools/design3d/integ3d/home/DISPLAY-BAKE.md](../tools/design3d/integ3d/home/DISPLAY-BAKE.md).
+The modelling notes for each module are in `blender/kobra/*_notes.md`.
 
 ## Spec
 

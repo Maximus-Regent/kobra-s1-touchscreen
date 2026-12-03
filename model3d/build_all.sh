@@ -59,7 +59,7 @@ echo "== 4/7 6-bit ordered dither (the glass is RGB666), then pack for the panel
 echo "== 5/7 hero stills (the S1 alone, loaded filament in its true colour; 1x panel size, 2x, detail)"
 "$B" -b -P blender/render_stills.py -- --samples $([[ $Q == 1 ]] && echo 96 || echo 384) >/dev/null
 
-if [[ -d refs ]]; then
+if compgen -G "refs/*/*.[jp][pn]g" >/dev/null; then
 echo "== 6/7 comparison views + sheet (the full model vs the reference photos)"
 "$B" -b -P blender/render_views.py -- --blend blender/kobra_s1_combo.blend    --views cmp_front,cmp_fr,cmp_fl_real,cmp_high,cmp_rear --res 1000 --ss 2    --samples $([[ $Q == 1 ]] && echo 64 || echo 256) --out "$CMP_DIR" >/dev/null
 "$B" -b --python blender/compare.py -- --renders wip/cmp_v2 --out renders/comparison_sheet.png >/dev/null

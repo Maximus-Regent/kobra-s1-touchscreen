@@ -15,6 +15,7 @@ drop-in replacement with no Markdown edits.
 | `screens/ux2-*.png` | CHANGELOG, PRs | Walkthrough-2 before and after strips: Home status word (N1), loaded tube colour (M3), Resume interlock (N2) | PNG, labelled 800×480 host captures |
 | `panel/l1711-rel/*.png` | PRs, PERFORMANCE evidence | Physical scanout captures from the L17.11-REL panel hold: Filament with the ACE, Home with the lamp off and on, Home with blue, red and white loaded | PNG, 800×480, decoded from confirmed KMS scanout |
 | `screens/*.png` | README, DESIGN | 800×480 panel or host captures of the app | PNG |
+| `before-after/*-compare.png` | docs/notes | Sprint report crops of the old app against the new design: Home hero, ACE spool row, Files thumbnail, icon row | PNG, labelled, ≤ 150 KB each |
 
 ## Swapping in a new render
 
