@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 SIZES = (28, 32, 40, 48, 56, 88)
-SAMPLE = 8
+SAMPLE = 16
 WELL = (17, 19, 22)
 S3 = (54, 59, 67)
 HUB_RIM = (92, 98, 107)
@@ -53,12 +53,14 @@ def bake(size):
                            and abs(x * dy - y * dx) <= min(1, bore * .21) for dx, dy in tick_axes)
                 hub.putpixel(pt, (*(S3 if tick else WELL), 255))
     target = (size, size)
-    shading = [layer.resize(target, Image.Resampling.LANCZOS).tobytes()
+    # Average coverage over each output pixel without ringing at the rim or hub.
+    shading = [layer.resize(target, Image.Resampling.BOX).tobytes()
                for layer in (shade, lift, coverage, flange, dark_flange, highlight)]
-    fixed = hub.resize(target, Image.Resampling.LANCZOS).tobytes()
+    fixed = hub.resize(target, Image.Resampling.BOX).tobytes()
     return b"".join(shading) + fixed
 
 
 if __name__ == "__main__":
-    assets = Path(__file__).resolve().parent
-    (assets.parent / "app/assets/icons/spools.pack").write_bytes(b"".join(bake(size) for size in SIZES))
+    output = Path(__file__).with_name("spools.pack")
+    output.write_bytes(b"".join(bake(size) for size in SIZES))
+    print(f"{output.name}: {len(SIZES)} sizes, {output.stat().st_size:,} bytes")

@@ -32,7 +32,9 @@ it has to be cheap enough to draw at the panel's 76 Hz on one Cortex-A7.
 | Status | Reserved good / warn / bad hues, never reused for filament |
 | Type | Inter (Medium, SemiBold, Bold, ExtraBold) through `tiny_ttf`, 8 instances in total, with tabular numerals for live values |
 | Spacing | 4 px base grid, concentric radii (inner = outer − padding) |
-| Icons | Lucide geometry, pixel-fitted at 24 / 28 / 48 px into A8 packs ([tools/icons](../tools/icons/)) |
+| Icons | Lucide geometry, pixel-fitted at 16 / 24 / 28 / 48 px into A8 packs, with 12 / 16 px chip masks ([tools/icons](../tools/icons/)) |
+
+<p align="center"><img src="media/screens/icon-rendering.png" width="960" alt="Before and after crops of panel icons at 1× and 4× nearest-neighbour"></p>
 
 <p align="center"><img src="media/screens/home-old.png" width="49%" alt="Earlier app, Home"> <img src="media/screens/home.png" width="49%" alt="Current Home"></p>
 <p align="center"><em>Home before (left) and after (right).</em></p>
@@ -97,6 +99,12 @@ During a print only the display tile is re-composited. The angle, lamp pose and 
 The r4.2 faces widen the progress ring to 14 px with round caps, put it on a darker track, and give Heating its own
 `HEAT` hue so it no longer reads like Printing. Printing keeps the filament accent. The other faces are unchanged. The r4.3 face manifest draws Runout in amber `WARN`
 instead of `BAD`, matching the app's amber for paused and runout states. The face masks are unchanged.
+
+The hero pack's display quads and per-frame UV layers place the 200×120 face on the model. The longest projected
+edges in the r4.1 turntable are about 63×38 px. Test bakes at 400×240 increased aliasing with the current bilinear
+sampler. To reproduce the masks and preview PNGs, run `python3 tools/design3d/integ3d/home/build-status-faces.py
+--out /tmp/kobra-status-faces` from the repository root. The builder reads the face manifest and uses the app's
+bundled Inter ExtraBold font.
 
 ![Printing and Heating faces, r4.1 and r4.2](media/renders/status-faces-r42-progress.png)
 

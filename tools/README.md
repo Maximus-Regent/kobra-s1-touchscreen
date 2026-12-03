@@ -36,7 +36,7 @@ standalone.
 
 See [`icons/README.md`](icons/README.md). `bash tools/icons/build.sh` regenerates the packs. It needs NumPy,
 Pillow, Cairo and librsvg, and it uses `app/fonts/Inter-SemiBold.ttf` for the preview sheets. Copy the resulting
-`icons*.json` and `icons*.pack` into `app/assets/icons/`.
+`icons*.json`, `icons*.pack` and `spools.pack` into `app/assets/icons/`.
 
 ## Host tests
 

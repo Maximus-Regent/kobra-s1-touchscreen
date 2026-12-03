@@ -1,34 +1,20 @@
-"""Bake the r5 printer-screen face masks. Pillow is only needed at build time."""
+"""Bake the live printer-screen face masks from the app's face manifest."""
 import argparse
 import json
 import math
 from pathlib import Path
-import re
 import zlib
 
 from PIL import Image, ImageDraw, ImageFont
 
 
 HOME = Path(__file__).resolve().parent
-DESIGN = HOME.parents[2] / 'design'
+APP = HOME.parents[3] / 'app'
 WIDTH, HEIGHT, SCALE = 200, 120, 4
 SIZE = WIDTH, HEIGHT
-MAX_TEMP = 350
-# Faces-local heating amber, in the hue band reserved by the r5 SPEC.
-HEAT = 0xFF9038
-TRACK = 'S'
-TOKENS = dict(ready='OK', printing='SILVER', paused='WARN', error='BAD', runout='WARN',
-              heating='HEAT', offline='TX3')
 WORDS = ('ready', 'paused', 'error', 'runout', 'offline')
 SAMPLES = {'printing': (42, 42, 255), 'heating': (210, 88, 255), 'offline': (0, 0, 102)}
-FONT_PATH = DESIGN / 'assets/src-fonts/Inter-ExtraBold.ttf'
-
-
-def palette():
-    spec = (DESIGN / 'SPEC.md').read_text(encoding='utf-8')
-    values = dict(re.findall(r'^([A-Z0-9_]+)\s*=\s*0x([0-9a-fA-F]{6})\b', spec, re.M))
-    tokens = {'BG', 'TX', TRACK, *TOKENS.values()} - {'HEAT'}
-    return {**{key: int(values[key], 16) for key in sorted(tokens)}, 'HEAT': HEAT}
+FONT_PATH = APP / 'fonts/Inter-ExtraBold.ttf'
 
 
 def canvas():
@@ -102,22 +88,26 @@ def display_color(value, opacity):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=HOME / 'status_faces')
-    out = parser.parse_args().out
+    parser.add_argument('--manifest', type=Path, default=APP / 'status_faces/manifest.json')
+    args = parser.parse_args()
+    out = args.out
+    metadata = json.loads(args.manifest.read_text(encoding='utf-8'))
+    colors = metadata['colors']
+    if tuple(metadata['size']) != SIZE or colors['BG'] != 0:
+        raise ValueError('the native additive status renderer requires 200×120 masks and a black background')
+    max_temp = metadata['max_temp']
     out.mkdir(parents=True, exist_ok=True)
-    colors = palette()
-    if colors['BG'] != 0:
-        raise ValueError('the additive status renderer requires the r5 black BG')
     masks = {}
     word_font = fitting_font([state.title() for state in WORDS])
     for state in WORDS:
         masks[f'shape/{state}'] = symbol(state)
         masks[f'word/{state}'] = label_mask(state.title(), word_font)
     percent_font = fitting_font([f'{value}%' for value in range(101)])
-    temp_font = fitting_font([f'{value}°' for value in range(MAX_TEMP + 1)])
+    temp_font = fitting_font([f'{value}°' for value in range(max_temp + 1)])
     for value in range(101):
         masks[f'arc/{value}'] = symbol('arc', value)
         masks[f'percent/{value}'] = label_mask(f'{value}%', percent_font)
-    for value in range(MAX_TEMP + 1):
+    for value in range(max_temp + 1):
         masks[f'temp/{value}'] = label_mask(f'{value}°', temp_font)
 
     index = {}
@@ -126,17 +116,16 @@ def main():
             data = zlib.compress(mask.tobytes(), 6)
             index[key] = file.tell(), len(data)
             file.write(data)
-    metadata = {'size': SIZE, 'max_temp': MAX_TEMP, 'tokens': TOKENS, 'colors': colors,
-                'progress_track': 'arc/100', 'track': TRACK, 'masks': index}
+    metadata['masks'] = index
     (out / 'manifest.json').write_text(json.dumps(metadata, separators=(',', ':')) + '\n', encoding='utf-8')
 
-    for state, token in TOKENS.items():
+    for state, token in metadata['tokens'].items():
         number, progress, opacity = SAMPLES.get(state, (0, 100, 255))
         mask, label = (f'shape/{state}', f'word/{state}') if state in WORDS else (
             f'arc/{progress}', f'{"percent" if state == "printing" else "temp"}/{number}')
         face = Image.new('RGB', SIZE, display_color(colors['BG'], 255))
         if state in ('printing', 'heating'):
-            face.paste(display_color(colors[TRACK], 255), mask=masks[metadata['progress_track']])
+            face.paste(display_color(colors[metadata['track']], 255), mask=masks[metadata['progress_track']])
         face.paste(display_color(colors[token], opacity), mask=masks[mask])
         face.paste(display_color(colors['TX'], opacity), mask=masks[label])
         face.save(out / f'{state}.png')
