@@ -1,0 +1,472 @@
+<style>
+.ks{--bg:#000;--s:#1c1f24;--s2:#2b2f36;--tx:#fff;--tx2:#b9bec6;--tx3:#8a9099;--pri:#f2f3f5;--ok:#4fd88a;--bad:#ff4d64;--t:#c9ced6;
+ width:800px;height:480px;border-radius:10px;overflow:hidden;display:grid;grid-template-columns:104px 1fr;background:var(--bg);color:var(--tx);position:relative;
+ font-family:"Inter",-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums;box-shadow:0 0 0 14px #111,0 0 0 15px #2a2a2a;margin:24px 16px 16px;user-select:none;letter-spacing:-.15px;font-size:18px;line-height:1.25}
+.ks.full{grid-template-columns:1fr}
+.ks *{box-sizing:border-box}
+.real .ks{zoom:.5;box-shadow:0 0 0 28px #111,0 0 0 30px #2a2a2a;margin:48px 32px 32px}
+.minis .ks{zoom:.42;margin:34px 34px 12px;box-shadow:0 0 0 30px #111}
+.ks svg.i{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+/* rail */
+.rail{background:#0a0b0d;display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:4px}
+.ri{width:92px;height:76px;border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--tx3);font-size:18px;font-weight:600;letter-spacing:-.3px}
+.ri svg.i{width:30px;height:30px;stroke-width:2}
+.ri.on{background:var(--s);color:var(--tx)}.ri.sp{flex:1;height:auto}
+/* body + top bar */
+.body{display:flex;flex-direction:column;padding:0 18px 16px;min-width:0;min-height:0}
+.full .body{padding:0 20px 18px}
+.tb{height:60px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:14px;font-size:20px;color:var(--tx2);font-weight:500;white-space:nowrap}
+.full .tb{height:68px}
+.tb .l,.tb .r{display:flex;align-items:center;gap:16px;min-width:0}
+.tb .v{color:var(--tx);font-weight:600;display:flex;align-items:center;gap:5px}
+.tb .v svg.i{width:22px;height:22px;color:var(--tx3)}
+.tb .ttl{color:var(--tx);font-weight:650;font-size:22px}
+.tb .file{overflow:hidden;text-overflow:ellipsis}
+.pill{height:48px;padding:0 16px 0 12px;border-radius:14px;background:var(--s);display:flex;align-items:center;gap:8px;color:var(--tx);font-weight:650;font-size:18px;flex:none}
+.pill.on svg.i{fill:currentColor}
+/* text */
+.lab{font-size:18px;font-weight:750;letter-spacing:.07em;text-transform:uppercase;color:var(--t)}
+.lab.ok{color:var(--ok)}.lab.bad{color:var(--bad)}.lab.gray{color:var(--tx2)}
+.k{font-size:18px;color:var(--tx3);font-weight:500}
+.mut{color:var(--tx2)}.dim{color:var(--tx3)}.w{color:var(--tx)}
+.hero{font-weight:800;letter-spacing:-.05em;line-height:.88}
+/* buttons: filled = tappable */
+.b{border-radius:16px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:650;font-size:20px;background:var(--s);color:var(--tx);height:72px;position:relative;overflow:hidden;white-space:nowrap;min-width:0;padding:0 12px}
+.b svg.i{width:26px;height:26px;stroke-width:2.4}
+.b.pri{background:var(--pri);color:#000}
+.b.dim{background:#3a3d43;color:#9ba1a9}
+.b.dng{color:var(--bad)}
+.b .st{display:flex;flex-direction:column;align-items:flex-start;gap:3px;line-height:1.05;min-width:0}
+.b .sub{font-size:18px;font-weight:500;color:var(--tx2)}
+.b.pri .sub{color:#4a4f57}
+.b.sm{height:60px;font-size:18px}
+.row{display:grid;gap:8px}
+.tile{background:var(--s);border-radius:16px;min-width:0}
+/* timeline */
+.tl{position:relative}
+.tl .w{position:absolute;inset:0;border-radius:99px;overflow:hidden;background:#15171b}
+.tl .seg{position:absolute;top:0;bottom:0}
+.tl .past{position:absolute;left:0;top:0;bottom:0;overflow:hidden}
+.tl .past>div{position:absolute;left:0;top:0;bottom:0}
+.tl .mk{position:absolute;top:-6px;bottom:-6px;width:4px;border-radius:2px;background:#fff;margin-left:-2px;box-shadow:0 0 0 2px #000}
+/* slot strip */
+.slot{display:flex;align-items:center;gap:10px;padding:0 12px;height:72px;border-radius:16px;background:var(--s);min-width:0}
+.slot .m{font-size:20px;font-weight:700;line-height:1.1}.slot .s{font-size:18px;color:var(--tx2);white-space:nowrap}
+.slot.on{box-shadow:inset 0 0 0 3px var(--t)}.slot.on .s{color:var(--t);font-weight:650}
+.seg2{display:flex;background:var(--s);border-radius:14px;padding:4px;gap:2px}.seg2>div{padding:0 20px;height:48px;display:flex;align-items:center;justify-content:center;border-radius:11px;font-size:18px;font-weight:650;color:var(--tx2);flex:1;white-space:nowrap}.seg2 .on{background:var(--s2);color:var(--tx);box-shadow:inset 0 0 0 2px #4a505a}
+.dots{display:flex;gap:6px}.dots i{width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 2px rgba(255,255,255,.22);display:block}
+.step{display:flex;align-items:center;gap:14px;font-size:20px;height:44px}
+.step .n{width:30px;height:30px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center}
+.key{background:var(--s2);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:550;height:64px}
+.key.f{background:var(--s);font-size:18px;font-weight:650}
+.sld{height:64px;border-radius:16px;background:var(--s);position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:20px;font-weight:650}
+.sld i{position:absolute;left:0;top:0;bottom:0;background:#3a3f47}
+.sld span{position:relative}
+.set{display:flex;align-items:center;gap:14px;height:76px;padding:0 16px;border-radius:16px;background:var(--s)}
+.set .t{font-size:20px;font-weight:650}.set .d{font-size:18px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.set svg.i{color:var(--tx2)}
+/* page chrome */
+.shot{margin-bottom:30px}.shot h3{margin:0 0 3px}.shot p{margin:0;color:var(--text-secondary);font-size:.92rem;max-width:840px}.shot p b{color:var(--text-primary)}
+.fixes{font-size:.9rem;color:var(--text-secondary);max-width:900px;margin:0 0 12px;padding-left:18px}.fixes li{margin:4px 0}.fixes b{color:var(--text-primary)}
+.rbtn{display:inline-block;padding:8px 14px;border-radius:9px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer;font-size:.9rem;margin:4px 0 6px}
+.grp{font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-tertiary);margin:26px 0 0;font-weight:700}
+.minis{display:flex;flex-wrap:wrap;gap:0 6px}.minis figure{margin:0}.minis figcaption{font-size:.85rem;color:var(--text-secondary);margin-left:10px}
+</style>
+
+<h2>Kobra S1 screen, round 7: rev-2 rules + every state</h2>
+<p class="subtitle">Every rule from the design review is applied, and the nine states that were only listed in the doc are now designed.</p>
+<ul class="fixes" style="border-left:3px solid var(--accent);padding-left:22px">
+ <li><b>18 px floor, enforced.</b> No text on any screen is smaller than 18 px. Live readings (temperatures, time) are 20 px or bigger and in white. The side menu is wider so its labels fit at 18 px.</li>
+ <li><b>The progress bar is now a filament timeline.</b> It's colored by which filament prints when, from the swap table Orca writes into the file. You can see the next color coming, and the part already printed is lit. This replaced the row of four slot boxes, so the printing screen dropped from eight equal boxes to four buttons.</li>
+ <li><b>Light lives in the top bar on every screen.</b> You look at the print, not a camera, so the light is always one tap away. That freed a button for <b>Tune</b> (speed, fans, Z-offset).</li>
+ <li><b>Accent clamp.</b> Red, green, near-black and near-white filaments fall back to silver, so "printing" never looks like "problem" or "done". The error red moved toward crimson (#ff4d64) to separate it further from orange.</li>
+ <li><b>Hold-to-stop no longer looks like a progress bar.</b> It now says "Hold 1 s", and fills only while you're holding it.</li>
+ <li><b>Disabled main button = dimmed fill</b>, never an outline. Outlines stay reserved for pictures and warnings.</li>
+ <li><b>Runout uses the rev-2 flow.</b> The printer waits for the spool on its own, counts down 5 s, then resumes. "I loaded it" is gone.</li>
+ <li><b>One consistent ACE</b> across every screen: 1 Black PLA, 2 White PLA, 3 Orange PLA, 4 Teal PETG. Spoolman rings show the amount left.</li>
+</ul>
+<div class="rbtn" onclick="var f=document.getElementById('frames');f.classList.toggle('real');this.textContent=f.classList.contains('real')?'Back to the big view':'Show at real physical size (Retina Mac)'">Show at real physical size (Retina Mac)</div>
+<div id="frames"></div>
+
+<script>
+(function(){
+/* ---------- data ---------- */
+const SL=[{c:'#2a2d33',m:'PLA',n:'Black',g:742,r:.74,v:'Bambu Basic'},{c:'#eceae4',m:'PLA',n:'White',g:410,r:.41,v:'Polymaker'},{c:'#e8833a',m:'PLA',n:'Orange',g:618,r:.62,v:'eSun PLA+'},{c:'#2bb6a8',m:'PETG',n:'Teal',g:880,r:.88,v:'Sunlu'}];
+/* accent clamp: red / green / near-black / near-white -> silver */
+function hsl(h){const n=parseInt(h.slice(1),16),r=(n>>16&255)/255,g=(n>>8&255)/255,b=(n&255)/255,mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2,d=mx-mn;let H=0,S=0;if(d){S=d/(1-Math.abs(2*l-1));H=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;H=(H*60+360)%360}return[H,S,l]}
+function accent(c){const[h,s,l]=hsl(c);if(l<.3||l>.85||s<.25)return'#c9ced6';if(h<=15||h>=335)return'#c9ced6';if(h>=90&&h<=160)return'#c9ced6';return`color-mix(in oklab, ${c}, white 18%)`}
+const ring=c=>{const l=hsl(c)[2];return l<.3?'#9aa0a8':c};
+/* ---------- primitives ---------- */
+const IC={menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+ pause:'<path d="M8 5v14M16 5v14"/>',play:'<path d="M7 5l12 7-12 7z" fill="currentColor"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
+ tune:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+ home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',fil:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/>',
+ files:'<path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
+ set:'<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+ wifi:'<path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/>',
+ noz:'<path d="M7 3h10v5H7zM9 8h6l-1.6 5h-2.8zM12 16v.5M12 20v.5"/>',bed:'<path d="M3 16h18M5 16v3M19 16v3M8 12c0-1.6 1.6-1.6 1.6-3.2S8 7.2 8 5.6M12 12c0-1.6 1.6-1.6 1.6-3.2S12 7.2 12 5.6M16 12c0-1.6 1.6-1.6 1.6-3.2S16 7.2 16 5.6"/>',
+ check:'<path d="M5 12.5l4.5 4.5L19 7"/>',back:'<path d="M15 5l-7 7 7 7"/>',chev:'<path d="M9 5l7 7-7 7"/>',again:'<path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/>',
+ fan:'<circle cx="12" cy="12" r="1.8"/><path d="M12 10.2C11 6 12.5 3 15 3.5s2 3.8-1.6 6.9M13.8 12c4.2-1 7.2.5 6.7 3s-3.8 2-6.9-1.6M12 13.8c1 4.2-.5 7.2-3 6.7s-2-3.8 1.6-6.9M10.2 12C6 13 3 11.5 3.5 9s3.8-2 6.9 1.6"/>',
+ log:'<path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3"/>',power:'<path d="M12 3v8M6.3 7.5a8 8 0 1 0 11.4 0"/>',
+ down:'<path d="M12 4v12M7 11l5 5 5-5M6 20h12"/>',up:'<path d="M12 20V8M7 13l5-5 5 5M6 4h12"/>',
+ eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',shift:'<path d="M12 4l8 8h-4v7H8v-7H4z"/>',bksp:'<path d="M9 5h11v14H9l-6-7zM12 9l6 6M18 9l-6 6"/>',
+ swap:'<path d="M4 8h13l-3-3M20 16H7l3 3"/>',motor:'<circle cx="12" cy="12" r="7"/><path d="M12 9v6M9 12h6" transform="rotate(45 12 12)"/>',
+ lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',screen:'<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>',
+ db:'<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+ pin:'<path d="M12 21v-6M7 4h10l-2 6 3 3H6l3-3z"/>',restart:'<path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4"/>'};
+const I=(k,st)=>`<svg class="i" viewBox="0 0 24 24" ${st?`style="${st}"`:''}>${IC[k]}</svg>`;
+function spool(c,s,rem){const R=s/2,w=Math.max(4,s*.1),ro=R-w/2,ri=ro-w/2-2,C=2*Math.PI*ro;
+ const arc=rem==null?`<circle cx="${R}" cy="${R}" r="${ro}" stroke="${ring(c)}" stroke-width="${w}" fill="none"/>`:`<circle cx="${R}" cy="${R}" r="${ro}" stroke="#30353c" stroke-width="${w}" fill="none"/><circle cx="${R}" cy="${R}" r="${ro}" stroke="${ring(c)}" stroke-width="${w}" fill="none" stroke-linecap="round" stroke-dasharray="${C*rem} ${C}" transform="rotate(-90 ${R} ${R})"/>`;
+ return `<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}" style="flex:none;display:block">${arc}<circle cx="${R}" cy="${R}" r="${ri*.86}" fill="${c}"/><circle cx="${R}" cy="${R}" r="${ri*.86}" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="1.5"/><circle cx="${R}" cy="${R}" r="${ri*.3}" fill="#000"/></svg>`}
+function empty(s,col){const R=s/2;col=col||'#5c626b';return `<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}" style="flex:none;display:block"><circle cx="${R}" cy="${R}" r="${R-3}" stroke="${col}" stroke-width="3" stroke-dasharray="7 6" fill="none"/><path d="M${R} ${R-s*.16}v${s*.32}M${R-s*.16} ${R}h${s*.32}" stroke="${col}" stroke-width="3" stroke-linecap="round"/></svg>`}
+let gid=0;
+function thumb(kind,cols,s){const c=cols.split(','),a=c[0],b=c[1]||c[0];const id='g'+(gid++);
+ const sh=(col,l)=>`color-mix(in oklab, ${col}, ${l>0?'white':'black'} ${Math.abs(l)}%)`;
+ const grad=(n,col,l1,l2,dir)=>`<linearGradient id="${id}${n}" x1="0" y1="0" x2="${dir?1:0}" y2="${dir?0:1}"><stop offset="0" stop-color="${sh(col,l1)}"/><stop offset="1" stop-color="${sh(col,l2)}"/></linearGradient>`;
+ let d='',g='';
+ if(kind==='clip'){d=grad('t',a,30,12)+grad('l',a,-6,-22)+grad('r',a,-30,-45,1)+grad('bt',b,25,10)+grad('bl',b,-8,-20)+grad('br',b,-30,-42,1);
+  g=`<path d="M14 46 L50 64 L86 46 L50 28Z" fill="url(#${id}t)"/><path d="M14 46 L14 62 Q14 66 18 68 L50 84 L50 64Z" fill="url(#${id}l)"/><path d="M50 64 L86 46 L86 62 Q86 66 82 68 L50 84Z" fill="url(#${id}r)"/><ellipse cx="50" cy="46" rx="9" ry="4.5" fill="${sh(a,-50)}"/><path d="M38 38 L38 18 L50 12 L62 18 L62 38 L50 44Z" fill="url(#${id}bl)"/><path d="M38 18 L50 24 L62 18 L50 12Z" fill="url(#${id}bt)"/><path d="M50 24 L62 18 L62 38 L50 44Z" fill="url(#${id}br)"/>`}
+ if(kind==='cup'){d=`<linearGradient id="${id}c" x1="0" x2="1"><stop offset="0" stop-color="${sh(a,-35)}"/><stop offset=".35" stop-color="${sh(a,12)}"/><stop offset=".6" stop-color="${a}"/><stop offset="1" stop-color="${sh(a,-45)}"/></linearGradient>`;
+  g=`<path d="M27 24 L31 76 A19 7 0 0 0 69 76 L73 24Z" fill="url(#${id}c)"/><ellipse cx="50" cy="24" rx="23" ry="8.5" fill="${sh(a,20)}"/><ellipse cx="50" cy="24.5" rx="19.5" ry="6.6" fill="${sh(a,-55)}"/><path d="M31 33 A19 6 0 0 0 69 33M30 45 A20 6.5 0 0 0 70 45M30 57 A20 6.5 0 0 0 70 57" stroke="rgba(0,0,0,.18)" fill="none"/>`}
+ if(kind==='hook'){const A=hsl(a)[2]<.3?'#4a4f58':a;d=grad('t',A,35,15)+grad('s',A,0,-25)+grad('f',A,-20,-40,1);
+  g=`<path d="M20 66 L56 80 L78 66 L42 52Z" fill="url(#${id}t)"/><path d="M20 66 L20 71 L56 85 L56 80Z" fill="url(#${id}s)"/><path d="M56 80 L78 66 L78 71 L56 85Z" fill="url(#${id}f)"/><path d="M44 54 L44 22 Q44 14 52 12 L60 10 L60 17 L54 19 Q51 20 51 24 L51 57Z" fill="url(#${id}s)"/><path d="M51 57 L51 24 Q51 20 54 19 L60 17 L64 19 L58 21 Q55 22 55 26 L55 59Z" fill="url(#${id}f)"/><path d="M60 10 L64 12 L64 19 L60 17Z" fill="url(#${id}t)"/>`}
+ if(kind==='box'){d=grad('t',a,25,8)+grad('l',a,-6,-20)+grad('r',a,-28,-42,1);
+  g=`<path d="M18 40 L50 56 L82 40 L50 24Z" fill="url(#${id}t)"/><path d="M18 40 L18 68 L50 84 L50 56Z" fill="url(#${id}l)"/><path d="M50 56 L50 84 L82 68 L82 40Z" fill="url(#${id}r)"/><path d="M26 40 L50 52 L74 40 L50 28Z" fill="none" stroke="rgba(0,0,0,.15)" stroke-width="1.2"/>`}
+ if(kind==='knob'){d=`<linearGradient id="${id}k" x1="0" x2="1"><stop offset="0" stop-color="${sh(a,-35)}"/><stop offset=".4" stop-color="${sh(a,15)}"/><stop offset="1" stop-color="${sh(a,-45)}"/></linearGradient><linearGradient id="${id}n" x1="0" x2="1"><stop offset="0" stop-color="${sh(b,-30)}"/><stop offset=".45" stop-color="${sh(b,15)}"/><stop offset="1" stop-color="${sh(b,-40)}"/></linearGradient>`;
+  let r='';for(let i=0;i<14;i++){const x=50+Math.cos(i/14*Math.PI)*30;r+=`<path d="M${x} 52 L${x} 74" stroke="rgba(0,0,0,.18)" stroke-width="1.5"/>`}
+  g=`<path d="M20 50 L20 72 A30 11 0 0 0 80 72 L80 50Z" fill="url(#${id}k)"/>${r}<ellipse cx="50" cy="50" rx="30" ry="11" fill="${sh(a,22)}"/><path d="M40 47 L40 26 L50 22 L60 26 L60 47 L50 51Z" fill="url(#${id}n)"/><path d="M40 26 L50 30 L60 26 L50 22Z" fill="${sh(b,25)}"/>`}
+ return `<svg width="${s}" height="${s}" viewBox="0 0 100 100" style="display:block"><defs>${d}</defs><ellipse cx="50" cy="${kind==='hook'?84:86}" rx="34" ry="6" fill="rgba(0,0,0,.35)"/>${g}</svg>`}
+const wide=(k,c,w,h)=>{w=w||230;h=h||110;return `<div style="width:${w}px;height:${h}px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:14px;background:#121418">${thumb(k,c,h)}</div>`};
+/* filament timeline: segs [{a,b,c}] or {a,b,mix:[c1,c2]} in % */
+function tl(segs,pct,h){h=h||22;const paint=s=>`<div class="seg" style="left:${s.a}%;width:${s.b-s.a}%;background:${s.mix?`repeating-linear-gradient(90deg,${s.mix[0]} 0 5px,${s.mix[1]} 5px 10px)`:s.c};${s.dim?'':''}"></div>`;
+ return `<div class="tl" style="height:${h}px"><div class="w"><div style="position:absolute;left:0;right:0;top:36%;bottom:36%;opacity:.6">${segs.map(paint).join('')}</div><div class="past" style="width:${pct}%"><div style="width:${100/pct*100}%">${segs.map(paint).join('')}</div></div></div><div class="mk" style="left:${pct}%"></div></div>`}
+const NAV=[['home','Home'],['fil','Filament'],['files','Files'],['tune','Controls']];
+const rail=on=>`<div class="rail">${NAV.map((n,i)=>`<div class="ri${i===on?' on':''}">${I(n[0])}${n[1]}</div>`).join('')}<div class="ri sp"></div><div class="ri${on===4?' on':''}">${I('set')}Settings</div></div>`;
+const temps=(n,b)=>`<span class="v">${I('noz')}${n}°</span><span class="v">${I('bed')}${b}°</span>`;
+const light=on=>`<div class="pill${on?' on':''}">${I('sun')}Light</div>`;
+const menu=`<div class="pill">${I('menu')}Menu</div>`;
+const backp=t=>`<div class="pill">${I('back')}${t}</div>`;
+const full=(inner,t)=>`<div class="ks full" style="--t:${t||'#c9ced6'}"><div class="body">${inner}</div></div>`;
+const withRail=(on,inner)=>`<div class="ks">${rail(on)}<div class="body">${inner}</div></div>`;
+const btn=(label,o)=>{o=o||{};const cls=['b',o.pri&&'pri',o.dim&&'dim',o.dng&&'dng',o.sm&&'sm'].filter(Boolean).join(' ');
+ const lab=o.sub?`<span class="st">${label}<span class="sub">${o.sub}</span></span>`:label;return `<div class="${cls}" style="${o.st||''}">${o.icon||''}${lab}</div>`};
+const holdStop=(l)=>btn(l||'Stop',{dng:1,icon:I('stop'),sub:'Hold 1 s'});
+function strip(active,opts){opts=opts||{};return `<div class="row" style="grid-template-columns:repeat(4,1fr)">${SL.map((s,i)=>`<div class="slot${i===active?' on':''}">${spool(s.c,46,opts.sm?s.r:null)}<div style="min-width:0"><div class="m">${s.m}</div><div class="s">${i===active?'Feeding':opts.sm?s.g+' g':s.n}</div></div></div>`).join('')}</div>`}
+
+/* ---------- printing family ---------- */
+const CLIP=[{a:0,b:66,c:'#e8833a'},{a:66,b:81,c:'#eceae4'},{a:81,b:100,c:'#e8833a'}];
+function printing(p){const S=p.feed||SL[p.slot];const no=p.feed?p.feed.no:p.slot+1;const t=p.paused?'#8a9099':accent(S.c);
+ let right='';
+ if(p.right==='swap')right=`<div class="k">Next swap</div><div style="display:flex;align-items:center;gap:14px;margin-top:10px">${spool('#eceae4',56)}<div><div style="font-size:44px;font-weight:800;letter-spacing:-1.5px;line-height:1">8 min</div><div class="mut" style="margin-top:4px">White · slot 2</div></div></div>`;
+ if(p.right==='single')right=`<div class="k">Filament</div><div style="display:flex;align-items:center;gap:14px;margin-top:10px">${spool(S.c,56)}<div><div style="font-size:32px;font-weight:800;letter-spacing:-1px;line-height:1">${S.n} ${S.m}</div><div class="mut" style="margin-top:6px">Slot ${no} · no swaps</div></div></div>`;
+ if(p.right==='mixed')right=`<div class="k">Swaps</div><div style="display:flex;align-items:center;gap:14px;margin-top:10px"><div style="display:flex">${spool('#2bb6a8',48)}<div style="margin-left:-18px">${spool('#e8833a',48)}</div></div><div><div style="font-size:32px;font-weight:800;letter-spacing:-1px;line-height:1">Every layer</div><div class="mut" style="margin-top:6px">46 left · 50 s each</div></div></div>`;
+ if(p.right==='heat')right=`<div class="k">While paused</div><div style="margin-top:10px;font-size:28px;font-weight:750;letter-spacing:-.5px;line-height:1.1">Nozzle kept<br>at 220°</div><div class="mut" style="margin-top:6px">140° standby in 9 min</div>`;
+ const toast=p.toast?`<div class="tile" style="display:flex;align-items:center;gap:14px;height:60px;padding:0 16px;margin:0 0 12px">${empty(36,'#8a9099')}${I('chev','color:var(--tx3)')}${spool('#e8833a',36)}<div style="flex:1;min-width:0;font-size:20px"><b>Slot 3 ran out.</b> <span class="mut">Carried on with the spare orange in slot 4.</span></div><span class="dim">${I('check','color:var(--tx2)')}</span></div>`:'';
+ const heroSize=p.time.length>6?100:128;
+ return `<div class="ks full" style="--t:${t}"><div class="body">
+ <div class="tb"><div class="l">${menu}<span class="file">${p.file}</span></div><div class="r">${temps(220,60)}<span>${p.paused?'2:34 PM':'2:28 PM'}</span>${light(1)}</div></div>
+ <div style="display:grid;grid-template-columns:1fr 250px;gap:16px;flex:1;min-height:0">
+  <div style="display:flex;flex-direction:column;min-width:0">
+   <span class="lab${p.paused?' gray':''}">${p.paused?'Paused from screen · 2:31 PM':'Printing'}</span>
+   <div class="hero" style="font-size:${toast?100:heroSize}px;margin-top:${toast?8:12}px;${p.paused?'color:#5d636b':''}">${p.time}</div>
+   <div class="mut" style="font-size:22px;margin-top:12px">${p.paused?'left once resumed':`left · done <b class="w">${p.done}</b>`}</div>
+  </div>
+  <div style="display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:4px">${right}</div>
+ </div>
+ ${toast}
+ <div style="display:flex;justify-content:space-between;font-size:20px;margin:${toast?0:14}px 0 12px"><span class="mut">Layer ${p.layer}</span><b>${p.pct}%</b></div>
+ ${tl(p.segs,p.pct)}
+ <div class="row" style="grid-template-columns:1.35fr 1.3fr 1.15fr 1fr;margin-top:18px">
+  ${p.paused?btn('Resume',{pri:1,icon:I('play')}):btn('Pause',{pri:1,icon:I('pause')})}
+  ${btn('Filament',{icon:spool(S.c,30),sub:`Slot ${no} · ${S.n}`})}
+  ${btn('Tune',{icon:I('tune'),sub:'Speed 100%'})}
+  ${holdStop()}
+ </div></div></div>`}
+
+/* ---------- screens ---------- */
+const S=[];
+const add=(grp,title,note,html,mini)=>S.push({grp,title,note,html,mini});
+
+add('While printing · full width','1 · Printing',
+ 'The bar is the <b>filament timeline</b>: orange, then the white logo band, then orange again. What\'s printed is lit, what\'s coming is dim, and the white marker is now. The four slot boxes are gone; <b>Filament</b> shows what\'s feeding and opens the ACE. Light moved to the top bar.',
+ printing({file:'cable-clip-v3',time:'1h 14m',done:'3:42 PM',pct:62,layer:'148 / 240',slot:2,right:'swap',segs:CLIP}));
+
+add('While printing · full width','1b · Same screen, other prints',
+ 'Teal PETG with no swaps. Black PLA and red PLA both fall back to silver (the clamp), so red never reads as an error. A print that swaps every layer gets a striped band and a swap count instead of a countdown.',
+ [printing({file:'pen-cup',time:'48m',done:'4:53 PM',pct:71,layer:'201 / 283',slot:3,right:'single',segs:[{a:0,b:100,c:'#2bb6a8'}]}),
+  printing({file:'desk-hook',time:'22m',done:'4:27 PM',pct:58,layer:'64 / 110',slot:0,right:'single',segs:[{a:0,b:100,c:'#2a2d33'}]}),
+  printing({file:'phone-stand',time:'1h 40m',done:'5:51 PM',pct:33,layer:'90 / 270',slot:0,feed:{c:'#d8323c',m:'PLA',n:'Red',no:1},right:'single',segs:[{a:0,b:100,c:'#d8323c'}]}),
+  printing({file:'knob-m6',time:'31m',done:'4:39 PM',pct:24,layer:'38 / 160',slot:3,right:'mixed',segs:[{a:0,b:18,c:'#2bb6a8'},{a:18,b:70,mix:['#2bb6a8','#e8833a']},{a:70,b:100,c:'#e8833a'}]})],
+ ['Teal PETG · single color','Black PLA → silver','Red PLA: label goes silver, bar keeps true color','Swaps every layer']);
+
+add('While printing · full width','1c · Endless spool took over',
+ 'Slot 3 ran out and there was a spare orange PLA in slot 4, so the printer just kept going. The note says so in one line and stays until you tap it. No alarm, because nothing needs you.',
+ printing({file:'cable-clip-v3',time:'1h 02m',done:'3:42 PM',pct:64,layer:'154 / 240',slot:3,feed:{c:'#e8833a',m:'PLA',n:'Orange',no:4},right:'swap',segs:CLIP,toast:1}));
+
+add('While printing · full width','2 · Glance',
+ 'Dims after 2 minutes without a touch. 160 px digits, and the timeline runs along the bottom edge. Tap anywhere to wake it.',
+ `<div class="ks full"><div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;position:relative;color:#d9dce0">
+  <div class="hero" style="font-size:160px">1h 14m</div>
+  <div style="font-size:28px;margin-top:26px;color:#8d939b">done 3:42 PM · 62%</div>
+  <div style="font-size:22px;color:#6b7178;margin-top:14px;display:flex;align-items:center;gap:10px">${spool('#eceae4',24)}white in 8 min</div>
+  <div style="position:absolute;left:24px;right:24px;bottom:22px;opacity:.85">${tl(CLIP,62,10)}</div></div></div>`);
+
+add('While printing · full width','3 · Paused',
+ 'The color drains to grey. The right side now answers the question you have while paused: is the nozzle still hot, and for how long?',
+ printing({file:'cable-clip-v3',time:'1h 14m',done:'',pct:62,layer:'148 / 240',slot:2,right:'heat',segs:CLIP,paused:1}));
+
+add('While printing · full width','4 · Starting a print',
+ 'Heating and probing get their own screen instead of a frozen time estimate. Steps tick off in order, and the live numbers sit on each line.',
+ full(`<div class="tb"><div class="l">${menu}<span class="file">cable-clip-v3</span></div><div class="r">${temps(140,60)}<span>1:12 PM</span>${light(1)}</div></div>
+  <div style="display:grid;grid-template-columns:1fr 230px;gap:24px;flex:1;min-height:0">
+   <div style="display:flex;flex-direction:column">
+    <span class="lab">Starting</span>
+    <div style="font-size:56px;font-weight:800;letter-spacing:-2px;line-height:1;margin-top:10px">Probing the bed</div>
+    <div class="mut" style="font-size:22px;margin-top:10px">Printing in about 3 min</div>
+    <div style="margin-top:18px;display:flex;flex-direction:column;gap:2px">
+     <div class="step"><span class="n" style="background:var(--ok);color:#000">${I('check','width:20px;height:20px;stroke-width:3')}</span><span>Heat bed</span><span class="mut" style="margin-left:auto">60°</span></div>
+     <div class="step"><span class="n" style="box-shadow:inset 0 0 0 3px var(--t)"><i style="width:10px;height:10px;border-radius:50%;background:var(--t)"></i></span><b>Probe bed</b><span class="w" style="margin-left:auto;font-weight:650">14 of 25 points</span></div>
+     <div class="step dim"><span class="n" style="box-shadow:inset 0 0 0 2px #3a3f47"></span><span>Heat nozzle</span><span style="margin-left:auto">220°</span></div>
+     <div class="step dim"><span class="n" style="box-shadow:inset 0 0 0 2px #3a3f47"></span><span>Purge and wipe</span><span style="margin-left:auto">orange</span></div>
+    </div>
+   </div>
+   <div style="display:flex;flex-direction:column;padding-top:28px">${wide('clip','#e8833a,#eceae4')}<div style="font-size:20px;font-weight:650;margin-top:12px">cable-clip-v3</div><div class="mut">3h 12m · 41 g</div><div class="dots" style="margin-top:8px"><i style="background:#e8833a"></i><i style="background:#eceae4"></i></div></div>
+  </div>
+  <div class="row" style="grid-template-columns:1fr 220px;margin-top:10px;align-items:center"><div class="dim" style="font-size:18px;padding-left:2px">Fresh 5×5 mesh every print.</div>${holdStop('Cancel')}</div>`,accent('#e8833a')));
+
+add('Needs you · full width','5 · Ran out, waiting for a spool',
+ 'The rev-2 flow. The printer waits on its own, so the main button is a dimmed fill that says what it\'s waiting for. The top bar counts down the heater standby. "Use another slot" re-maps orange for the rest of the print.',
+ full(`<div class="tb"><div class="l">${menu}</div><div class="r"><span class="v">${I('noz')}220°</span><span>standby in 9:12</span><span>2:41 PM</span>${light(1)}</div></div>
+  <div style="display:grid;grid-template-columns:1fr 290px;gap:24px;flex:1;min-height:0">
+   <div style="display:flex;flex-direction:column">
+    <span class="lab bad">Needs you</span>
+    <div style="font-size:56px;font-weight:800;letter-spacing:-2px;line-height:.98;margin-top:12px">Orange PLA<br>ran out</div>
+    <div class="mut" style="font-size:21px;line-height:1.4;margin-top:16px">Put a new orange PLA spool in <b class="w">slot 3</b>.<br>It loads and carries on by itself.</div>
+    <div class="dim" style="margin-top:10px">Paused at layer 148. Nothing is lost.</div>
+   </div>
+   <div style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:10px;padding:4px 0 12px">
+    ${SL.map((s,i)=>i===2?`<div style="border-radius:16px;box-shadow:inset 0 0 0 3px var(--bad);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px">${empty(60,'#ff4d64')}<b style="color:var(--bad)">Slot 3 · empty</b></div>`:`<div style="border-radius:16px;box-shadow:inset 0 0 0 2px #2b2f36;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px">${spool(s.c,54)}<span class="dim">${i+1} · ${s.n}</span></div>`).join('')}
+   </div>
+  </div>
+  <div class="row" style="grid-template-columns:1.9fr 1.4fr 1fr;margin-top:6px">${btn('Waiting for spool…',{dim:1,icon:`<svg width="26" height="26" viewBox="0 0 26 26"><circle cx="13" cy="13" r="10" stroke="#5a5f67" stroke-width="3" fill="none"/><path d="M13 3a10 10 0 0 1 10 10" stroke="#c4c9d0" stroke-width="3" fill="none" stroke-linecap="round"/></svg>`})}${btn('Use another slot',{icon:I('swap')})}${holdStop()}</div>`));
+
+add('Needs you · full width','5b · Spool detected',
+ 'The ACE saw the new spool and loaded it, then counts down 5 s. You can resume now, or tap Wait to trim the end first.',
+ full(`<div class="tb"><div class="l">${menu}</div><div class="r"><span class="v">${I('noz')}220°</span><span>2:44 PM</span>${light(1)}</div></div>
+  <div style="display:grid;grid-template-columns:1fr 290px;gap:24px;flex:1;min-height:0;align-items:center">
+   <div style="display:flex;flex-direction:column">
+    <span class="lab ok">Spool loaded</span>
+    <div style="font-size:56px;font-weight:800;letter-spacing:-2px;line-height:.98;margin-top:12px">Resuming<br>in 4 seconds</div>
+    <div class="mut" style="font-size:21px;line-height:1.4;margin-top:16px">Orange PLA is in slot 3 and the nozzle is primed.<br>The print carries on at layer 148.</div>
+   </div>
+   <div style="display:flex;align-items:center;justify-content:center"><svg width="220" height="220" viewBox="0 0 220 220"><circle cx="110" cy="110" r="98" stroke="#1c1f24" stroke-width="14" fill="none"/><circle cx="110" cy="110" r="98" stroke="#fff" stroke-width="14" fill="none" stroke-linecap="round" stroke-dasharray="${2*Math.PI*98*.8} 999" transform="rotate(-90 110 110)"/><g transform="translate(62 62)">${spool('#e8833a',96).replace(/<svg[^>]*>/,'').replace('</svg>','')}</g></svg></div>
+  </div>
+  <div class="row" style="grid-template-columns:1.9fr 1.4fr 1fr;margin-top:6px">${btn('Resume now',{pri:1,icon:I('play')})}${btn('Wait',{icon:I('pause')})}${holdStop()}</div>`,accent('#e8833a')));
+
+add('Needs you · full width','6 · Printer stopped (Klipper error)',
+ 'Plain words first. The raw Klipper message goes underneath for when you search it. The QR opens the full log on your phone, so you never type an IP address.',
+ full(`<div class="tb"><div class="l">${menu}</div><div class="r"><span class="v">${I('noz')}186°</span><span class="v">${I('bed')}58°</span><span>2:52 PM</span>${light(1)}</div></div>
+  <div style="display:grid;grid-template-columns:1fr 196px;gap:28px;flex:1;min-height:0">
+   <div style="display:flex;flex-direction:column">
+    <span class="lab bad">Printer stopped</span>
+    <div style="font-size:46px;font-weight:800;letter-spacing:-1.5px;line-height:1.02;margin-top:12px">The nozzle stopped<br>heating properly</div>
+    <div class="mut" style="font-size:21px;line-height:1.4;margin-top:14px">Klipper shut everything down to stay safe, and the heaters are off. Check the heater cable at the toolhead, then restart.</div>
+    <div class="dim" style="margin-top:12px;font-family:ui-monospace,Menlo,monospace;font-size:18px;letter-spacing:-.4px">Heater extruder not heating at expected rate</div>
+   </div>
+   <div style="display:flex;flex-direction:column;align-items:center;padding-top:30px">${qr(168)}<div class="mut" style="text-align:center;margin-top:10px;line-height:1.3">Scan for the<br>full log</div></div>
+  </div>
+  <div class="row" style="grid-template-columns:1.6fr 1fr 1fr;margin-top:8px">${btn('Restart firmware',{pri:1,icon:I('restart')})}${btn('Show log',{icon:I('log')})}${btn('Settings',{icon:I('set')})}</div>`));
+
+add('Needs you · full width','7 · Power was lost',
+ 'Shown at boot when the last print didn\'t finish (needs the KlipperPLR fork, which Phase 1 tests). It tells you to check the part before resuming, because a part that has popped off is the real risk.',
+ full(`<div class="tb"><div class="l"><span class="ttl">Kobra S1</span></div><div class="r">${temps(24,31)}<span>7:05 AM</span>${light(0)}</div></div>
+  <div style="display:grid;grid-template-columns:1fr 230px;gap:24px;flex:1;min-height:0">
+   <div style="display:flex;flex-direction:column">
+    <span class="lab bad">Power was lost</span>
+    <div style="font-size:46px;font-weight:800;letter-spacing:-1.5px;line-height:1.02;margin-top:12px">cable-clip-v3<br>stopped at 62%</div>
+    <div class="mut" style="font-size:21px;line-height:1.4;margin-top:14px">Layer 148 of 240, yesterday at 2:28 PM.</div>
+    <div style="margin-top:auto;margin-bottom:14px">${tl(CLIP,62,16)}</div>
+    <div class="w" style="font-size:20px;display:flex;gap:10px;align-items:flex-start;margin-bottom:6px">${I('info','color:var(--tx2);margin-top:1px')}<span>The bed cooled to 31°. Check the part is still stuck down before resuming.</span></div>
+   </div>
+   <div style="padding-top:30px">${wide('clip','#e8833a,#eceae4')}<div class="mut" style="margin-top:10px">1h 14m left · 1 swap</div></div>
+  </div>
+  <div class="row" style="grid-template-columns:2fr 1fr;margin-top:8px">${btn('Resume from layer 148',{pri:1,icon:I('play')})}${holdStop('Discard')}</div>`));
+
+add('Finished · full width','8 · Done',
+ 'Real time against the estimate, then when the part can come off, from bed temperature. Print again is the white button.',
+ full(`<div class="tb"><div class="l">${menu}</div><div class="r">${temps(46,48)}<span>3:43 PM</span>${light(1)}</div></div>
+  <div style="display:grid;grid-template-columns:230px 1fr;gap:28px;flex:1;min-height:0;align-items:center">
+   ${wide('clip','#e8833a,#eceae4')}
+   <div style="display:flex;flex-direction:column;min-width:0">
+    <div style="display:flex;gap:12px;align-items:baseline"><span class="lab ok">Done</span><span class="mut" style="font-size:20px">cable-clip-v3</span></div>
+    <div class="hero" style="font-size:84px;margin-top:12px">3h 14m</div>
+    <div class="mut" style="font-size:20px;margin-top:10px">2 min over the estimate · 41 g · 3 swaps</div>
+    <div style="margin-top:24px;display:flex;justify-content:space-between;align-items:baseline;font-size:20px"><span><b>Bed 48°</b> <span class="dim">→ 35° to remove</span></span><span class="mut">~6 min</span></div>
+    <div style="height:8px;border-radius:4px;background:#1c1f24;margin-top:10px;overflow:hidden"><i style="display:block;height:100%;width:55%;background:#c9ced6"></i></div>
+   </div>
+  </div>
+  <div class="row" style="grid-template-columns:2fr 1fr 1fr;margin-top:14px">${btn('Print again',{pri:1,icon:I('again')})}${btn('Files',{icon:I('files')})}${btn('Home',{icon:I('home')})}</div>`));
+
+add('Browsing · side menu','9 · Home',
+ 'The last print is the big picture, from a larger 380×180 preview we add to the Orca profile (Orca can embed several sizes). Print again sits under it. Recent files are on the right. The ACE strip shows Spoolman\'s grams left. Preheat moved to Controls, where the presets are.',
+ withRail(0,`<div class="tb"><div class="l"><span class="ttl">Kobra S1</span><span style="color:var(--ok);font-weight:700">Ready</span></div><div class="r">${temps(24,23)}${I('wifi','width:22px;height:22px')}<span>4:05 PM</span>${light(0)}</div></div>
+  <div style="display:grid;grid-template-columns:1fr 206px;gap:14px;flex:1;min-height:0;margin-bottom:12px">
+   <div style="display:flex;flex-direction:column;min-width:0">
+    <div style="flex:1;min-height:0;border-radius:16px;background:#121418;display:flex;align-items:center;justify-content:center;position:relative">${thumb('clip','#e8833a,#eceae4',150)}<span class="dots" style="position:absolute;right:14px;bottom:14px"><i style="background:#e8833a"></i><i style="background:#eceae4"></i></span></div>
+    <div style="display:flex;align-items:baseline;gap:12px;margin:10px 2px 10px"><span style="font-size:26px;font-weight:800;letter-spacing:-.6px">cable-clip-v3</span><span class="mut">last print · 3h 14m</span></div>
+    ${btn('Print again',{pri:1,icon:I('again')})}
+   </div>
+   <div style="display:flex;flex-direction:column;gap:8px">
+    ${[['cup','#2bb6a8','pen-cup','1h 48m'],['hook','#2a2d33','desk-hook','52m']].map(f=>`<div class="tile" style="display:flex;align-items:center;gap:8px;padding:0 10px 0 4px;flex:1">${thumb(f[0],f[1],62)}<div style="min-width:0"><div style="font-size:19px;font-weight:650">${f[2]}</div><div class="mut">${f[3]}</div></div></div>`).join('')}
+    ${btn('All files',{sm:1,icon:I('files')})}
+   </div>
+  </div>
+  ${strip(-1,{sm:1})}`));
+
+add('Browsing · side menu','10 · Filament',
+ 'Each ring is Spoolman\'s amount left, with the grams written under it. Without Spoolman the rings go solid and the grams line disappears. The selected slot\'s details sit at the bottom, and Assign opens the Spoolman screen.',
+ withRail(1,`<div class="tb"><div class="l"><span class="ttl">Filament</span><span>ACE Pro</span></div><div class="r">${I('wifi','width:22px;height:22px')}<span>4:05 PM</span>${light(0)}</div></div>
+  <div style="display:flex;gap:8px;flex:1;min-height:0">
+   ${SL.map((s,i)=>`<div class="tile" style="flex:1;display:flex;flex-direction:column;align-items:center;padding:10px 6px 12px;${i===1?'box-shadow:inset 0 0 0 3px #fff;':''}"><div style="align-self:stretch;display:flex;justify-content:space-between;padding:0 6px;color:var(--tx3);font-weight:700"><span>${i+1}</span>${i===2?`<i style="width:12px;height:12px;border-radius:50%;background:${accent(s.c)};margin-top:5px"></i>`:''}</div><div style="margin-top:2px">${spool(s.c,92,s.r)}</div><div style="font-size:26px;font-weight:750;margin-top:8px">${s.m}</div><div class="mut">${s.n}</div><div class="dim">${s.g} g</div><div style="margin-top:auto;font-size:19px;font-weight:700;color:${i===2?accent(s.c):'var(--tx2)'}">${i===2?'Feeding':'Ready'}</div></div>`).join('')}
+   <div style="width:104px;flex:none;display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:6px">
+    <div class="k">Dryer</div><div style="font-size:40px;font-weight:800;letter-spacing:-1.5px;line-height:1;margin-top:8px">Off</div><div class="dim" style="margin-top:4px">box 24°</div>
+    <div class="b" style="margin-top:auto;width:100%;height:76px;flex-direction:column;gap:2px;padding:0">Dry<span class="sub">45° · 4 h</span></div>
+   </div>
+  </div>
+  <div style="margin-top:12px;display:flex;align-items:center;gap:8px;flex:none">
+   <div style="flex:1;min-width:0;padding-left:4px"><div style="font-size:20px;font-weight:750">Slot 2 · White PLA</div><div class="mut" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Polymaker #14 · 190–230°</div></div>
+   <div class="b pri" style="width:116px;height:64px">Load</div><div class="b" style="width:116px;height:64px">Unload</div><div class="b" style="width:108px;height:64px">Assign</div>
+  </div>`));
+
+add('Browsing · side menu','11 · Assign a Spoolman spool',
+ 'Opened from Assign. The ACE reads color and material from the RFID tag, so the list only shows Spoolman spools that match. If Spoolman is offline, this screen says so and the rings go solid.',
+ withRail(1,`<div class="tb"><div class="l">${backp('Filament')}<span class="ttl">Slot 2 spool</span></div><div class="r">${I('wifi','width:22px;height:22px')}<span>4:06 PM</span></div></div>
+  <div style="display:grid;grid-template-columns:1fr 196px;gap:16px;flex:1;min-height:0">
+   <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
+    <div class="mut" style="padding-left:2px;margin-bottom:2px">White PLA in Spoolman · 3 of 5</div>
+    ${[['Polymaker PolyLite','#14 · 410 g left · opened Oct 3',.41,1],['Polymaker PolyLite','#22 · 1000 g · sealed',1,0],['Elegoo PLA','#9 · 160 g left · opened Aug 18',.16,0]].map(r=>`<div class="tile" style="display:flex;align-items:center;gap:14px;height:76px;padding:0 16px;${r[3]?'box-shadow:inset 0 0 0 3px #fff':''}">${spool('#eceae4',46,r[2])}<div style="flex:1;min-width:0"><div style="font-size:20px;font-weight:650">${r[0]}</div><div class="mut" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r[1]}</div></div>${r[3]?I('check','width:28px;height:28px;stroke-width:3'):''}</div>`).join('')}
+    <div class="row" style="grid-template-columns:1fr 1fr;margin-top:auto">${btn('Show all 5',{sm:1})}${btn('Don\'t track',{sm:1})}</div>
+   </div>
+   <div style="display:flex;flex-direction:column;align-items:center;text-align:center">
+    ${spool('#eceae4',96,.41)}<div style="font-size:22px;font-weight:750;margin-top:10px">White PLA</div><div class="mut">tag says 190–230°</div>
+    <div style="margin-top:auto;width:100%;display:flex;flex-direction:column;gap:8px">${btn('Use #14',{pri:1})}${btn('Cancel',{sm:1})}</div>
+   </div>
+  </div>`));
+
+add('Browsing · side menu','12 · Files',
+ 'Previews keep the slicer\'s wide shape. Each tile shows the colors the file needs. A color that isn\'t loaded gets a hollow red ring and its name, so the problem is visible before you tap.',
+ withRail(2,`<div class="tb"><div class="l"><span class="ttl">Files</span></div><div class="r">${I('wifi','width:22px;height:22px')}<span>4:05 PM</span>${light(0)}</div></div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex:none;gap:10px"><div class="seg2" style="width:260px"><div class="on">Printer</div><div>USB</div></div><div class="pill" style="font-weight:600">Newest first</div><span class="mut" style="margin-left:auto">1 of 3 ›</span></div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:1fr 1fr;gap:8px;flex:1;min-height:0">
+   ${[['clip','#e8833a,#eceae4','cable-clip-v3','3h 12m'],['cup','#2bb6a8','pen-cup','1h 48m'],['hook','#2a2d33','desk-hook','52m'],['box','#eceae4','sd-card-box','2h 20m'],['knob','#2bb6a8,#e8833a','knob-m6','38m','Teal PLA'],['clip','#eceae4','cable-clip-v2','3h 05m']].map(f=>`<div class="tile" style="padding:8px 12px 10px;display:flex;flex-direction:column;min-height:0"><div style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center;border-radius:10px;background:#15181c">${thumb(f[0],f[1],84)}</div><div style="font-size:19px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px">${f[2]}</div><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span class="${f[4]?'':'mut'}" style="${f[4]?'color:var(--bad);font-weight:600':''};white-space:nowrap">${f[4]?'needs teal PLA':f[3]}</span><span class="dots">${[...new Set(f[1].split(','))].map((c,j)=>f[4]&&j===0?`<i style="box-shadow:inset 0 0 0 3px var(--bad)"></i>`:`<i style="background:${c}"></i>`).join('')}</span></div></div>`).join('')}
+  </div>`));
+
+add('Browsing · side menu','13 · Start a print: one color is missing',
+ 'The fix happens on this screen: the problem row opens into the four slots. The PETG slot is marked as the wrong material instead of hidden, because you might decide to use it anyway. Start stays a dimmed fill until every color has a slot.',
+ withRail(2,`<div class="tb"><div class="l">${backp('Files')}</div><div class="r">${I('wifi','width:22px;height:22px')}<span>4:06 PM</span>${light(0)}</div></div>
+  <div style="display:flex;gap:18px;align-items:center;flex:none">${wide('knob','#2bb6a8,#e8833a',200,100)}<div><div style="font-size:30px;font-weight:800;letter-spacing:-.8px">knob-m6</div><div class="mut" style="margin-top:2px">38m · 9 g · 0.2 mm · 2 colors</div></div></div>
+  <div class="tile" style="display:flex;align-items:center;gap:12px;padding:0 16px;height:60px;margin-top:12px;flex:none"><span class="dots"><i style="background:#e8833a;width:22px;height:22px"></i></span><span style="flex:1;font-size:20px">Orange PLA</span>${spool('#e8833a',32)}<b style="font-size:20px">Slot 3</b>${I('check','color:var(--ok);stroke-width:3')}</div>
+  <div style="margin-top:8px;border-radius:16px;box-shadow:inset 0 0 0 3px var(--bad);padding:10px 12px 12px;flex:none">
+   <div style="display:flex;align-items:center;gap:12px;padding:0 4px;height:30px"><span class="dots"><i style="background:#2bb6a8;width:22px;height:22px"></i></span><span style="flex:1;font-size:20px">Teal PLA</span><b style="color:var(--bad)">Not loaded · pick a slot</b></div>
+   <div class="row" style="grid-template-columns:repeat(4,1fr);margin-top:10px">${SL.map((s,i)=>`<div class="tile" style="background:var(--s2);height:56px;display:flex;align-items:center;gap:8px;padding:0 10px">${spool(s.c,32)}<div style="line-height:1.05;min-width:0"><div style="font-weight:650">${i+1} · ${s.n}</div><div style="font-size:18px;${i===3?'color:var(--bad);font-weight:650':'color:var(--tx2)'}">${s.m}</div></div></div>`).join('')}</div>
+  </div>
+  <div class="row" style="grid-template-columns:1fr 2fr;margin-top:auto">${btn('Cancel')}${btn('Pick a slot for teal',{dim:1})}</div>`));
+
+const tabs=on=>`<div class="seg2" style="flex:none;margin-bottom:12px">${['Temperature','Move','Extruder & fans'].map((t,i)=>`<div class="${i===on?'on':''}">${t}</div>`).join('')}</div>`;
+const heater=(ic,name,cur,tgt,state,pre)=>`<div style="display:grid;grid-template-columns:190px 1fr;gap:16px;align-items:center">
+ <div><div class="k" style="display:flex;align-items:center;gap:6px">${I(ic,'width:22px;height:22px')}${name}</div><div style="font-size:60px;font-weight:800;letter-spacing:-2.5px;line-height:1;margin-top:4px">${cur}°</div><div class="mut" style="margin-top:4px">${state}</div></div>
+ <div style="display:flex;flex-direction:column;gap:8px"><div class="row" style="grid-template-columns:84px 1fr 84px;align-items:center">${btn('−',{st:'font-size:34px;font-weight:500'})}<div style="text-align:center"><div style="font-size:34px;font-weight:750;letter-spacing:-1px;line-height:1">${tgt}</div><div class="dim">target</div></div>${btn('+',{st:'font-size:34px;font-weight:500'})}</div>
+ <div class="row" style="grid-template-columns:repeat(3,1fr)">${pre.map(p=>btn(p,{sm:1})).join('')}</div></div></div>`;
+
+add('Browsing · side menu','14 · Controls: Temperature',
+ 'Each heater is one row: the actual temperature, where it\'s heading, and −/+ right next to the target. Presets sit beside the thing they set. Chamber temperature is read-only, so it\'s plain text.',
+ withRail(3,`<div class="tb"><div class="l"><span class="ttl">Controls</span></div><div class="r"><span>Chamber 31°</span><span>4:06 PM</span>${light(0)}</div></div>
+  ${tabs(0)}
+  <div style="display:flex;flex-direction:column;justify-content:space-around;flex:1;min-height:0;gap:10px">
+   ${heater('noz','Nozzle',184,'220°','heating · 1 min','Off,PLA 220,PETG 250'.split(','))}
+   <div style="height:2px;background:#15171b"></div>
+   ${heater('bed','Bed',60,'60°','holding','Off,PLA 60,PETG 80'.split(','))}
+  </div>`));
+
+add('Browsing · side menu','15 · Controls: Move',
+ 'One step size for every axis, chosen with a big segmented control. Live position sits above the pad. Z is its own column so you can\'t fat-finger it from the XY pad. Locked while printing.',
+ withRail(3,`<div class="tb"><div class="l"><span class="ttl">Controls</span></div><div class="r"><span>4:06 PM</span>${light(0)}</div></div>
+  ${tabs(1)}
+  <div style="display:grid;grid-template-columns:236px 96px 1fr;gap:14px;flex:1;min-height:0">
+   <div style="display:flex;flex-direction:column;align-items:center;gap:8px">
+    <div style="font-size:20px;font-weight:650;display:flex;gap:14px"><span><span class="dim">X</span> 128.0</span><span><span class="dim">Y</span> 110.5</span></div>
+    <svg width="230" height="230" viewBox="0 0 190 190"><circle cx="95" cy="95" r="93" fill="#1c1f24"/><g stroke="#000" stroke-width="4"><path d="M29 29L66 66M161 29L124 66M29 161L66 124M161 161L124 124"/></g><circle cx="95" cy="95" r="38" fill="#2b2f36"/><g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M83 32l12-12 12 12M83 158l12 12 12-12M32 83L20 95l12 12M158 83l12 12-12 12"/></g><text x="95" y="101" text-anchor="middle" fill="#fff" font-size="17" font-weight="700" font-family="Inter,-apple-system,system-ui">Home XY</text></svg>
+   </div>
+   <div style="display:flex;flex-direction:column;gap:8px;align-items:stretch">
+    <div style="font-size:20px;font-weight:650;text-align:center"><span class="dim">Z</span> 12.40</div>
+    <div class="b" style="flex:1;height:auto;flex-direction:column;gap:2px">${I('up')}Up</div><div class="b" style="flex:1;height:auto;flex-direction:column;gap:2px">${I('down')}Down</div>
+   </div>
+   <div style="display:flex;flex-direction:column;gap:8px">
+    <div class="k" style="padding-left:2px">Step</div>
+    <div class="seg2"><div>1</div><div class="on">10</div><div>50 mm</div></div>
+    <div style="margin-top:auto;display:flex;flex-direction:column;gap:8px">${btn('Level bed',{icon:I('bed')})}${btn('Home all',{icon:I('home')})}${btn('Motors off',{icon:I('power')})}</div>
+   </div>
+  </div>`));
+
+add('Browsing · side menu','16 · Controls: Extruder & fans',
+ 'Extrude and retract feed from whichever slot is loaded, and refuse to run below 170°. Fans are big filled sliders. You drag them, or tap a level.',
+ withRail(3,`<div class="tb"><div class="l"><span class="ttl">Controls</span></div><div class="r"><span>4:06 PM</span>${light(0)}</div></div>
+  ${tabs(2)}
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;flex:1;min-height:0">
+   <div style="display:flex;flex-direction:column;gap:8px">
+    <div style="display:flex;align-items:center;gap:12px">${spool('#e8833a',44)}<div><div style="font-size:20px;font-weight:650">Slot 3 · Orange PLA</div><div class="mut">nozzle 220° · ready</div></div></div>
+    <div class="k" style="margin-top:auto;padding-left:2px">Length</div>
+    <div class="seg2"><div>5</div><div class="on">10</div><div>50 mm</div></div>
+    <div class="row" style="grid-template-columns:1fr 1fr;margin-top:4px">${btn('Extrude',{icon:I('down')})}${btn('Retract',{icon:I('up')})}</div>
+   </div>
+   <div style="display:flex;flex-direction:column;gap:8px">
+    ${[['Part cooling','60%',60],['Auxiliary','Off',0],['Exhaust','40%',40]].map(f=>`<div><div class="k" style="padding-left:2px;margin-bottom:6px">${f[0]}</div><div class="sld"><i style="width:${f[2]}%"></i><span style="display:flex;align-items:center;gap:8px">${I('fan','width:22px;height:22px')}${f[1]}</span><span class="dim">${f[2]?'':'tap to set'}</span></div></div>`).join('')}
+   </div>
+  </div>`));
+
+add('Browsing · side menu','17 · Settings',
+ 'Six things, each one row. Updates shows the pinned build, because we never auto-update. Restart and power controls sit at the bottom, and power off needs a hold.',
+ withRail(4,`<div class="tb"><div class="l"><span class="ttl">Settings</span></div><div class="r">${I('wifi','width:22px;height:22px')}<span>4:07 PM</span>${light(0)}</div></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:76px;gap:8px;flex:1;min-height:0;align-content:start">
+   ${[['wifi','Wi-Fi','Home network · strong'],['screen','Screen','80% · glance after 2 min'],['sun','Light','Off 10 min after a print'],['db','Spoolman','Connected · 27 spools'],['pin','Updates','Pinned · Rinkhals 20261119'],['info','About','printer-ip · Klipper']].map(r=>`<div class="set">${I(r[0])}<div style="flex:1;min-width:0"><div class="t">${r[1]}</div><div class="d">${r[2]}</div></div>${I('chev','color:var(--tx3)')}</div>`).join('')}
+  </div>
+  <div class="row" style="grid-template-columns:1fr 1fr 1fr;margin-top:8px">${btn('Restart Klipper',{icon:I('restart')})}${btn('Reboot',{icon:I('again')})}${btn('Power off',{dng:1,icon:I('power'),sub:'Hold 1 s'})}</div>`));
+
+add('System · full width','18 · Wi-Fi password',
+ 'A full-width keyboard at 70 px keys, the biggest the panel allows. Join is the white key. The password field shows the last character briefly, and Show reveals it all.',
+ full(`<div class="tb"><div class="l">${backp('Wi-Fi')}<span class="ttl">Join "Home network"</span></div><div class="r"><span>4:08 PM</span></div></div>
+  <div style="display:flex;gap:8px;flex:none"><div class="tile" style="flex:1;height:60px;display:flex;align-items:center;padding:0 18px;font-size:26px;letter-spacing:4px;box-shadow:inset 0 0 0 2px #4a505a">••••••••k<i style="width:2px;height:30px;background:#fff;margin-left:3px;display:block"></i></div><div class="b" style="height:60px;width:120px">${I('eye')}Show</div></div>
+  <div style="display:flex;flex-direction:column;gap:7px;margin-top:auto">
+   <div class="row" style="grid-template-columns:repeat(10,1fr);gap:6px">${'qwertyuiop'.split('').map(k=>`<div class="key">${k}</div>`).join('')}</div>
+   <div class="row" style="grid-template-columns:.5fr repeat(9,1fr) .5fr;gap:6px"><span></span>${'asdfghjkl'.split('').map(k=>`<div class="key">${k}</div>`).join('')}<span></span></div>
+   <div class="row" style="grid-template-columns:1.5fr repeat(7,1fr) 1.5fr;gap:6px"><div class="key f">${I('shift')}</div>${'zxcvbnm'.split('').map(k=>`<div class="key">${k}</div>`).join('')}<div class="key f">${I('bksp')}</div></div>
+   <div class="row" style="grid-template-columns:1.5fr 1fr 5fr 1fr 2.5fr;gap:6px"><div class="key f">123</div><div class="key">-</div><div class="key" style="font-size:18px;color:var(--tx2)">space</div><div class="key">.</div><div class="key" style="background:var(--pri);color:#000;font-size:20px;font-weight:700">Join</div></div>
+  </div>`));
+
+add('System · full width','19 · Starting up',
+ 'Our own boot screen, from the first second. If the network never comes up, the stock firmware restores itself after 3 minutes (the Phase 3 dead-man), and the screen says that honestly instead of hanging.',
+ `<div class="ks full"><div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;padding:0 60px">
+  <div style="display:flex;align-items:center;gap:14px">${spool('#c9ced6',52)}<div style="font-size:44px;font-weight:800;letter-spacing:-1.5px">Kobra S1</div></div>
+  <div style="display:flex;gap:30px;margin-top:40px;font-size:20px">
+   ${[['System',2],['Wi-Fi',2],['Klipper',1],['Spoolman',0]].map(s=>`<div style="display:flex;align-items:center;gap:10px;${s[1]===0?'color:var(--tx3)':''}"><span class="n" style="width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;${s[1]===2?'background:var(--ok);color:#000':s[1]===1?'box-shadow:inset 0 0 0 3px #fff':'box-shadow:inset 0 0 0 2px #3a3f47'}">${s[1]===2?I('check','width:18px;height:18px;stroke-width:3'):s[1]===1?'<i style="width:9px;height:9px;border-radius:50%;background:#fff;display:block"></i>':''}</span><span style="${s[1]===1?'font-weight:700':''}">${s[1]===1?'Connecting to Klipper':s[0]}</span></div>`).join('')}
+  </div>
+  <div class="dim" style="margin-top:44px;text-align:center;line-height:1.45">If this takes more than 3 minutes, the original firmware comes back<br>by itself so you're never locked out.</div>
+ </div></div>`);
+
+/* ---------- qr (picture, not a control) ---------- */
+function qr(s){const n=25,c=s/n;let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;let r='';
+ const fin=(x,y)=>`<rect x="${x*c}" y="${y*c}" width="${7*c}" height="${7*c}" fill="#000"/><rect x="${(x+1)*c}" y="${(y+1)*c}" width="${5*c}" height="${5*c}" fill="#fff"/><rect x="${(x+2)*c}" y="${(y+2)*c}" width="${3*c}" height="${3*c}" fill="#000"/>`;
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){const inF=(x<8&&y<8)||(x>16&&y<8)||(x<8&&y>16);if(!inF&&rnd()>.52)r+=`<rect x="${x*c}" y="${y*c}" width="${c+.3}" height="${c+.3}" fill="#000"/>`}
+ return `<svg width="${s+20}" height="${s+20}" viewBox="-10 -10 ${s+20} ${s+20}" style="border-radius:12px;background:#fff;display:block"><rect x="-10" y="-10" width="${s+20}" height="${s+20}" fill="#fff"/>${r}${fin(0,0)}${fin(18,0)}${fin(0,18)}</svg>`}
+
+/* ---------- mount ---------- */
+const host=document.getElementById('frames');let last='';
+S.forEach(s=>{if(s.grp!==last){host.insertAdjacentHTML('beforeend',`<div class="grp">${s.grp}</div>`);last=s.grp}
+ const body=Array.isArray(s.html)?`<div class="minis">${s.html.map((h,i)=>`<figure>${h}<figcaption>${s.mini[i]}</figcaption></figure>`).join('')}</div>`:s.html;
+ host.insertAdjacentHTML('beforeend',`<div class="shot"><h3>${s.title}</h3><p>${s.note}</p>${body}</div>`)});
+/* single-screen render mode: #r=N */
+const m=location.hash.match(/^#r=(\d+)$/);
+if(m){const k=[...document.querySelectorAll('.ks')][+m[1]].cloneNode(true);const st=[...document.querySelectorAll('style')].map(x=>x.cloneNode(true));
+ document.body.innerHTML='';st.forEach(x=>document.head.appendChild(x));document.body.style.cssText='margin:0;background:#000';k.style.cssText+=';margin:0;box-shadow:none;border-radius:0;zoom:1';document.body.appendChild(k)}
+})();
+</script>

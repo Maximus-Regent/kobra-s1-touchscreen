@@ -1,0 +1,66 @@
+# Versions and provenance
+
+Never auto-update a pin. Change a row only on purpose, write down why, and record a verified digest.
+
+## Printer base
+
+| Artifact | Version | SHA-256 | Source |
+|---|---|---|---|
+| Anycubic stock firmware | **2.7.2.7** | n/a (read from `/useremain/dev/version`) | Anycubic |
+| Rinkhals installer (KS1) | `20261123_01_test` | `e33cbe50db03d3ee9856ca4cb3051aaf6fd6af06f8740b29496a9cf3d232af1e` | [rinkhals-community/Rinkhals releases](https://github.com/rinkhals-community/Rinkhals/releases) |
+| Rinkhals update (KS1) | `20261123_01_test` | `0bac5accdb57f82eb52f04853e4bf17940dac7a36230aacba7456cee052a8198` | same |
+
+**Why this Rinkhals build:** it's the newest KS1 build. It includes the Kobra S1 warm-reboot hang fix from
+`20261118_02_test` and later Moonraker and ACE fixes. Stable `20261101_01` predates the reboot fix. Rinkhals supports
+KS1 firmware `2.7.0.9` and `2.7.2.7`.
+
+## App build
+
+| | |
+|---|---|
+| Release | **v0.9.0-rc1** |
+| Integration layer | `L17-adaptive-rich` (frozen) |
+| Layer manifest SHA-256 | `6edb5a89c2a61527b8a3d24e60f9501ecf9f5e722068e1e1911375ff68c5dfc8` |
+| `main.py` SHA-256 | `36677d99ae43bf8d08b2715639f6309653943c79c62a46cca3f6d2c390f2ab8b` |
+| Repo manifest | [`app/SHA256SUMS`](../app/SHA256SUMS) (verify with `scripts/verify.sh`) |
+
+The runtime files in `app/` are byte-identical to the frozen layer. The repo only moved build-time files out of
+the app tree: `ui_transition_rows.c` and `hero_tint_worker.c` to `native/`, and `pack_turntable.py` to
+`tools/assets/`. It also dropped the integration-only `main.py.orig` and the build scripts, which were rewritten
+under `native/`.
+
+### Native binaries
+
+| File | SHA-256 | Built from |
+|---|---|---|
+| `app/artifacts/ui_transition.so` | `2e70c8730587a108f00a81f7d0bd04a1ff7f6b8d1c2f51e918d2cdfa613b0ae9` | `native/ui_transition/` (clang 18, uClibc sysroot) |
+| `app/hero_tint_worker` | `01127e3d29cf59a7d92b554c2e85ff04ed22a4edf1548ef09c1d17f3db8b1bea` | `native/tint_worker/` (static, zlib 1.3.1, adaptive memory floor) |
+| `app/boot-player` | `58c0e8ecf9e668b3a011ba3a8a8ef9be330dbc0830ecf716829108868e3750c0` | `native/boot_player/` (static) |
+
+`native/SHA256SUMS` carries the same digests.
+
+## Integration layers
+
+The app was assembled as a stack of frozen layers on top of the v2 app. Each layer was replayed, verified on the
+host, and, where noted in the [changelog](../CHANGELOG.md), checked on the panel.
+
+| Layer | Change | Manifest SHA-256 (prefix) |
+|---|---|---|
+| Base | Retained views (Render), press and hold model (Motion), ordered evdev, KMS, thumbnails and turntable (Pipeline), opt-in perf hook | n/a |
+| L1 | Touch feel: slide-off cancel, short Files flings | n/a |
+| L2 | Native Stop-hold sweep | n/a |
+| L3 | Idle: wake deadlines instead of polling | n/a |
+| L4b | Files: six retained tiles, size-aware thumbnail cache | n/a |
+| L5 | Moonraker WebSocket client | n/a |
+| L6 | Startup gating, Home bootstrap, WLAN gate | n/a |
+| L7 | Memory bounds, heap trim, OOM adjustment | n/a |
+| L8 | Instant navigation snapshots, plus KMS tune, NOFLASH, MEMGATE, SCALER/SCALER2, K3PID, NICE-REBASE, VIEWDEADLINE, MMU, FRESH/HERO/CAPTURE and the boot player | n/a |
+| L9 | r5 visual system and printer-only Home hero | `e6657b401969` |
+| L10 | Filament r5: ACE composite with per-spool tint | `4f802f1b97fa` |
+| L11 | Shared boot, Startup and Offline waiting art | `86a175e08a75` |
+| L12 | r5.1 polish, FLASHGATE, native tint worker | `b8f2fa04e8bf` |
+| L13 | Review fixes: snapshot stamps, render recovery, tint permissions, cancel cooldown | `20445ef5fceb` |
+| L14 | FX60: primed NEON slide and fade | `cc98814f7590` |
+| L15 | Memory budget review | `910b1ffad784` |
+| L16 | PrintMode RICH/LEAN | `d4b201a67441` |
+| **L17** | **Adaptive RICH memory and the adaptive tint worker** | **`6edb5a89c2a6`** |

@@ -1,0 +1,178 @@
+# Architecture
+
+The app is one Python process (`app/main.py`) running under a small shell supervisor (`app/kobra-ui.sh`). Three
+native helpers sit beside it. It talks to Klipper only through Moonraker, and it draws straight to the display
+controller with DRM/KMS.
+
+```mermaid
+flowchart TB
+  subgraph SVC[Printer services]
+    K[Klipper / gklib<br/>nice −5]
+    MR[Moonraker :7125]
+    K3[K3SysUi<br/>stock UI, paused]
+  end
+
+  subgraph KUI["90-kobra-ui (Rinkhals app)"]
+    SUP[kobra-ui.sh<br/>supervisor]
+    BP[boot-player<br/>native Wi-Fi wait]
+    subgraph APP["main.py (Python 3.11 + LVGL 9)"]
+      IN[queued_pointer<br/>ordered evdev]
+      MC[moon.py<br/>WS subscriptions + HTTP commands]
+      ST[UI state]
+      PM[printmode<br/>RICH / LEAN]
+      MB[memory_budget<br/>adaptive RAM]
+      VW[retained views<br/>Home · Filament · Files · Controls · Settings]
+      IN2[instant_nav<br/>CMA snapshots]
+      TR[ui_transition<br/>NEON compositor .so]
+      KD[kms_display<br/>atomic flips]
+      H3[hero3d<br/>turntable + tint]
+    end
+    TW[hero_tint_worker<br/>nice +19]
+  end
+
+  MR <-- WebSocket / HTTP --> MC
+  MC --> ST --> VW
+  ST --> PM
+  PM --> VW & IN2 & H3 & MB
+  MB --> IN2 & H3
+  IN --> VW
+  VW --> IN2 --> TR --> KD
+  VW --> KD
+  H3 --> VW
+  TW -. tinted frame cache .-> H3
+  KD --> PANEL[(800×480 panel<br/>DRM/KMS)]
+  SUP -- SIGSTOP --> K3
+  SUP --> BP -- handoff receipt --> KD
+  SUP --> APP
+```
+
+## Process model
+
+| Piece | Role |
+|---|---|
+| `kobra-ui.sh` | Supervisor started by the Rinkhals app manager. It waits for the Wi-Fi gate, pauses `K3SysUi` (stock starts `wpa_supplicant`/`udhcpc`, so it has to run first), starts the boot player on a cold takeover, then runs `main.py` and restarts it if it exits. Exports `UI_NICE=10`, appends the vendor library dir for the Python child, and restores fbcon and brightness on exit via `kms_restore.py`. |
+| `main.py` | The UI: views, state machine, command flows. |
+| `boot-player` | Static C binary that draws the boot and Wi-Fi-wait screen on fb0 from packed `boot-assets/` before Python is up. |
+| `hero_tint_worker` | Static C binary that pre-bakes filament-tinted hero frames into `cache/hero/` at nice +19. It exits when the app exits or when `MemAvailable` drops below its floor. |
+| `artifacts/ui_transition.so` | NEON row compositor loaded with `ctypes` for slide and fade transitions. |
+
+**Crash policy.** The supervisor treats "can't reach Moonraker" as "printing". During a print it only restarts the
+UI. After three crashes in 60 s *with a confirmed idle state*, it writes `.skip-once` and reboots once into the
+stock screen. That's needed because K3SysUi can't repaint after being paused.
+
+## Display path
+
+- **KMS first.** `kms_display.py` submits asynchronous atomic flips of XRGB8888 pages, three pages when available.
+  The panel is mounted upside down, so damaged regions are rotated 180° in software before they reach a page. If
+  KMS isn't available, it falls back to a fused, rotated fbdev path (`fbdev_180.py`).
+- **Retained views.** The five rail views (Home, Filament, Files, Controls, Settings) keep their widget trees.
+  Updates mutate them in place, and a view rebuilds only when its signature changes.
+- **Instant navigation.** During idle time, `instant_nav.py` captures fresh snapshots of rail pages into
+  CMA-backed scanout buffers. A tap on a cached destination can present at once (a "cut") or supply the endpoint
+  for an animated transition. Freshness checks cover printer status and the hero and ACE state. Input always
+  beats capture: recent touches, pending drawing and active composites defer it.
+- **Transitions.** `ui_transition.py` + `ui_transition.so` composite the outgoing shadow page and the cached
+  destination row by row with NEON, at the 76.22 Hz panel cadence. A slide takes 22 frames (~289 ms) and a fade 17
+  (~223 ms). The first flip is primed. Late intermediate frames are skipped, never queued. A press mid-transition
+  finishes it and swallows the contact until lift. LEAN mode uses cuts.
+
+## Input
+
+`queued_pointer.py` reads `/dev/input/event0` in order and queues complete contacts. Stock LVGL evdev polls the
+latest state, so it drops a short tap that falls inside a long UI tick. The ordered reader delivers 6/6 taps
+across a 300 ms stall where stock delivers 0/6. The reader stops dispatching at each release, so a view change
+lands before the next buffered tap. `touch_gesture.py` adds slide-off cancel, drag-vs-tap discrimination and
+short flings. The first touch on a dimmed screen only wakes it and is consumed through lift. `reset_touch_axes()`
+writes an X/Y = −1 frame at start: the kernel drops repeated ABS values, so without it the first tap at the same
+pixel would read as (0, 0).
+
+## Moonraker client
+
+`moon.py` does a bounded HTTP bootstrap before the first frame. After that it subscribes over `/websocket` to
+the printer objects it needs and consumes status, file-list, light and history notifications, with keepalive and
+reconnect backoff. Commands and targeted reads go through HTTP workers. Compared with the earlier polling
+client, Moonraker's own idle CPU dropped from ~8.4 % to 2.7 %.
+
+Gotchas the client works around:
+
+- Rinkhals `MMU_*` macros swallow the rest of a multi-line G-code script and report success even when they fail.
+  The app sends `M104 S0` and similar commands separately and verifies outcomes through `mmu.gate` and dryer
+  status.
+- Moonraker doesn't list `.gcode.3mf`, so the app scans the gcodes directory itself. Files received while the
+  clock read 1970 sort by their `MMDD-HHMM-` name prefix.
+
+## PrintMode
+
+`printmode.py` picks one of two policies and applies it to motion, caches and scheduling:
+
+| | RICH | LEAN |
+|---|---|---|
+| When | ≥ 10 s of *confirmed* idle | printing, paused, preheating, local commands, pending start, MMU activity, stale or unknown state |
+| Priority | nice 0 | nice +10 (immediately) |
+| Transitions | animated slide or fade | cuts |
+| Hero | idle spin + drag | frozen idle motion, drag still works |
+| Live updates | full rate | 2 Hz |
+| Thumbnails | prefetch neighbouring pages | visible page only |
+| Caches | grow into free RAM | speculative work stops, releasable caches shed |
+
+The switch to LEAN drops priority at once. The visual switch and cache release wait for the current gesture or
+transition to finish, so nothing tears mid-animation. Attention changes (errors, runout) paint immediately in
+both modes. `gklib` runs at nice −5 and the UI never goes below 0.
+
+## Memory
+
+`memory_budget.py` and `rich_tints.py` implement an adaptive policy based on `MemAvailable`:
+
+- **Grow** above 48 MiB: in order, five rail snapshot pages, the symmetric Files window, tint packs for every
+  loaded colour, then extra thumbnail previews.
+- **Soft-shed** below 44 MiB: stop speculative admissions, unmap unbound previews and speculative tiles, retire
+  unbound snapshots. The target is to finish within ~2 s once surfaces are idle.
+- **Hard-shed** below 40 MiB. The RICH RSS ceiling is ~90 MiB, and LEAN aims for ~42 MiB steady.
+- After shedding, the app queues one `malloc_trim` (uClibc 1.0.44 exports it) at idle.
+- The app sets `oom_score_adj=250` so the kernel reclaims it before print services.
+
+`KOBRA_ADAPTIVE_RAM=0` restores the fixed budget (shed below 66 MiB, resume at 70 MiB, with tint worker
+start/stop/abort at 68/66/63 MiB).
+
+## Home hero and Filament
+
+- **Home** shows the printer alone. `hero3d.py` scrubs a 72-frame, 336×428 pre-rendered turntable
+  (`hero/kobra_printer/`, zlib-packed XRGB8888 frames in light-on and light-off sets). The loaded filament is
+  composited into the feed tube in its real colour using an A8 mask per frame. While the tint cache warms, a live
+  tint overlay renders the same result. `hero_tint_worker` fills the cache in the background.
+- **Filament** shows the ACE Pro as one 368×280 still (`assets/ace/`). `ace_widget.py` composites per-slot spool
+  tints, empty-bay patches, the selection ring and the bay LED in the same frame.
+- Layout constants live in `hero_layout.py` and are shared with the boot player, so boot and Home line up
+  pixel for pixel.
+
+## Thumbnails
+
+Slicer previews come from Moonraker metadata or from inside the 3MF. Decoding is bounded and serial at nice +19.
+libpng decodes to pixel buffers, the vendor `libswscale` (loaded at runtime from the printer's `/ac_lib`, not
+shipped here) does native scaling, and LVGL gets sized pixel descriptors. Files reuses one six-tile grid and a
+raw flash cache. Hidden Files pages only use cached pixels.
+
+## Boot and handoff
+
+1. K3SysUi starts Wi-Fi. The supervisor waits for the WLAN gate, then pauses stock.
+2. On a cold takeover, `boot-player` draws the hero and a status plate ("Connecting to Wi-Fi", the network name,
+   "Starting…") on fb0 from `boot-assets/`.
+3. `main.py` builds Home, claims the player's last frame with a handoff receipt, keeps it visible through the
+   first KMS flip, then reveals Home. Nothing flashes.
+4. A warm restart with Wi-Fi already up skips the player.
+
+## Source map
+
+| File | Responsibility |
+|---|---|
+| `main.py` | App, views, flows, run loop (`select` on input + DRM, LVGL and flip deadlines) |
+| `moon.py`, `moonwire.py` | Moonraker client, minimal RFC 6455 WebSocket |
+| `printmode.py`, `ui_priority.py` | RICH/LEAN policy, nice management |
+| `memory_budget.py`, `rich_tints.py`, `heap_trim.py` | Adaptive memory policy, tint-pack admission, `malloc_trim` |
+| `kms_display.py`, `kms_restore.py`, `kms-tunables.sh`, `fbdev_180.py` | Scanout, recovery, optional kernel tunables (all off by default) |
+| `instant_nav.py`, `ui_transition.py`, `ui_motion.py` | Snapshots, transitions, motion tokens |
+| `queued_pointer.py`, `touch_gesture.py`, `ui_events.py` | Input |
+| `hero3d.py`, `hero_tint.py`, `hero_layout.py`, `turntable.py`, `ace_widget.py` | 3D assets |
+| `thumbs.py`, `thumbs_lv.py`, `thumb_cache.py`, `files_thumb_pixels.py` | Thumbnails |
+| `boot_handoff.py`, `waiting_art.py` | Boot player handoff, waiting and offline art |
+| `perfmon.py` | Opt-in perf CSV hook (`KOBRA_PERF=1`) |

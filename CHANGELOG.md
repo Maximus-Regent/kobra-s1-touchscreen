@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+Every PR updates the `Unreleased` section.
+
+## [Unreleased]
+
+## [0.9.0-rc1] - 2026-12-02
+
+First import of the touchscreen app as a release candidate. It's built from the frozen `L17-adaptive-rich`
+integration layer (manifest `6edb5a89…c5dfc8`). See [docs/VERSIONS.md](docs/VERSIONS.md).
+
+### Added
+
+- **Photoreal 3D Home hero.** A 72-frame printer-only turntable in two light states, with drag-to-rotate, idle
+  spin and the loaded filament shown in its real colour. The native `hero_tint_worker` pre-bakes tinted frames.
+- **ACE Pro Filament screen.** Per-spool tint, empty bays, a selection ring and a bay LED, all composited in the
+  same frame.
+- **FX60 transitions.** A primed NEON compositor for slides and fades on KMS pages: 71 FPS median slide, first
+  flip in ~29 ms.
+- **Instant navigation.** Fresh CMA snapshots of rail pages give cached cuts in ~13 ms median.
+- **PrintMode.** RICH after 10 s of confirmed idle, LEAN (nice +10, cuts, 2 Hz live updates, shed caches) the
+  rest of the time.
+- **Adaptive RAM.** Caches grow above 48 MiB `MemAvailable`, soft-shed below 44 MiB and hard-shed below 40 MiB.
+  `KOBRA_ADAPTIVE_RAM=0` restores the fixed budget.
+- **Native boot player.** Draws the Wi-Fi wait screen before Python starts, with a seamless handoff to Home.
+- **Ordered evdev input**, so taps aren't lost during UI stalls. Also slide-off cancel and short Files flings.
+- **Moonraker WebSocket client** with subscriptions, keepalive and reconnect backoff.
+- **r5.1 visual system** across every screen and state ([docs/design/SPEC.md](docs/design/SPEC.md)).
+- **Deploy tooling (release candidate).** Verified backup, atomic `RENAME_EXCHANGE` swap, health checks,
+  automatic and manual rollback, plus a host rehearsal.
+- **Developer tooling.** Fake-Moonraker harness, touch injector, icon pipeline, Blender scene sources.
+
+### Known issues
+
+- The final paired panel speed hold and a supervised real print are still pending. See
+  [docs/RUNBOOK.md#open-items](docs/RUNBOOK.md#open-items).
+- On a real printer, `deploy.sh` requires the PID-tagged touch-grab marker from the upcoming touch-grab layer,
+  so rc1 installs by hand ([docs/DEPLOY.md](docs/DEPLOY.md#manual-install)).
+- Transitions still miss some vblanks at 76.22 Hz.
+- The Files six-thumbnail p95 is above target on a warm page turn.
+
+[Unreleased]: https://github.com/Maximus-Regent/kobra-s1-touchscreen/compare/v0.9.0-rc1...HEAD
+[0.9.0-rc1]: https://github.com/Maximus-Regent/kobra-s1-touchscreen/releases/tag/v0.9.0-rc1
