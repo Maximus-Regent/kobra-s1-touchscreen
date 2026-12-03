@@ -66,7 +66,7 @@ from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDT
 from ui_motion import (Motion, LinearFill, FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
                        PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK, PAGE_TRAVEL_PX)
-from ui_type import FIGURE_SPACE, GlyphWarmup, create_font
+from ui_type import GlyphWarmup, create_font
 from touch_gesture import Contact
 if PROFILE_STARTUP:
     _startup_profile.append(('imports loaded', time.monotonic()))
@@ -357,12 +357,9 @@ def slot_match(want, color, gate):
     return 'match' if colors_match(color, gate['c']) else 'different_color'
 
 
-def clock(t=None, pad_hour=False):
+def clock(t=None):
     lt = time.localtime(t or time.time())
-    hour = str(lt.tm_hour % 12 or 12)
-    if pad_hour:
-        hour = hour.rjust(2, FIGURE_SPACE)
-    return '%s:%02d %s' % (hour, lt.tm_min, 'AM' if lt.tm_hour < 12 else 'PM')
+    return '%d:%02d %s' % (lt.tm_hour % 12 or 12, lt.tm_min, 'AM' if lt.tm_hour < 12 else 'PM')
 
 
 def duration_minutes(sec):
@@ -378,15 +375,12 @@ if HOTPATH_TUNING:
     format_minutes = lru_cache(maxsize=128)(format_minutes)
 
 
-def dur(sec, fixed=False):
+def dur(sec):
     sec = max(0, int(num(sec)))
-    if HOTPATH_TUNING and not fixed:
+    if HOTPATH_TUNING:
         return format_minutes(sec // 60)
     h, m = sec // 3600, (sec % 3600) // 60
-    value = str(h or m)
-    if fixed:
-        value = value.rjust(2, FIGURE_SPACE)
-    return '%sh %02dm' % (value, m) if h else value + 'm'
+    return '%dh %02dm' % (h, m) if h else '%dm' % m
 
 
 _TAIL = re.compile(r'(_plate\(\d+\))?(_[A-Za-z][A-Za-z0-9+\-]*)?_\d+(\.\d+)?(mm)?_(\d+d)?(\d+h)?(\d+m)?(\d+s)?$')
@@ -783,7 +777,7 @@ def wrap(p, s, x, y, t, color, width, max_lines):
     return l
 
 
-def hero_readout(parent, color, fixed_time=False):
+def hero_readout(parent, color):
     """Update a fixed group of baseline-aligned digits and smaller units."""
     chunks = [text(parent, '', 0, baseline(205, token), token, color)
               for token in ('hero', 'display', 'hero', 'display')]
@@ -800,8 +794,6 @@ def hero_readout(parent, color, fixed_time=False):
         x = FX - 2
         for i, label in enumerate(chunks):
             part = parts[i] if i < len(parts) else ''
-            if fixed_time and part.isascii() and part.isdigit():
-                part = part.rjust(2, FIGURE_SPACE)
             label.set_text(part)
             label.set_x(x)
             if part:
@@ -2456,7 +2448,7 @@ class App:
         return changed
 
     def refresh_hidden(self, now):
-        if not self.first_frame_rendered or self.pointer.reports.queue:
+        if not self.first_frame_rendered or self.idle_input_pending():
             return
         previous = self.current
         key, screen = None, None
@@ -2571,7 +2563,8 @@ class App:
         return max(self.last_touch + IDLE_TOUCH_GAP, frame_at + IDLE_FRAME_GAP, self.idle_work_again)
 
     def idle_input_pending(self):
-        if self.pointer.reports.queue:
+        reports = getattr(self.pointer, 'reports', None)
+        if reports is not None and reports.queue:
             return True
         fd = getattr(self.pointer, 'fd', None)
         return fd is not None and bool(select_fds([fd], [], [], 0)[0])
@@ -3359,7 +3352,7 @@ class App:
         tl = None if offline else text(parent, '', clock_right - 112, baseline(40, 'body'), 'body', TX2,
                                        width=112, align='right')
         bx = rx - M - 112 - 24 - 76           # bed block 444..520
-        nx = bx - 16 - 76                      # nozzle block 352..428
+        nx = bx - 17 - 76                      # nozzle block 351..427
         icon(parent, 'bed', bx - 4, cy - IC_S // 2, IC_S, TX3)
         bl = text(parent, '', bx + IC_S, baseline(40, 'body_s'), 'body_s', TX3 if offline else TX, width=52, align='right')
         icon(parent, 'nozzle', nx - 4, cy - IC_S // 2, IC_S, TX3)
@@ -3629,7 +3622,7 @@ class App:
             name = name_text(o, short_name(fn), tx, y, 'body_s', tw, 3)
             meta_y = name.get_y() + name.get_height() + 4
             if printing:
-                progress_label = text(o, '', tx, meta_y, 'caption', TX2, width=tw)
+                progress_label = text(o, '', tx, meta_y, 'caption', TX2, width=tw + G, lines=2)
                 _, progress_bar = bar(o, tx, 136, tw, 8, WARN if paused else color, track=S3, marker=False)
                 self.cache.pop('h_p', None)
             else:
@@ -3683,8 +3676,8 @@ class App:
                     caption, progress = 'Heating ' + name, temp / target if target > 0 else 0
                 else:
                     progress = self.progress()
-                    percent = str(int(progress * 100)).rjust(3, FIGURE_SPACE)
-                    caption = 'Preparing print…' if heating else '%s%% · %s left' % (percent, dur(self.time_left(), fixed=True))
+                    caption = ('Preparing print…' if heating else
+                               '%d%% · %s left' % (progress * 100, dur(self.time_left())))
                 self.setx('h_p', progress_label, caption)
                 progress_bar(progress, self.snapshot_widget_changing)
             if start is not None:
@@ -4480,13 +4473,13 @@ class App:
             if feed_button is not None:
                 self.update_filament_progress(feed_button)
             d = self.dryer()
-            status = 'Drying %s°' % str(int(d['target'])).rjust(2, FIGURE_SPACE) if d['on'] else 'Dryer off'
+            status = 'Drying %d°' % d['target'] if d['on'] else 'Dryer off'
             if d['on']:
                 ds = self.dry_started
                 if d['left'] > 0:
-                    status += ' · %s left' % dur(d['left'] * 60, fixed=True)
+                    status += ' · %s left' % dur(d['left'] * 60)
                 elif ds and (left := ds[1] * 60 - (time.time() - ds[0])) > 0:
-                    status += ' · %s left' % dur(left, fixed=True)
+                    status += ' · %s left' % dur(left)
             return dryer_status.update((status, d['on']), self.filament_dryer_status, status, d['on'])
 
         view.parts.append(refresh)
@@ -4680,7 +4673,7 @@ class App:
         for k, (obj, name, pre, cmd, cap) in enumerate(rows):
             y = k * 176
             text(parent, name, 0, y, 'title')
-            cur = text(parent, '', -2, y + lh('title'), 'display', width=144, align='right')
+            cur = text(parent, '', 0, y + lh('title'), 'display', width=144)
             stl = text(parent, '', 0, y + lh('title') + lh('display'), 'caption', TX2, width=200)
             rx, rw = 224, w - 224
             button(parent, rx, y, 72, 72, '−', cb=(lambda obj=obj, cmd=cmd, cap=cap: self.bump(obj, cmd, -5, cap)), t='headline')
@@ -5004,8 +4997,7 @@ class App:
             name, current, goal = heat
             temp, target = self.heater('heater_bed' if name == 'bed' else 'extruder')
             progress = min(.95, self.thermal_progress('start', name, temp, target))
-            actual = str(current).rjust(len(str(goal)), FIGURE_SPACE)
-            step, line = 'Heating ' + name, '%s° → %d°' % (actual, goal)
+            step, line = 'Heating ' + name, '%d° → %d°' % (current, goal)
         else:
             state = self.st()
             action = (state.get('mmu') or EMPTY).get('action') or ''
@@ -5046,7 +5038,7 @@ class App:
     def scr_print(self):
         self.topbar(FX, left=self.menu_pill, full=True)
         title = Region(self.scr, FX, BODY_Y, 480, 24)
-        readout, tint_readout = hero_readout(self.scr, TX, fixed_time=True)
+        readout, tint_readout = hero_readout(self.scr, TX)
         run_sub = text(self.scr, '', FX, 236, 'body', TX2, width=496)
         pause_sub = text(self.scr, '', FX, 224, 'body', WARN, width=496, lines=3)
         pause_sub.set_long_mode(lv.LABEL_LONG_MODE.CLIP)
@@ -5118,7 +5110,7 @@ class App:
                 if heating:
                     name, actual, target = heating
                     readout('%d°' % target)
-                    sub = 'Heating %s · %s° → %d°' % (name, str(actual).rjust(len(str(target)), FIGURE_SPACE), target)
+                    sub = 'Heating %s · %d° → %d°' % (name, actual, target)
                 else:
                     readout('Starting')
                     sub = 'Leveling and loading filament'
@@ -5142,7 +5134,7 @@ class App:
                     done_at = time.time() + left
                     minute = int(done_at) // 60
                     if minute != eta_minute:
-                        eta_minute, eta = minute, 'left · done ' + clock(done_at, pad_hour=True)
+                        eta_minute, eta = minute, 'left · done ' + clock(done_at)
                     sub = eta
             if not paused:
                 warm = bool(starting and heating)
@@ -5153,10 +5145,7 @@ class App:
             if tl_:
                 pair = self.cache.get('layers')
                 if not isinstance(pair, tuple) or pair[0] != cl or pair[1] != tl_:
-                    current = str(cl).rjust(len(str(tl_)), FIGURE_SPACE)
-                    self.snapshot_widget_changing(lay)
-                    lay.set_text('Layer %s / %d' % (current, tl_))
-                    self.cache['layers'] = cl, tl_
+                    self.set_formatted('layers', lay, (cl, tl_), 'Layer %d / %d')
             else:
                 self.setx('layers', lay, 'Preparing…' if starting else '')
             if starting and heating:
@@ -5167,7 +5156,7 @@ class App:
             sf = num((st.get('gcode_move') or {}).get('speed_factor'), 1.0) or 1.0
             percent = round(sf * 100)
             if speed != percent:
-                tune.subtitle.set_text('Speed %s%%' % str(percent).rjust(3, FIGURE_SPACE))
+                tune.subtitle.set_text('Speed %d%%' % percent)
                 speed = percent
             move_bar(p)
 
@@ -5323,8 +5312,8 @@ class App:
         def live():
             temp = num((self.st().get('heater_bed') or {}).get('temperature'))
             cool = temp < 36
-            line = 'Bed %s° · ready to remove' if cool else 'Bed %s° · cooling to 35° for removal'
-            self.setx('bed', bed, line % str(int(temp)).rjust(3, FIGURE_SPACE))
+            line = 'Bed %d° · ready to remove' if cool else 'Bed %d° · cooling to 35° for removal'
+            self.setx('bed', bed, line % temp)
             if self.cache.get('bed_cool') != cool:
                 self.cache['bed_cool'] = cool
                 bed.set_style_text_color(lv.color_hex(OK if cool else TX), 0)

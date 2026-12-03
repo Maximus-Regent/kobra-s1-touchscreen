@@ -6,7 +6,6 @@ import lvgl as lv
 
 
 DIGITS = '0123456789'
-FIGURE_SPACE = '\u2007'
 # Default stock caches hold thousands of glyphs per face. Large readouts
 # only need their digits and units, while small text also sees file names.
 CACHE_GLYPHS = {
@@ -14,14 +13,14 @@ CACHE_GLYPHS = {
     (20, 's'): 128, (20, 'm'): 128, (18, 's'): 96, (18, 'm'): 96,
 }
 WARM_TEXT = {
-    (120, 'x'): DIGITS + FIGURE_SPACE + '°',
+    (120, 'x'): DIGITS + '°',
     (56, 'x'): DIGITS + '°hm→Starting',
     (32, 'x'): DIGITS + '°−+OffPrinter Offline',
     (24, 'b'): 'Home Files Controls Settings Filament Print Start Ready',
     (20, 's'): DIGITS + '°%−+Light Menu Back Print Pause Resume Stop Tune Off',
-    (20, 'm'): DIGITS + FIGURE_SPACE + ': APM°%/·−+<→…Layer Heating Ready Cooling Holding time left done Retry',
+    (20, 'm'): DIGITS + ': APM°%/·−+<→…Layer Heating Ready Cooling Holding time left done Retry',
     (18, 's'): 'Home Files Filament Controls Settings PRINTING HEATING STARTING PAUSED OFFLINE…',
-    (18, 'm'): DIGITS + FIGURE_SPACE + '°%·−+<→…Heating nozzle bed Cooling Holding Speed left Loading filament',
+    (18, 'm'): DIGITS + '°%·−+<→…Heating nozzle bed Cooling Holding Speed left Loading filament',
 }
 
 
@@ -55,14 +54,14 @@ class GlyphWarmup:
         end = perf_counter() + .001
         dsc = lv.ffi.new('lv_font_glyph_dsc_t *')
         for _ in range(4):
+            if perf_counter() >= end:
+                break
             job = next(self.jobs, None)
             if job is None:
                 self.jobs = None
                 break
             key, char = job
             warm_glyph(self.get_font(*key), dsc, char)
-            if perf_counter() >= end:
-                break
         self.next_at = monotonic() + .040
 
     def shed(self):
