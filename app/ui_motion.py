@@ -32,19 +32,90 @@ PROGRESS_STEP_PX = 3
 SETTLE = .22, spring_out
 FLICK = .28, ease_out
 FLICK_SAMPLE_MS = 80
-FLICK_SAMPLES = 8
+FLICK_SAMPLES = 24
 FLICK_STALE_MS = 45
 FLICK_MIN_PX_S = 450
 TAP_SLOP = 12               # Euclidean displacement also arms dragging.
 PAGE_SWIPE = 52
 PAGE_DOMINANCE = 1.6
-DRAG_FILTER_HZ = 8
-DRAG_FILTER_BETA = .035     # Hz per px/s.
-PAGE_TRAVEL_PX = 80
 EDGE_TRAVEL_PX = 32
+EDGE_GAIN = .55
 
 
 log = logging.getLogger(__name__)
+
+
+def flick_travel(speed):
+    # A cubic ease-out starts at 3 * distance / duration.
+    return speed * FLICK[0] / 3
+
+
+def rubber_band(distance):
+    stretch = EDGE_GAIN * distance
+    return EDGE_TRAVEL_PX * stretch / (EDGE_TRAVEL_PX + abs(stretch))
+
+
+class ScrollSurface:
+    """Translate one content holder inside a fixed LVGL viewport."""
+
+    def __init__(self, viewport, content, axis, span):
+        self.viewport = viewport
+        self.content = content
+        self.axis = axis
+        self.span = span
+        self.minimum = self.position = 0
+        self.translate = content.set_style_translate_x if axis == 'x' else content.set_style_translate_y
+
+    def contains(self, area, x, y):
+        self.viewport.get_coords(area)
+        rect = area._pointer[0]
+        return rect.x1 <= x <= rect.x2 and rect.y1 <= y <= rect.y2
+
+    def clamp(self, position):
+        return max(self.minimum, min(0, position))
+
+    def resize(self, motion, extent):
+        minimum = min(0, self.span - extent)
+        if minimum != self.minimum:
+            motion.stop(self.content)
+            self.minimum = minimum
+            self.shift(self.clamp(self.position))
+        if self.axis == 'x':
+            self.content.set_width(max(extent, self.span))
+        else:
+            self.content.set_height(max(extent, self.span))
+
+    def drag_origin(self):
+        # Invert the edge curve when catching a moving surface under a finger.
+        edge = self.clamp(self.position)
+        pull = self.position - edge
+        return edge + pull * EDGE_TRAVEL_PX / (EDGE_GAIN * max(1, EDGE_TRAVEL_PX - abs(pull)))
+
+    def shift(self, position):
+        position = round(position)
+        if position == self.position:
+            return False
+        self.position = position
+        self.translate(position, 0)
+        return True
+
+    def pull(self, position):
+        edge = self.clamp(position)
+        return self.shift(edge + rubber_band(position - edge))
+
+    def release(self, motion, speed, animate):
+        start = self.position
+        edge = self.clamp(start)
+        end = start + flick_travel(speed)
+        if not animate:
+            target = self.clamp(end) if start == edge and abs(speed) >= FLICK_MIN_PX_S else edge
+            if self.shift(target):
+                motion.request_frame()
+        elif start != edge:
+            motion.start(self.content, lambda t: self.shift(start + (edge - start) * t), SETTLE)
+        elif self.minimum < 0 and abs(speed) >= FLICK_MIN_PX_S:
+            rebound = None if end == self.clamp(end) else lambda: self.release(motion, 0, True)
+            motion.start(self.content, lambda t: self.pull(start + (end - start) * t), FLICK, done=rebound)
 
 
 class LinearFill:
@@ -127,9 +198,10 @@ class Motion:
             self.waiting_for_paint = False
 
     def stop(self, owner):
-        self.tracks.pop(owner._pointer, None)
+        stopped = self.tracks.pop(owner._pointer, None) is not None
         if not self.tracks:
             self.timer.pause()
+        return stopped
 
     def forget(self, e):
         owner = e.get_current_target_obj()

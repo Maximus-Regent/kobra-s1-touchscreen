@@ -63,9 +63,9 @@ from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_image_source, thumbnail_source
 from ui_events import GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, WakePipe
 from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
-from ui_motion import (Motion, LinearFill, FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
+from ui_motion import (Motion, LinearFill, ScrollSurface, FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
-                       PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK, PAGE_TRAVEL_PX)
+                       PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK)
 from ui_type import GlyphWarmup, create_font
 from touch_gesture import Contact
 if PROFILE_STARTUP:
@@ -627,6 +627,13 @@ def box(p, x, y, w, h, bg=None, r=0, border=None, bw=0, opa=255, outline=None):
     # anywhere on a button (its icon, its text column) reaches the button itself
     o.remove_flag(lv.OBJ_FLAG.CLICKABLE)
     return o
+
+
+def scroll_clip(parent, x, y, w, h):
+    viewport = box(parent, x, y, w, h)
+    viewport.remove_flag(lv.OBJ_FLAG.OVERFLOW_VISIBLE)
+    viewport.add_flag(lv.OBJ_FLAG.CLICKABLE)
+    return viewport
 
 
 def lh(t):
@@ -1377,8 +1384,8 @@ class App:
         self.touch_point = lv.point()
         self.contact = None
         self.contact_released = False
-        self.files_releases = []
-        self.files_viewport_area = lv.area()
+        self.scroll_releases = []
+        self.scroll_area = lv.area()
         self.dimmed = False
         self.render_pending = False
         self.pointer = self.create_pointer()
@@ -1421,6 +1428,7 @@ class App:
         self.overrides = {}        # path -> {tool: gate} chosen on the Start screen
         self.dry_started = None    # (time, minutes) when this screen started the dryer
         self.overlay = None
+        self.overlay_scroll = None
         self.overlay_update = None
         self.startup_since = None
         self.attn = None
@@ -1767,8 +1775,11 @@ class App:
             self.rail_press = None
             cancel_contact_press()
             contact, self.contact = self.contact, None
-            if contact is not None and contact.files_view is not None and self.shift_files(contact.files_view, 0):
-                MOTION.request_frame()
+            if contact is not None:
+                if contact.files_view is not None and self.shift_files(contact.files_view, 0):
+                    MOTION.request_frame()
+                if contact.scroll is not None and self.active_scroll() is contact.scroll:
+                    contact.scroll.release(MOTION, 0, False)
             self.contact_timer.ready()
             return
         x, y, down, us = report
@@ -1785,6 +1796,15 @@ class App:
             if not down:
                 self.release_contact(us)
                 self.contact_timer.ready()
+            elif self.contact.dragged and (self.contact.files_view is not None or self.contact.scroll is not None):
+                # The input callback may drain several reports. Paint the newest
+                # one in this handler pass, keeping all timestamps for velocity.
+                self.contact_timer.ready()
+
+    def active_scroll(self):
+        if self.modal_open():
+            return self.overlay_scroll
+        return getattr(self.current, 'list_scroll', None)
 
     def start_contact(self, x, y, us):
         self.rail_press = None
@@ -1793,17 +1813,23 @@ class App:
             hero.interaction(True)
         if self.snapshots is not None:
             self.snapshots.cancel()
-        view = None
-        if self.view == ('browse', 'files') and not self.guard() and not self.modal_open():
-            surface = self.current.files_drag_surface
-            surface.get_parent().get_coords(self.files_viewport_area)
-            area = self.files_viewport_area._pointer[0]
-            if area.x1 <= x <= area.x2 and area.y1 <= y <= area.y2:
-                view = self.current
-                MOTION.stop(surface)
-                if self.shift_files(view, 0):
-                    MOTION.request_frame()
-        self.contact = Contact(x, y, us, view)
+        view = scroll = None
+        caught = False
+        if not self.guard():
+            if self.view == BROWSE_VIEWS['files'] and not self.modal_open():
+                surface = self.current.files_drag_surface
+                surface.get_parent().get_coords(self.scroll_area)
+                area = self.scroll_area._pointer[0]
+                if area.x1 <= x <= area.x2 and area.y1 <= y <= area.y2:
+                    view = self.current
+                    caught = MOTION.stop(surface)
+                    if self.shift_files(view, 0):
+                        MOTION.request_frame()
+            elif (active := self.active_scroll()) is not None and active.contains(self.scroll_area, x, y):
+                scroll = active
+                caught = MOTION.stop(scroll.content)
+        self.contact = Contact(x, y, us, view, scroll)
+        self.contact.dragged = caught    # A touch that stops motion cannot activate a button.
         self.contact_released = False
         self.moon.set_touching(True)
         self.contact_timer.reset()
@@ -1824,8 +1850,8 @@ class App:
     def release_contact(self, us):
         contact = self.contact
         self.contact_released = True
-        if contact is not None and contact.files_view is not None and contact.dragged:
-            self.files_releases.append((contact, us))
+        if contact is not None and contact.dragged and (contact.files_view is not None or contact.scroll is not None):
+            self.scroll_releases.append((contact, us))
 
     def files_drag_offset(self, contact):
         delta = 1 if contact.x < contact.x0 else -1
@@ -1845,10 +1871,13 @@ class App:
         if self.touch_pressed():
             self.sample_contact()
             contact = self.contact
-            if (contact is not None and contact.dragged and contact.files_view is not None
-                    and self.current is contact.files_view and not self.modal_open()):
-                if self.shift_files(contact.files_view, self.files_drag_offset(contact)):
-                    MOTION.request_frame()
+            if contact is not None and not self.guard():
+                scroll = contact.scroll
+                if (contact.files_view is not None and self.current is contact.files_view and not self.modal_open()):
+                    self.shift_files(contact.files_view, self.files_drag_offset(contact))
+                elif scroll is not None and self.active_scroll() is scroll and contact.axis == scroll.axis:
+                    scroll.pull(contact.scroll_position())
+                # LVGL schedules the damaged viewport at its normal refresh cadence.
             return
         if self.finger:
             self._up()    # releasing outside a clickable target may not send RELEASED
@@ -1861,10 +1890,20 @@ class App:
             self.rail_release_work = (hero,)
         else:
             self.finish_release_work(hero)
-        releases, self.files_releases = self.files_releases, []
+        releases, self.scroll_releases = self.scroll_releases, []
         for contact, us in releases:
-            if self.current is contact.files_view and not self.guard() and not self.modal_open():
+            if contact.files_view is not None and self.current is contact.files_view and not self.modal_open():
+                if self.guard():
+                    if self.shift_files(contact.files_view, 0):
+                        MOTION.request_frame()
+                    continue
                 self.snap_files(contact, us)
+            elif (scroll := contact.scroll) is not None and self.active_scroll() is scroll:
+                allowed = not self.guard()
+                if allowed and contact.axis == scroll.axis:
+                    scroll.pull(contact.scroll_position())
+                scroll.release(MOTION, contact.scroll_velocity(us) if allowed else 0,
+                               allowed and self.printmode.speculative)
         if self.render_pending:
             self.render()
         if self.memory_budget is not None:
@@ -1880,14 +1919,18 @@ class App:
 
     def snap_files(self, contact, us):
         animate = self.printmode.speculative
-        kind, delta, travel = contact.release(us, coast=animate)
+        kind, delta, travel = contact.release(us)
         view = contact.files_view
         surface = view.files_drag_surface
         offset = getattr(view, 'files_drag_x', 0)
         spec = SETTLE
         if delta in view.files_arrows:
+            if animate:
+                arrow = view.files_arrows[delta]
+                show_press(arrow)
+                release_press(arrow)
             self.files_turn(delta, swipe=True)
-            distance = max(abs(offset), min(PAGE_TRAVEL_PX, abs(travel)), 16)
+            distance = max(abs(offset), min(view.files_viewport_span, abs(travel)), 16)
             offset = delta * distance
             if kind == 'fling':
                 spec = FLICK
@@ -3827,14 +3870,13 @@ class App:
         text(empty, 'No print files yet', 0, 64, 26, 'b', width=664, align='center')
         text(empty, 'Slice in OrcaSlicer or Anycubic Slicer Next\nand send it to the printer.',
              0, 102, 18, 'm', TX2, width=664, align='center', lines=2)
-        viewport = box(self.scr, 120, 128, 664, 336)
-        viewport.remove_flag(lv.OBJ_FLAG.OVERFLOW_VISIBLE)
-        viewport.add_flag(lv.OBJ_FLAG.CLICKABLE)
+        viewport = scroll_clip(self.scr, 120, 128, 664, 336)
         grid = box(viewport, 0, 0, 664, 336)
         grid.add_flag(lv.OBJ_FLAG.CLICKABLE)
         view = self.current
         view.files_drag_surface = grid
         view.files_drag_x = 0
+        view.files_viewport_span = 664
         view.files_arrows = {delta: item[0] for delta, item in arrows.items()}
         view.files_ready = None
         tiles = [self.make_file_tile(grid, i) for i in range(FILES_PAGE_SIZE)]
@@ -4223,6 +4265,7 @@ class App:
     def close_overlay(self):
         ov = self.overlay
         self.overlay = self.overlay_update = None
+        self.overlay_scroll = None
         if ov is not None:
             self.request_update()
             ov.add_flag(lv.OBJ_FLAG.HIDDEN)
@@ -4246,12 +4289,23 @@ class App:
         ov = self.overlay
         title = text(pnl, '', 24, 18, 'title', width=592)
         title_text = None
-        choices = Region(pnl, 21, 65, 598, 138)
+        width = 598
+        viewport = scroll_clip(pnl, 21, 65, width, 138)
+        choices = Region(viewport, 0, 0, width, 138)
+        scroll = self.overlay_scroll = ScrollSurface(viewport, choices.obj, 'x', width)
+        first_choices = True
 
         def draw_choices(parent, gates, selected, want, color):
-            bw = (592 - 8 * (len(gates) - 1)) // len(gates)
+            nonlocal first_choices
+            columns = min(4, len(gates))
+            bw = (592 - G * (columns - 1)) // columns
+            pitch = bw + G
+            scroll.resize(MOTION, len(gates) * pitch - G + 6)
+            if first_choices and selected is not None and selected >= columns:
+                scroll.shift(scroll.clamp(-(selected - columns + 1) * pitch))
+            first_choices = False
             for i, g in enumerate(gates):
-                o = box(parent, 3 + i * (bw + G), 3, bw, 132, bg=S2 if g['ok'] else DIM, r=R_CARD,
+                o = box(parent, 3 + i * pitch, 3, bw, 132, bg=S2 if g['ok'] else DIM, r=R_CARD,
                         outline=TX if i == selected else None)
                 spool(o, (bw - 56) // 2, 12, 56, g['c'] if g['ok'] else None, empty=not g['ok'],
                       surface=S2, pressed=S3 if g['ok'] else None)
@@ -4635,8 +4689,13 @@ class App:
             tap(b, (lambda k=k: (setattr(self, 'ctl_tab', k), self.render())), S2, ext=4)
             tabs[k] = b, glyph, label
 
-        heat = box(self.scr, x0, 136, w, H - 136)
-        move = Region(self.scr, x0, 136, w, H - 136)
+        height = H - 136
+        viewport = scroll_clip(self.scr, x0, 136, w, height)
+        heat = box(viewport, 0, 0, w, height)
+        move = Region(viewport, 0, 0, w, height)
+        lists = {'heat': ScrollSurface(viewport, heat, 'y', height),
+                 'move': ScrollSurface(viewport, move.obj, 'y', height)}
+        view = self.current
         note = text(self.scr, '', X0 + 368, BODY_Y + 1, 'caption', TX3, width=w - 368, lines=2)
         self.controls_heat(heat, w, note)
         shown = None
@@ -4645,7 +4704,12 @@ class App:
             nonlocal shown
             changed = shown != self.ctl_tab
             if changed:
+                if shown is not None:
+                    outgoing = lists[shown]
+                    MOTION.stop(outgoing.content)
+                    outgoing.release(MOTION, 0, False)
                 shown = self.ctl_tab
+                view.list_scroll = lists[shown]
                 for name, (b, glyph, label) in tabs.items():
                     on = name == shown
                     set_fill(b, S3 if on else S)
@@ -4810,13 +4874,17 @@ class App:
             storage = 'Unavailable'
         dim_after = '%d min' % (DIM_AFTER // 60) if DIM_AFTER % 60 == 0 else '%d s' % DIM_AFTER
         cw = (CW - G) // 2
-        wifi = Region(self.scr, X0, BODY_Y, cw, 76)
-        ace = Region(self.scr, X0 + cw + G, BODY_Y, cw, 76)
-        self.settings_row(self.scr, X0, BODY_Y + 84, cw, 'storage', 'Storage', storage)
-        self.settings_row(self.scr, X0 + cw + G, BODY_Y + 84, cw, 'stock', 'Screen', 'Dims after ' + dim_after)
-        about = Region(self.scr, X0, BODY_Y + 168, CW, 76)
-        text(self.scr, 'Stock screen restarts the printer into the Anycubic interface.',
-             X0, 352, 'caption', TX3, width=CW)
+        height = ACT_Y - BODY_Y - G
+        viewport = scroll_clip(self.scr, X0, BODY_Y, CW, height)
+        content = box(viewport, 0, 0, CW, height)
+        self.current.list_scroll = ScrollSurface(viewport, content, 'y', height)
+        wifi = Region(content, 0, 0, cw, 76)
+        ace = Region(content, cw + G, 0, cw, 76)
+        self.settings_row(content, 0, 84, cw, 'storage', 'Storage', storage)
+        self.settings_row(content, cw + G, 84, cw, 'stock', 'Screen', 'Dims after ' + dim_after)
+        about = Region(content, 0, 168, CW, 76)
+        text(content, 'Stock screen restarts the printer into the Anycubic interface.',
+             0, 352 - BODY_Y, 'caption', TX3, width=CW)
         bw = (CW - 2 * G) // 3
         button(self.scr, X0, ACT_Y, bw, ACT_H, 'Restart screen', 'n', 'restart', cb=lambda: self.hard_exit(3))
         system = Region(self.scr, X0 + bw + G, ACT_Y, 2 * bw + G, ACT_H)

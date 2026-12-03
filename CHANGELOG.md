@@ -9,6 +9,8 @@ Every PR updates the `Unreleased` section.
 ### Changed
 
 - Center the Home title on the shared top-bar baseline and show its live status face on the printer model.
+- Keep Files paging under the finger and use the shared flick and rebound easing for Settings, Controls and the
+  start-sheet slot picker. Swipe through extended slot catalogs without shrinking the slot cards.
 
 ### Fixed
 

@@ -1,45 +1,40 @@
-"""Classify raw contact samples and map a Files drag to one page at most."""
+"""Classify raw contacts and project release momentum from report timestamps."""
 from collections import deque
-from math import pi
 
-from ui_motion import (DRAG_FILTER_BETA, DRAG_FILTER_HZ, EDGE_TRAVEL_PX, FLICK,
-                       FLICK_MIN_PX_S, FLICK_SAMPLE_MS, FLICK_SAMPLES, FLICK_STALE_MS,
-                       PAGE_DOMINANCE, PAGE_SWIPE, PAGE_TRAVEL_PX, TAP_SLOP)
+from ui_motion import (FLICK_MIN_PX_S, FLICK_SAMPLE_MS, FLICK_SAMPLES, FLICK_STALE_MS,
+                       PAGE_DOMINANCE, PAGE_SWIPE, TAP_SLOP, flick_travel, rubber_band)
 
 
 class Contact:
-    def __init__(self, x, y, us, files_view=None):
+    def __init__(self, x, y, us, files_view=None, scroll=None):
         self.x0, self.y0 = x, y
         self.x, self.y = x, y
         self.us = us
         self.files_view = files_view
+        self.scroll = scroll
+        self.scroll_origin = scroll.drag_origin() if scroll is not None else 0
         self.dragged = False
-        self.filtered_x = x
-        self.samples = deque([(us, x, y)], maxlen=FLICK_SAMPLES) if files_view is not None else None
+        self.axis = None
+        self.samples = (deque([(us, x, y)], maxlen=FLICK_SAMPLES)
+                        if files_view is not None or (scroll is not None and scroll.minimum < 0) else None)
 
     def move(self, x, y, us):
         if (x, y) == (self.x, self.y):
             return
-        if not self.dragged:
-            self.dragged = (x - self.x0) ** 2 + (y - self.y0) ** 2 >= TAP_SLOP ** 2
+        if self.axis is None:
+            dx, dy = abs(x - self.x0), abs(y - self.y0)
+            if dx * dx + dy * dy >= TAP_SLOP * TAP_SLOP:
+                self.dragged = True
+                if dx >= PAGE_DOMINANCE * dy:
+                    self.axis = 'x'
+                elif dy >= PAGE_DOMINANCE * dx:
+                    self.axis = 'y'
         if self.samples is not None:
             if us < self.us:
                 self.samples.clear()
             elif us == self.us and self.samples:
                 self.samples.pop()
             self.samples.append((us, x, y))
-            if self.dragged:
-                dt = (us - self.us) / 1_000_000
-                if dt > 0:
-                    # Speed-adaptive one-pole filter for display only. Use the
-                    # current report; never buffer an edge or feed filtered data to hit testing.
-                    cutoff_dt = DRAG_FILTER_HZ * dt + DRAG_FILTER_BETA * abs(x - self.x)
-                    gain = 2 * pi * cutoff_dt / (1 + 2 * pi * cutoff_dt)
-                    self.filtered_x += gain * (x - self.filtered_x)
-                else:
-                    self.filtered_x = x
-            else:
-                self.filtered_x = x
         self.x, self.y, self.us = x, y, us
 
     def horizontal(self):
@@ -47,12 +42,21 @@ class Contact:
         return self.dragged and dx != 0 and abs(dx) >= PAGE_DOMINANCE * abs(dy)
 
     def visual_offset(self, can_turn):
-        if not self.horizontal():
+        if self.axis != 'x':
             return 0
-        distance = self.filtered_x - self.x0
-        # A saturated elastic mapping keeps the one retained page mostly visible.
-        limit = PAGE_TRAVEL_PX if can_turn else EDGE_TRAVEL_PX
-        return round(limit * distance / (limit + abs(distance)))
+        distance = self.x - self.x0
+        return distance if can_turn else round(rubber_band(distance))
+
+    def scroll_position(self):
+        distance = self.x - self.x0 if self.axis == 'x' else self.y - self.y0
+        return self.scroll_origin + distance
+
+    def scroll_velocity(self, us):
+        if self.axis != self.scroll.axis or not self.samples:
+            return 0.0
+        vx, vy = self.velocity(us)
+        speed, cross = (vx, vy) if self.axis == 'x' else (vy, vx)
+        return speed if abs(speed) >= PAGE_DOMINANCE * abs(cross) else 0.0
 
     def velocity(self, release_us):
         if (not self.samples or release_us < self.us or
@@ -70,18 +74,15 @@ class Contact:
         vy = sum(t * sample[2] for t, sample in zip(centered, window)) / variance
         return vx, vy
 
-    def release(self, us, *, coast=True):
+    def release(self, us):
         if not self.dragged:
             return 'tap', 0, 0.0
-        if not self.horizontal():
+        if self.axis != 'x' or not self.horizontal():
             return 'drag', 0, 0.0
         dx = self.x - self.x0
         delta = 1 if dx < 0 else -1
-        if not coast:
-            return 'drag', delta if abs(dx) >= PAGE_SWIPE else 0, 0.0
         vx, vy = self.velocity(us)
-        # For cubic ease-out, v(0) = 3 * distance / duration.
-        travel = vx * FLICK[0] / 3
+        travel = flick_travel(vx)
         if (vx * dx > 0 and abs(vx) >= max(FLICK_MIN_PX_S, PAGE_DOMINANCE * abs(vy)) and
                 abs(dx + travel) >= PAGE_SWIPE):
             return 'fling', delta, travel
