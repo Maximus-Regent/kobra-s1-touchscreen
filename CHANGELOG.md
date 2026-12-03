@@ -12,6 +12,9 @@ Every PR updates the `Unreleased` section.
 
 ### Fixed
 
+- Stabilize live temperatures, percentages, remaining time, layer counts and clocks with tabular figures.
+  Cap the Inter glyph caches, rasterize common glyphs during idle and clear the caches under memory pressure.
+
 - Fit UI icons at their native canvas sizes with consistent stroke weights. Give the Files empty state,
   offline card and inline matching checks native bitmaps, center the Start slot controls and bake sharper spool edges.
 
