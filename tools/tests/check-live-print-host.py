@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Verify Print telemetry pacing, bar phase changes and the fallback refresh on host LVGL."""
+import os
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+
+
+def run(base, work):
+    helpers = runpy.run_path(str(Path(__file__).with_name('check-growth-deadline.py')))
+    helpers['stage_app'](work, base)
+    os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_HERO_TINT_WORKER='0', KOBRA_HERO_INTRO='0',
+                      KOBRA_INSTANT_NAV='0', KOBRA_PRINTMODE='1', KOBRA_TAB='home',
+                      KOBRA_CACHE=str(work / 'cache'), KOBRA_MOONRAKER='http://127.0.0.1:1')
+    main, moon, lv = helpers['host_lvgl'](work)
+    from ui_motion import LinearFill
+    from printmode import LIVE_PERIOD
+    from ui_priority import Foreground
+    Foreground.set_nice = lambda *_: None
+    main.clock = lambda *_: '12:00 PM'
+    main.App.create_display_pipeline = lambda _: None
+
+    class FixtureMoon(moon.Moon):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.state = self.last_online = {
+                **helpers['READY'], 'idle_timeout': {'state': 'Printing'},
+                'print_stats': {'state': 'printing', 'filename': 'fixture.gcode', 'print_duration': 10,
+                                'info': {'current_layer': 0, 'total_layer': 80}},
+                'virtual_sdcard': {'progress': 0}, 'extruder': {'temperature': 140, 'target': 260},
+            }
+
+        def quiet(self, *_):
+            pass
+
+        _subscribe = _initial_status = _refresh_loop = _job_loop = _meta_loop = quiet
+
+    def pointer(app):
+        device = lv.evdev_create(lv.INDEV_TYPE.POINTER, None)
+        device.set_display(app.disp)
+        return SimpleNamespace(indev=device, reports=SimpleNamespace(queue=[]))
+
+    main.Moon = FixtureMoon
+    main.App.create_pointer = pointer
+    app = main.App()
+    last = time.monotonic()
+
+    def pump(deadline):
+        nonlocal last
+        while True:
+            now = time.monotonic()
+            ms = int((now - last) * 1000)
+            lv.tick_inc(ms)
+            last += ms / 1000
+            app.handle_wake()
+            lv.timer_handler()
+            if now >= deadline:
+                return
+            time.sleep(.004)
+
+    pump(last + .8)
+    assert app.view == main.VIEWS['print'] and app.printmode.lean
+    painted = []
+
+    def readout_painted(_):
+        # Count actual flushes by refresh start, independent of rendering time.
+        painted.append((app.printmode.live_at - LIVE_PERIOD, app.cache['tb_n']))
+
+    main.widget_event(app.disp, readout_painted, lv.EVENT_CODE.FLUSH_FINISH)
+    start = time.monotonic()
+    for i in range(1, 13):
+        pump(start + (i - 1) * .25)
+        state = app.moon.state
+        app.moon._publish_state(dict(state, extruder={'temperature': 140 + i * .9, 'target': 260}))
+    pump(start + 3.5)
+    assert 5 <= len(painted) <= 7, painted
+    assert all(c[0] - a[0] >= 2 * LIVE_PERIOD - 1e-9 for a, c in zip(painted, painted[2:])), painted
+    assert painted[-1][1] == 151, painted  # Latest sample must reach the screen even after the ramp stops.
+    print(f'PASS Print ramp: {len(painted)} painted readings for 12 samples, capped at 2/s')
+
+    widths = []
+    set_width = LinearFill.set_width
+
+    def record_width(fill, width):
+        widths.append(width)
+        return set_width(fill, width)
+
+    LinearFill.set_width = record_width
+    state = app.moon.state
+    app.moon._publish_state(dict(state, extruder={'temperature': 259, 'target': 260}))
+    pump(time.monotonic() + .8)
+    assert app.print_phase() == (True, None), 'The fixture must still be leveling after heating ends'
+    assert widths == [0], widths  # Snap from the heater ratio to zero print progress.
+    print('PASS Print warm-up bar: one write when heating ends during leveling')
+
+    # Keep the minute boundary out of this check. No other wake should service the new sample.
+    main.time = SimpleNamespace(monotonic=time.monotonic, time=lambda: 12_000)
+    app.request_update()
+    pump(time.monotonic() + .05)
+    deadline = app.update_deadline
+    assert 4.5 < deadline - time.monotonic() <= 5, deadline
+    assert app.cur['duration'] == 10
+    state = app.moon.state
+    app.moon._publish_state(dict(state, print_stats=dict(state['print_stats'], print_duration=11)))
+    assert app.ui_wake.drain() == b'', 'The duration is still in the same telemetry bucket'
+    assert app.cur['duration'] == 10
+    pump(deadline + .15)
+    assert app.cur['duration'] == 11, 'The fallback should consume the latest raw duration'
+    print('PASS Print fallback: a suppressed reading reaches the UI within the five-second interval')
+    assert 'Traceback' not in (work / 'app.log').read_text()
+
+
+if __name__ == '__main__':
+    if not os.environ.get('KOBRA_HOST_LVGL'):
+        sys.exit('Set KOBRA_HOST_LVGL to the host LVGL binding directory')
+    base = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / 'app'
+    with tempfile.TemporaryDirectory() as scratch:
+        run(base, Path(scratch))

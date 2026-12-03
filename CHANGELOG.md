@@ -24,6 +24,8 @@ Every PR updates the `Unreleased` section.
   Cross-fade small state changes and add `KOBRA_SURFACE_MOTION` to control the effects.
 - Publish new 4K documentation renders and pixel-exact 4× LVGL and panel captures. Restore the inline
   walkthrough evidence and keep original-size captures available alongside the larger copies.
+- Coalesce Moonraker readings into one live frame, animate progress when it changes, and steady the print ETA.
+  Print shows the part fan speed, and pause, resume and completion bypass the live frame delay.
 
 ### Improved
 

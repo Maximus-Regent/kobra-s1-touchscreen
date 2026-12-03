@@ -34,7 +34,7 @@ printers, next to the stock Klipper/Moonraker stack. The stock firmware stays un
 - **Photoreal 3D.** The hero is a 72-frame Blender Cycles turntable with two light states. You can drag it to
   rotate, and it idles with a slow spin. A small native worker pre-bakes the tinted frames in the background.
 - **Print-safe by design.** *PrintMode* runs **RICH** (nice 0, full effects, prefetch) only after 10 s of confirmed
-  idle. Anything else is **LEAN**: nice +10, cut transitions, 2 Hz live updates, visible-only thumbnails and
+  idle. Anything else is **LEAN**: nice +10, cut transitions, a 2 Hz limit for general refreshes, visible-only thumbnails and
   shed caches. Klipper's `gklib` keeps priority.
 - **Adaptive memory.** Caches grow into free RAM and shed under pressure, with grow, soft-shed and hard-shed
   floors at 48, 44 and 40 MiB `MemAvailable`. The app sets its own `oom_score_adj` so print services win.
