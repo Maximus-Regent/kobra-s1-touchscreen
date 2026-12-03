@@ -64,17 +64,20 @@ stock screen. That's needed because K3SysUi can't repaint after being paused.
 
 - **KMS first.** `kms_display.py` submits asynchronous atomic flips of XRGB8888 pages, three pages when available.
   The panel is mounted upside down, so damaged regions are rotated 180° in software before they reach a page. If
-  KMS isn't available, it falls back to a fused, rotated fbdev path (`fbdev_180.py`).
+  KMS isn't available, it falls back to a fused, rotated fbdev path (`fbdev_180.py`). While idle, KMS mirrors
+  confirmed shadow damage to fb0. A two-second deadline keeps continuous updates from postponing the mirror.
+  Mirroring waits for the next confirmed shadow outside a transition. Graceful shutdown can read back the
+  final confirmed scanout if needed.
 - **Retained views.** The five rail views (Home, Filament, Files, Controls, Settings) keep their widget trees.
   Updates mutate them in place, and a view rebuilds only when its signature changes.
 - **Instant navigation.** During idle time, `instant_nav.py` captures fresh snapshots of rail pages into
   CMA-backed scanout buffers. A tap on a cached destination can present at once (a "cut") or supply the endpoint
   for an animated transition. Freshness checks cover printer status and the hero and ACE state. Input always
   beats capture: recent touches, pending drawing and active composites defer it.
-- **Transitions.** `ui_transition.py` + `ui_transition.so` composite the outgoing shadow page and the cached
-  destination row by row with NEON, at the 76.22 Hz panel cadence. A slide takes 22 frames (~289 ms) and a fade 17
-  (~223 ms). The first flip is primed. Late intermediate frames are skipped, never queued. A press mid-transition
-  finishes it and swallows the contact until lift. LEAN mode uses cuts.
+- **Transitions.** `ui_transition.py` + `ui_transition.so` composite the outgoing shadow and cached destination
+  with NEON. Slides use seven slots and fades use seventeen. With three KMS buffers the native loop prepares the
+  next frame while one flip is outstanding, then scans out the cached destination directly for the final slot.
+  A press mid-transition finishes it and swallows the contact until lift. LEAN mode uses cuts.
 
 ## Input
 

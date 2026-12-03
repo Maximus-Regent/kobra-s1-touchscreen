@@ -37,9 +37,11 @@ def install(app, kms, screen_pixels):
                     lambda scanout, *args: self.native_frames(scanout, *args))
             self.reference = app.display_pipeline.lv.ffi.new('uint8_t[]', kms.SIZE)
             self.app = app
-            if hasattr(app.display_pipeline, 'service_rail_slide'):
-                self.service_native = app.display_pipeline.service_rail_slide
-                app.display_pipeline.service_rail_slide = self.rail_service
+            for name in ('service_rail_transition', 'service_rail_slide'):
+                if (service := getattr(app.display_pipeline, name, None)) is not None:
+                    self.service_native = service
+                    setattr(app.display_pipeline, name, self.rail_service)
+                    break
             self.trace_regions = os.environ.get('FX_REPAIR_TRACE_REGIONS') == '1'
             self.projecting_view = None
             if self.trace_regions:

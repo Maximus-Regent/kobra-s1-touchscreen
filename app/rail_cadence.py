@@ -93,9 +93,10 @@ class SchedulerSample:
             self.sched_fd = -1
 
 
-class SlideTrace:
-    def __init__(self, scheduler):
+class TransitionTrace:
+    def __init__(self, scheduler, effect):
         self.token = None
+        self.effect = effect
         self.scheduler = scheduler
         self.fd = scheduler.fd if scheduler is not None else -1
         self.ui_tid = threading.get_native_id()
@@ -108,6 +109,7 @@ class SlideTrace:
         self.sched_before = scheduler.read() if scheduler is not None else None
         self.start_ns = time.monotonic_ns()
         self.frames = []
+        self.paints = []
         self.yields = []
         self.end_ns = None
 
@@ -148,7 +150,8 @@ class SlideTrace:
             source = (self.scheduler.source if self.sched_after is not None
                       else self.scheduler.error or 'unreadable')
         logging.getLogger('ui').info('rail cadence %s', json.dumps(dict(
-            tap_ns=self.token, presented=presented, nice=self.nice, yields=self.yields,
+            tap_ns=self.token, effect=self.effect, presented=presented, nice=self.nice, yields=self.yields,
             start_ns=self.start_ns, duration_ns=self.end_ns - self.start_ns, scheduler_source=source,
             threads=threads, new_tids=sorted(self.after.keys() - self.before.keys()),
-            exited_tids=sorted(self.before.keys() - self.after.keys()), frames=self.frames), separators=(',', ':')))
+            exited_tids=sorted(self.before.keys() - self.after.keys()), frames=self.frames,
+            paints=self.paints), separators=(',', ':')))

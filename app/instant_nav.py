@@ -508,13 +508,14 @@ class RailSnapshots:
         if not self.pipeline.pause_flushes(wait=False):
             return False
         accepted = False
-        resume_gc = getattr(self, 'effect', None) == 'slide' and gc.isenabled()
+        resume_gc = gc.isenabled()
         if resume_gc:
             gc.disable()
         try:
             try:
                 shadow, incoming = backend.shadow_ptr(), entry.page.pixels
-                producer = FrameProducer(self.neon, backend.begin_frame, shadow, incoming, CONTENT, self.effect, reverse)
+                producer = FrameProducer(self.neon, backend.begin_frame, shadow, incoming, CONTENT, self.effect, reverse,
+                                         endpoint=entry.page.page)
             except Exception as error:
                 log.warning('Finishing without a transition: cannot prepare endpoints: %s', error)
                 return backend.present_snapshot(entry.page)
