@@ -63,7 +63,8 @@ from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_image_source, thumbnail_source
 from ui_events import GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, STOCK_PAUSED, WakePipe
 from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
-from ui_motion import (Motion, LinearFill, ScrollSurface, FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
+from ui_motion import (Motion, LinearFill, ScrollSurface, SurfaceMotion,
+                       FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
                        PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK,
                        BrightnessRamp, BACKLIGHT_DIM_S, BACKLIGHT_WAKE_S, WAKE_FRAME_TIMEOUT_S)
@@ -1291,15 +1292,23 @@ class Region:
     def __init__(self, parent, x, y, w, h, **style):
         self.obj = box(parent, x, y, w, h, **style)
         self.key = object()
+        self.drawn = False
 
-    def update(self, key, draw, *args, before=None):
+    def update(self, key, draw, *args, before=None, motion=None):
         if key == self.key:
             return False
         if before is not None:
             before(self.obj)
+        had_content = motion is not None and self.obj.get_child_count()
+        old = motion.capture(self.obj) if motion and had_content else None
         delete_widgets(self.obj, children_only=True)
         draw(self.obj, *args)
+        if old is not None:
+            motion.crossfade(old, self.obj)
+        elif motion and self.drawn and not had_content and self.obj.get_child_count():
+            motion.reveal(self.obj)
         self.key = key
+        self.drawn = True
         return True
 
 
@@ -1389,6 +1398,8 @@ class App:
         self.wake_trace = None
         self.brightness = BrightnessRamp(lv, self.backlight_step, backlight_can_ramp)
         MOTION = Motion(lv, self.disp, widget_event)
+        self.surfaces = SurfaceMotion(MOTION, HERE, delete_widgets,
+                                      lambda: not self.memory_pressure and not self.dimmed, self.touching)
         self.finish_contact_safe = safe(self.finish_contact)
         self.contact_timer = lv.timer_create(self.finish_contact_safe, FRAME_MS, None)
         self.contact_timer.pause()
@@ -1686,7 +1697,8 @@ class App:
         return QueuedPointer(lv, self.disp, W, H, self.wake_on_press)
 
     def reject_transition_press(self, timestamp_us):
-        return self.snapshots is not None and self.snapshots.reject_press(timestamp_us)
+        return (self.surfaces.unpainted
+                or (self.snapshots is not None and self.snapshots.reject_press(timestamp_us)))
 
     def guard(self, for_press=False):
         if self.dimmed or getattr(self, '_wake_pending', False):
@@ -2445,10 +2457,12 @@ class App:
             if screen is not previous:
                 self.close_overlay()
                 if self.toast_modal:
-                    self.hide_toast()
+                    self.hide_toast(immediate=True)
                 elif self.toast_obj is not None:
-                    self.hide_toast()
+                    self.hide_toast(immediate=True)
                     self.toast_key = None
+                self.surfaces.clear_exit()
+                self.surfaces.clear_copies()
             if screen is None:
                 screen = View(view)
                 self.use_view(screen)
@@ -2780,7 +2794,7 @@ class App:
 
     def capture_idle_snapshot(self, now, *, missing_only=False, only=None):
         budget = self.memory_budget
-        if self.memory_pressure:
+        if self.memory_pressure or self.surfaces.copies:
             return
         pipeline = self.display_pipeline
         if (self.printmode.lean_requested(now) or not self.snapshots_enabled
@@ -2987,6 +3001,7 @@ class App:
                 self.snapshots is not None and self.snapshots.transition is not None):
             return False
         if level:
+            self.surfaces.clear_copies()
             _thumb_cache.shed_unpinned()
             if self.glyph_warmup.shed():
                 self.heap_trim.request(after_shed=True)
@@ -3038,6 +3053,8 @@ class App:
         self.view_failure_count += 1
         self.retry_at = now + 3 if self.view_failure_count < 3 else float('inf')
         self.close_overlay()
+        self.surfaces.clear_exit()
+        self.surfaces.clear_copies()
         self.screens.pop(view, None)
         if self.view == view and previous is not failed and previous not in self.screens.values():
             # Keep the existing fallback and its Restart button through retry failures.
@@ -3393,12 +3410,14 @@ class App:
                 if self.view == BROWSE_VIEWS['filament'] and paused_runout(self.st())[0]:
                     x = 352  # Leave Back to print available after the replacement spool loads.
                 w = 656 - x
-                t = box(lv.layer_top(), x, 8, w, 48, bg=S3, r=R_CTL)
+                holder = box(lv.layer_top(), x, 8, w, 48)
+                t = box(holder, 0, 0, w, 48, bg=S3, r=R_CTL)
                 icon(t, IC['info'], 12, 12, 24, TX2)
                 l = text(t, msg, 44, 0, 18, 's', TX, width=w - 56)
                 l.align(lv.ALIGN.LEFT_MID, 44, 0)
                 tap(t, self.dismiss_toast, mix(S3, TX, .12))
-                self.toast_obj = t
+                self.toast_obj = holder
+                self.surfaces.enter(holder, 'banner')
             MOTION.request_frame()
 
     def error_card(self, msg):
@@ -3429,12 +3448,13 @@ class App:
         c.set_y((H - ch) // 2)
         c.add_flag(lv.OBJ_FLAG.CLICKABLE)
         tap(t, self.dismiss_toast, mix(BG, TX, .10))
+        self.surfaces.enter(c, 'dialog')
         return t
 
     def modal_open(self):
         return self.overlay is not None or self.toast_modal
 
-    def hide_toast(self):
+    def hide_toast(self, *, immediate=False):
         t = self.toast_obj
         if t is None:
             return
@@ -3442,8 +3462,10 @@ class App:
         self.toast_modal = False
         self.error_context = None
         self.request_update()
-        t.add_flag(lv.OBJ_FLAG.HIDDEN)
-        delete_widgets(t)
+        if immediate:
+            delete_widgets(t)
+        else:
+            self.surfaces.exit(t)
         MOTION.request_frame()
 
     def dismiss_toast(self):
@@ -4103,7 +4125,8 @@ class App:
 
     def refresh_file_tile(self, tile, key, metadata, pixels, gates, mapping):
         path = key[0] if key else None
-        changed = path != tile.file_path
+        same_file = path == tile.file_path
+        changed = not same_file
         if changed:
             files_hidden(tile, path is None)
             tile.file_path = path
@@ -4140,8 +4163,8 @@ class App:
             return changed
         tile.file_plan = plan
         problem = self.first_slot_problem(self.plan(path, metadata)) if metadata else None
-        return tile.chip.update((path, metadata, problem), self.draw_file_chip,
-                                path, metadata, problem) or changed
+        return tile.chip.update((path, metadata, problem), self.draw_file_chip, path, metadata, problem,
+                                motion=self.surfaces if same_file else None) or changed
 
     def draw_file_chip(self, parent, path, metadata, problem):
         if metadata is not None:
@@ -4386,8 +4409,9 @@ class App:
         else:
             button(parent, 0, 0, 440, ACT_H, 'Start print', 'pri', 'play', cb=lambda: self.start_print(path, rows))
 
-    def open_overlay(self, x, y, w, h):
+    def open_overlay(self, x, y, w, h, *, kind='dialog'):
         self.close_overlay()
+        self.surfaces.clear_exit()
         settle_presses()
         ov = self.overlay = box(lv.layer_top(), 0, 0, W, H, bg=BG, opa=SCRIM_OPA)
         if (hero := self.active_home_hero()) is not None:
@@ -4401,6 +4425,7 @@ class App:
                 self.render_pending = True
 
         tap(ov, close, mix(BG, TX, .10))
+        self.surfaces.enter(pnl, kind)
         MOTION.request_frame()
         return pnl, close
 
@@ -5044,7 +5069,9 @@ class App:
             net = self.moon.net
             ssid, ip = net.get('ssid'), net.get('ip')
             signal = net.get('signal')
-            changed = wifi.update((ssid, ip, signal), self.settings_wifi, cw, ssid, ip, signal)
+            network_changed = wifi.drawn and wifi.key[:2] != (ssid, ip)
+            changed = wifi.update((ssid, ip, signal), self.settings_wifi, cw, ssid, ip, signal,
+                                  motion=self.surfaces if network_changed else None)
             gates = self.gates()
             n, loaded = len(gates), sum(g['ok'] for g in gates)
             changed = ace.update((n, loaded), self.settings_row, 0, 0, cw, 'spool', 'ACE Pro',
@@ -5288,13 +5315,20 @@ class App:
             acc = WARN if now_paused else HEAT if warming else SILVER
             g, slots = self.active_gate(), self.gates()
             slot = slots[g] if g is not None and g < len(slots) and slots[g]['ok'] else None
-            changed = title.update((fn, now_paused, acc), self.print_title, fn, now_paused, acc)
-            if now_paused != paused:
+            phase_changed = now_paused != paused
+            swap = self.surfaces if phase_changed else None
+            if phase_changed:
+                self.surfaces.clear_copies()
+            changed = title.update((fn, now_paused, acc), self.print_title, fn, now_paused, acc,
+                                   motion=swap)
+            if phase_changed:
                 paused = now_paused
                 tint_readout(TX3 if paused else TX)
                 visible, hidden = (pause_sub, run_sub) if paused else (run_sub, pause_sub)
+                old = self.surfaces.capture(hidden)
                 visible.remove_flag(lv.OBJ_FLAG.HIDDEN)
                 hidden.add_flag(lv.OBJ_FLAG.HIDDEN)
+                self.surfaces.crossfade(old, self.scr)
             if color != acc:
                 for part in fill.parts:
                     set_fill(part, acc)
@@ -5306,15 +5340,15 @@ class App:
             replacement = needs_spool and not moving and gate_has_spool(state.get('mmu') or EMPTY, runout_slot)
             phase = 'Heating' if warming else 'Preparing' if starting else ''
             args = g, slot, fc, now_paused, needs_spool, runout_slot, phase, replacement, runout and moving
-            changed = filament.update(args, self.print_filament, *args) or changed
+            changed = filament.update(args, self.print_filament, *args, motion=swap) or changed
             lock = ('load a spool first' if runout_slot is not None else 'check the ACE slot') if needs_spool else None
             if moving:
                 lock = 'filament moving'
             runout_hold = self.moon.runout_token if needs_spool and not moving else None
             args = pk, paused, lock, runout_slot, runout_hold, replacement
-            changed = primary.update(args, self.print_primary, *args) or changed
+            changed = primary.update(args, self.print_primary, *args, motion=swap) or changed
             args = g, fc, needs_spool, runout_slot, replacement, runout and moving
-            changed = feed.update(args, self.print_feed_button, *args) or changed
+            changed = feed.update(args, self.print_feed_button, *args, motion=swap) or changed
             changed = stop.update(pk == 'cancel', self.print_stop, pk == 'cancel') or changed
             return changed
 
@@ -5483,7 +5517,7 @@ class App:
                    on_hold=lambda: self.act('cancel', what='Stop'))
 
     def tune(self):
-        pnl, close = self.open_overlay(100, 110, 600, 260)
+        pnl, close = self.open_overlay(100, 110, 600, 260, kind='sheet')
         text(pnl, 'Print speed', 24, 20, 22, 'b')
         ring = 3  # Leave room for the outline outside the button's hit area.
         presets = [(v, Region(pnl, 24 + i * 112 - ring, 70 - ring, 104 + 2 * ring, 72 + 2 * ring))

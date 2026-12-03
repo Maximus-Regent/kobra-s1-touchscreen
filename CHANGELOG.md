@@ -20,6 +20,8 @@ Every PR updates the `Unreleased` section.
 - Bring up the first warm-start view before warming temperature glyphs and starting Moonraker background workers.
 - Restore idle UI scheduling priority as soon as idle telemetry is confirmed. The retained-stock watchdog
   runs off the render thread and exits once it verifies retirement for the current boot.
+- Add short opening motion for Tune, dialogs and command error cards, and slide command banners in and out.
+  Cross-fade small state changes and add `KOBRA_SURFACE_MOTION` to control the effects.
 
 ### Fixed
 

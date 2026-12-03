@@ -1,5 +1,6 @@
 """Shared timing, dirty-frame scheduling, and linear fill geometry."""
 import logging
+import os
 import time
 
 
@@ -18,10 +19,19 @@ PANEL_PERIOD_S = 1 / 76.22
 TOUCH_MS = 8
 PRESS_OUT = .13, spring_out
 TAB_IN = 0.0
-DIALOG_IN = 0.0
-DIALOG_OUT = 0.0
-BANNER_IN = 0.0
-BANNER_OUT = 0.0
+MODAL_IN = .075, ease_out
+MODAL_STEPS = 3  # At most three panel-only redraws after the initial scrim paint.
+DIALOG_TRAVEL_PX = 10
+DIALOG_START_OPA = 176
+SHEET_TRAVEL_PX = 24
+BANNER_IN = .18, ease_out
+BANNER_OUT = .10, ease_out
+SWAP = .18, ease_out
+SWAP_OPA = 112  # The incoming controls are legible on the first frame.
+MAX_REGION_PIXELS = 40_000
+TRANSIENT_PIXELS = 96_000
+MAX_SURFACE_GAP = .020
+MAX_SLOW_STEPS = 2
 BANNER_SECONDS = 6.0
 BACKLIGHT_STEP_MS = 20
 BACKLIGHT_DIM_S = .28
@@ -220,7 +230,7 @@ class Motion:
         self.press_pending = True
         self.request_frame()
 
-    def start(self, owner, update, spec, done=None, after_paint=False):
+    def start(self, owner, update, spec, done=None, after_paint=False, paused=None, budgeted=False):
         key = owner._pointer
         if key not in self.bound:
             self.widget_event(owner, self.forget, self.lv.EVENT_CODE.DELETE)
@@ -230,7 +240,7 @@ class Motion:
             self.timer.resume()
         duration, ease = spec
         start = None if after_paint else time.monotonic()
-        self.tracks[key] = [start, duration, ease, update, done]
+        self.tracks[key] = [start, duration, ease, update, done, paused, [None, 0] if budgeted else None]
         self.waiting_for_paint |= after_paint
         if update(0.0) or after_paint:
             self.request_frame()
@@ -261,10 +271,21 @@ class Motion:
         for key, track in tuple(self.tracks.items()):
             if self.tracks.get(key) is not track:
                 continue  # A completion can delete another object's track.
-            start, duration, ease, update, done = track
+            start, duration, ease, update, done, paused, cadence = track
             if start is None:
                 continue
+            if paused is not None and paused():
+                if cadence is not None:
+                    cadence[:] = None, 0
+                continue
             t = min(1.0, (now - start) / duration)
+            if cadence is not None:
+                last, missed = cadence
+                missed = missed + 1 if last is not None and now - last > MAX_SURFACE_GAP else 0
+                cadence[:] = now, missed
+                # Two slow refresh intervals in a row. Let input and live drawing win.
+                if missed >= MAX_SLOW_STEPS:
+                    t = 1.0
             if t == 1.0:
                 del self.tracks[key]
             try:
@@ -295,4 +316,200 @@ class Motion:
             return True
 
         self.start(obj, draw, spec, done=done, after_paint=after_paint)
+
+
+class SurfaceMotion:
+    """Animate live surfaces and short-lived, noninteractive copies of replaced content."""
+
+    def __init__(self, motion, directory, delete, available, touching):
+        self.motion, self.lv = motion, motion.lv
+        self.directory, self.delete = directory, delete
+        self.available, self.touching = available, touching
+        config = os.environ.get('KOBRA_SURFACE_MOTION', 'sheet,dialog,banner,swap')
+        self.enabled = {kind.strip().lower() for kind in config.split(',')}
+        self.exiting = None
+        self.copies = {}
+        self.take = None
+        self.inputs = set()
+
+    @property
+    def unpainted(self):
+        return self.motion.waiting_for_paint and any(
+            (track := self.motion.tracks.get(key)) is not None and track[0] is None
+            for key in self.inputs)
+
+    def allowed(self, kind):
+        return kind in self.enabled and self.available()
+
+    def enter(self, panel, kind):
+        """Animate a visual holder that does not own press feedback."""
+        if not self.allowed(kind):
+            return
+        if kind == 'banner':
+            panel.update_layout()
+            panel.banner_edge = -(panel.get_height() + panel.get_y())
+            self.animate(panel, panel.banner_edge, 0, BANNER_IN)
+        else:
+            travel = SHEET_TRAVEL_PX if kind == 'sheet' else DIALOG_TRAVEL_PX
+            self.animate(panel, travel, 0, MODAL_IN, dialog=kind == 'dialog')
+
+    def exit(self, owner):
+        if owner is None:
+            return
+        edge = getattr(owner, 'banner_edge', None)
+        if edge is None or not self.allowed('banner'):
+            self.delete(owner)
+            return
+        self.clear_exit()
+        self.disable_input(owner)
+        self.exiting = owner
+        self.animate(owner, owner.banner_offset, edge, BANNER_OUT, closing=True)
+
+    def clear_exit(self):
+        if self.exiting is not None:
+            self.delete(self.exiting)
+            self.exiting = None
+
+    def wait_for_frame(self, obj):
+        if obj._pointer not in self.inputs:
+            self.inputs.add(obj._pointer)
+            self.motion.widget_event(obj, lambda _: self.inputs.discard(obj._pointer),
+                                     self.lv.EVENT_CODE.DELETE)
+
+    def disable_input(self, obj):
+        obj.remove_flag(self.lv.OBJ_FLAG.CLICKABLE)
+        for i in range(obj.get_child_count()):
+            self.disable_input(obj.get_child(i))
+
+    def animate(self, panel, start, end, spec, *, dialog=False, closing=False):
+        modal = spec is MODAL_IN
+        last = None
+
+        def draw(t):
+            nonlocal last
+            if modal:
+                t = round(t * MODAL_STEPS) / MODAL_STEPS
+            y = round(start + (end - start) * t)
+            state = t if dialog else y
+            if state == last:
+                return False
+            last = state
+            panel.set_style_translate_y(y, 0)
+            if dialog:
+                panel.set_style_opa(round(DIALOG_START_OPA + (255 - DIALOG_START_OPA) * t), 0)
+            if not modal:
+                panel.banner_offset = y
+            return True
+
+        self.motion.start(panel, draw, spec, done=self.clear_exit if closing else None,
+                          after_paint=not closing, paused=None if closing else self.touching,
+                          budgeted=modal)
+        if not closing:
+            self.wait_for_frame(panel)
+
+    def capture(self, obj):
+        """Take a bounded copy of a visible object's pixels before its content changes."""
+        lv = self.lv
+        if not self.allowed('swap') or not lv._lvgl.lv_obj_is_visible(obj._pointer):
+            return None
+        obj.update_layout()
+        area = lv.ffi.new('lv_area_t *')
+        lv._lvgl.lv_obj_get_coords(obj._pointer, area)
+        width, height = area.x2 - area.x1 + 1, area.y2 - area.y1 + 1
+        if width <= 0 or height <= 0 or width * height > MAX_REGION_PIXELS:
+            return None
+        if self.take is None:
+            self.take = self.snapshot_function()
+        if not self.take:
+            return None
+        used = sum(self.copies.values())
+        limit = min(MAX_REGION_PIXELS, TRANSIENT_PIXELS - used)
+        if width * height > limit:
+            return None
+        ptr = self.take(int(lv.ffi.cast('uintptr_t', obj._pointer)), lv.COLOR_FORMAT.ARGB8888.value)
+        if ptr:
+            buffer = lv.ffi.gc(lv.ffi.cast('lv_draw_buf_t *', ptr), lv._lvgl.lv_draw_buf_destroy)
+            w, h = buffer.header.w, buffer.header.h
+            if w * h <= limit:
+                return buffer, area.x1 - (w - width) // 2, area.y1 - (h - height) // 2, w * h
+            lv.ffi.release(buffer)
+        return None
+
+    def snapshot_function(self):
+        import ctypes
+        from pathlib import Path
+
+        lv = self.lv
+        library = ctypes.CDLL(str(Path(lv.__file__).with_name(lv._target_library)),
+                              mode=ctypes.RTLD_GLOBAL)
+        try:
+            take = library.lv_snapshot_take
+        except AttributeError:
+            try:
+                take = ctypes.CDLL(str(Path(self.directory) / 'fx_snapshot.so')).lv_snapshot_take
+            except (OSError, AttributeError):
+                log.info('Surface snapshots unavailable')
+                return False
+        take.argtypes = ctypes.c_void_p, ctypes.c_int
+        take.restype = ctypes.c_void_p
+        return take
+
+    def crossfade(self, snapshot, parent):
+        if snapshot is None:
+            return
+        lv = self.lv
+        buffer, x, y, pixels = snapshot
+        parent.update_layout()
+        area = lv.ffi.new('lv_area_t *')
+        lv._lvgl.lv_obj_get_coords(parent._pointer, area)
+        image = lv.image(parent)
+        image.add_flag(lv.OBJ_FLAG.IGNORE_LAYOUT)
+        image.remove_flag(lv.OBJ_FLAG.CLICKABLE | lv.OBJ_FLAG.SCROLLABLE)
+        image.set_pos(x - area.x1, y - area.y1)
+        lv._lvgl.lv_image_set_src(image._pointer, buffer)
+        self.copies[image] = pixels
+
+        def release(_):
+            self.copies.pop(image, None)
+            self.inputs.discard(image._pointer)
+            lv._lvgl.lv_image_cache_drop(buffer)
+            lv.ffi.release(buffer)
+
+        self.motion.widget_event(image, release, lv.EVENT_CODE.DELETE)
+        last = -1
+
+        def draw(t):
+            nonlocal last
+            opacity = round(SWAP_OPA * (1 - t))
+            if opacity == last:
+                return False
+            image.set_style_image_opa(opacity, 0)
+            last = opacity
+            return True
+
+        self.motion.start(image, draw, SWAP, done=lambda: self.delete(image),
+                          after_paint=True, budgeted=True)
+        self.inputs.add(image._pointer)
+
+    def clear_copies(self):
+        for image in tuple(self.copies):
+            self.delete(image)
+
+    def reveal(self, obj):
+        """A new, already-legible region can finish fading in while it accepts taps."""
+        if not self.allowed('swap') or not self.lv._lvgl.lv_obj_is_visible(obj._pointer):
+            return
+        last = -1
+
+        def draw(t):
+            nonlocal last
+            opacity = round(255 - SWAP_OPA * (1 - t))
+            if opacity == last:
+                return False
+            obj.set_style_opa(opacity, 0)
+            last = opacity
+            return True
+
+        self.motion.start(obj, draw, SWAP, after_paint=True)
+        self.wait_for_frame(obj)
 
