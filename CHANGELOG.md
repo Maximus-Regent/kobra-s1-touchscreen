@@ -34,6 +34,10 @@ Every PR updates the `Unreleased` section.
 - Stabilize live temperatures, percentages, remaining time, layer counts and clocks with tabular figures.
   Cap the Inter glyph caches, rasterize common glyphs during idle and clear the caches under memory pressure.
 
+- Distinguish a loading file catalog from an empty one, improve disabled-action captions and active dryer
+  status, and refine Move, Tune, slot picker and recovery layouts. Give long notices a two-line banner and
+  clarify the print completion and screen recovery copy.
+
 - Fit UI icons at their native canvas sizes with consistent stroke weights. Give the Files empty state,
   offline card and inline matching checks native bitmaps, center the Start slot controls and bake sharper spool edges.
 
