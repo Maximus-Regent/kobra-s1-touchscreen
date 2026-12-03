@@ -16,7 +16,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tree import APP, digest, extract, fsync_dir, inventory, require, sync_tree, verify
 from tree import verify_tar_checksum, write_json
-from journal import BUILD, Journal, build_id, source_size
+from journal import BUILD, SNAPSHOT, Journal, build_id, source_size
 from printer_idle import preflight
 
 APP_PATH = 'useremain/home/rinkhals/apps'
@@ -25,6 +25,15 @@ HOME = re.compile(rb'(?:first LVGL frame rendered: home|home rendered)\r?$', re.
 KMS = b'Using KMS page flips'
 MEMORY_KIB = 60 * 1024
 LOGS = ('kobra-ui.log', 'kobra-ui.out')
+
+BOOT_KEYS = {'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'PWD', 'RINKHALS_HOME',
+             'RINKHALS_ROOT', 'LANG', 'LANGUAGE', 'TZ', 'LD_LIBRARY_PATH'}
+BOOT_PATH = '/usr/sbin:/usr/bin:/sbin:/bin'
+FATAL_LOGS = (b'app exited rc=', b'screen restart requested', b'crash reboot',
+              b'screen keeps failing to draw; exiting', b'giving up: restarting once')
+TOP_LEVEL_TRACEBACK = re.compile(
+    rb'^Traceback \(most recent call last\):\r?\n'
+    rb'(?:[ \t][^\n]*\n)*?  File "[^"\n]*main\.py", line \d+, in <module>\r?$', re.MULTILINE)
 
 
 def renameat2(left, right, flags):
@@ -95,14 +104,15 @@ class Deployment:
         self.stage = self.backups / 'stage'
         self.health_seconds = health_seconds if health_seconds is not None else (3.4 if fake else 20)
         self.journal = None
+        self.boot_env = None
         self.can_cleanup = False
         self.original_boot = {}
+        self.external_disabled = None
         self.tmp = root / 'tmp'
         self.lock = self.tmp / 'panel.lock'
         self.token = f'kobra-deploy {int(time.time())} {os.getpid()}\n'
         self.held = False
         self.stop_attempted = False
-        self.work = None
         self.trial_bin = None
         self.original_inode = None
 
@@ -115,9 +125,9 @@ class Deployment:
 
     def claim_panel(self):
         queue = self.tmp / 'panel.next'
-        require(not read_optional(queue).strip(), 'Panel FIFO is active; wait for it to drain before deploying')
+        require(not read_optional(queue).strip(), 'Panel FIFO is active; retry when the queue is empty')
         require(not os.path.lexists(self.lock), 'Panel lock is already held')
-        with tempfile.TemporaryDirectory(prefix='.deploy-lock-', dir=self.tmp) as scratch:
+        with tempfile.TemporaryDirectory(prefix='.kobra-deploy-lock-', dir=self.tmp) as scratch:
             prepared = Path(scratch) / 'lock'
             prepared.mkdir(mode=0o700)
             (prepared / 'owner').write_text(self.token, encoding='ascii')
@@ -205,6 +215,9 @@ class Deployment:
             if recorded and not procs:
                 require(not Path('/proc', recorded).exists(),
                         f'{pidfile} identifies a different live process')
+        disabled = self.apps / (APP + '.disabled')
+        if disabled.is_file():
+            self.external_disabled = disabled.read_bytes()
         if self.live.exists():
             self.original_inode = self.live.stat().st_ino
             for name in ('.enabled', '.disabled', '.skip-once'):
@@ -214,9 +227,75 @@ class Deployment:
 
     def launchable(self):
         return (all((self.live / name).is_file() for name in ('main.py', 'app.sh', 'kobra-ui.sh'))
-                and (self.live / '.enabled').is_file()
+                and ((self.live / '.enabled').is_file() or (self.apps / (APP + '.enabled')).is_file())
                 and not any((self.live / name).exists() for name in ('.disabled', '.skip-once'))
                 and not (self.apps / (APP + '.disabled')).exists())
+
+    @property
+    def journal_missing(self):
+        return not (self.backups / 'journal.json').is_file() and (
+            (self.live / BUILD).exists()
+            or any(SNAPSHOT.fullmatch(path.name) for path in self.backups.glob('good-*')))
+
+    def list_builds(self):
+        require(not self.journal_missing, 'Rollback journal is missing; run rollback.sh --rebuild-journal')
+        journal = Journal(self.backups, read_only=True)
+        require(not journal.data.get('rebuilding'), 'Run rollback.sh --rebuild-journal to finish recovery')
+        active = build_id(self.live)
+        say(f'Active build: {active}')
+        target = journal.target(None)
+        say(f'Default rollback build: {target if target is not None else "none"}')
+        for key in sorted(journal.data['backups'], key=int):
+            entry = journal.data['backups'][key]
+            require(SNAPSHOT.fullmatch(entry['name']), 'Invalid backup name in journal')
+            manifest = json.loads((self.backups / entry['name'] / 'manifest.json').read_text())
+            say(f'Build {key}  {manifest.get("label", "")}')
+
+    def rebuild_journal(self):
+        from journal import EXCLUDED
+
+        preflight()
+        self.claim_panel()
+        try:
+            self.check_live(False)
+            self.memory_preflight()
+            self.backups.mkdir(mode=0o700, exist_ok=True)
+            require(not self.backups.is_symlink() and self.backups.stat().st_dev == self.apps.stat().st_dev,
+                    'Backup directory must be on the same filesystem as apps')
+            journal = Journal(self.backups)
+            require(not journal.exists or journal.data.get('rebuilding'),
+                    'The journal already exists; use rollback.sh --list')
+            before = inventory(self.live, EXCLUDED)
+            self.start_and_health(allow_legacy=True, adopt=True)
+            verify(self.live, before, EXCLUDED)
+            old = [path for path in self.backups.iterdir()
+                   if path.name == 'stage' or SNAPSHOT.fullmatch(path.name.removesuffix('.partial'))]
+            if old:
+                saved = Path(tempfile.mkdtemp(prefix='orphaned-', dir=self.backups))
+                for path in old:
+                    path.rename(saved / path.name)
+                fsync_dir(saved)
+                fsync_dir(self.backups)
+                say(f'Unindexed copies preserved in {saved}')
+            journal.data.update(sequence=1, last_good=1, previous_good=None, rebuilding=True)
+            journal.save()
+            with tempfile.NamedTemporaryFile(mode='w', prefix='.build-adopt-', dir=self.live,
+                                             delete=False) as marker_file:
+                new_marker = Path(marker_file.name)
+                marker_file.write('1\n')
+                marker_file.flush()
+                os.fchmod(marker_file.fileno(), 0o644)
+                os.fsync(marker_file.fileno())
+            try:
+                new_marker.replace(self.live / BUILD)
+                fsync_dir(self.live)
+            finally:
+                new_marker.unlink(missing_ok=True)
+            journal.data.pop('rebuilding')
+            journal.save()
+            say('Journal rebuilt. Active build 1.')
+        finally:
+            self.release_panel()
 
     def prepare(self, restoring):
         self.backups.mkdir(mode=0o700, exist_ok=True)
@@ -225,20 +304,21 @@ class Deployment:
         if self.live.exists():
             require(self.live.stat().st_dev == self.apps.stat().st_dev, 'Live app is on another filesystem')
         fsync_dir(self.apps.parent)
+        require(not self.journal_missing, 'Rollback journal is missing; run rollback.sh --rebuild-journal')
         self.journal = Journal(self.backups)
+        require(not self.journal.data.get('rebuilding'), 'Journal rebuild incomplete; re-run --rebuild-journal')
         require(restoring or not self.journal.data['pending'], 'Interrupted trial detected; run rollback first')
         self.can_cleanup = True
         if self.stage.exists():
             require(self.stage.is_dir() and not self.stage.is_symlink(), 'Unexpected staging path')
             shutil.rmtree(self.stage)
             fsync_dir(self.backups)
-        self.work = Path(tempfile.mkdtemp(prefix='work-', dir=self.backups))
-        for name in ('probe-a', 'probe-b'):
-            (self.work / name).mkdir()
-        probe_a, probe_b = self.work / 'probe-a', self.work / 'probe-b'
-        probe_inode = probe_a.stat().st_ino
-        renameat2(probe_a, probe_b, EXCHANGE)
-        require(probe_b.stat().st_ino == probe_inode, 'App filesystem does not support atomic exchange')
+        with tempfile.TemporaryDirectory(prefix='.kobra-exchange-', dir=self.apps) as first:
+            with tempfile.TemporaryDirectory(prefix='probe-', dir=self.backups) as second:
+                left, right = Path(first), Path(second)
+                probe_inode = left.stat().st_ino
+                renameat2(left, right, EXCHANGE)
+                require(right.stat().st_ino == probe_inode, 'App paths do not support atomic exchange')
         # The current supervisor uses bare "reboot" after crash loops. During trial
         # startup, intercept that command for this app and preserve rollback control.
         self.trial_bin = self.lock / ('trial-' + str(os.getpid()))
@@ -247,6 +327,11 @@ class Deployment:
         guard.write_text("#!/bin/sh\nprintf '%s\\n' 'Deploy trial suppressed crash reboot' >&2\nexit 1\n",
                          encoding='ascii')
         guard.chmod(0o755)
+        self.boot_env = self.start_environment()
+        if not self.fake:
+            python = subprocess.check_output(['/bin/sh', '-c', 'command -v python'],
+                                             env=self.boot_env, text=True, timeout=3).strip()
+            require(python.startswith('/'), 'Boot environment does not resolve an absolute Python path')
 
     def stage_tree(self, source, backup_entries, target):
         if backup_entries is not None:
@@ -281,23 +366,52 @@ class Deployment:
         (self.stage / '.enabled').chmod(0o644)
         sync_tree(self.stage, {'.enabled': [0o644, 'marker']})
 
-    def app(self, action, timeout=10):
-        env = {'PATH': f'{self.trial_bin}:/usr/bin:/bin:/usr/sbin:/sbin',
-               'HOME': '/root', 'USER': 'root', 'LOGNAME': 'root', 'SHELL': '/bin/sh'}
+    def start_environment(self):
+        # Preserve only boot/loader settings from the existing supervisor.
+        # When recovering a stopped app, use the observed boot defaults.
+        env = {'PATH': BOOT_PATH, 'HOME': '/root', 'USER': 'root', 'LOGNAME': 'root',
+               'SHELL': '/bin/sh', 'PWD': str(self.live), 'RINKHALS_HOME': str(self.apps.parent),
+               'RINKHALS_ROOT': os.path.realpath(self.root / 'useremain/rinkhals/.current')}
+        _, supervisors = self.processes()
+        if not self.fake and supervisors:
+            for variable in (supervisors[0] / 'environ').read_bytes().split(b'\0'):
+                key, _, value = os.fsdecode(variable).partition('=')
+                if key in BOOT_KEYS or re.fullmatch(r'LC_[A-Z_]+', key):
+                    env[key] = value
         if self.fake:
             env.update((key, value) for key, value in os.environ.items()
                        if key == 'KOBRA_DEPLOY_FAKE_ROOT' or key.startswith('KOBRA_FIXTURE_'))
             env['KOBRA_PYTHON'] = sys.executable
-        subprocess.run(['sh', 'app.sh', action], cwd=self.live, env=env,
-                       stdin=subprocess.DEVNULL, check=True, timeout=timeout)
+        env['PATH'] = f'{self.trial_bin}:{env["PATH"]}'
+        return env
+
+    def app(self, action, timeout=10):
+        command = ['/bin/sh', 'app.sh', action]
+        settings = dict(cwd=self.live, env=self.boot_env, stdin=subprocess.DEVNULL)
+        if action == 'start':
+            subprocess.run(command, **settings, check=True, timeout=timeout)
+            return
+        # A wedged stop can leave children (for example ffmpeg) using the old tree.
+        with subprocess.Popen(command, **settings, start_new_session=True) as stopper:
+            try:
+                stopper.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(stopper.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                stopper.wait()
+                raise
 
     def stop(self, damaged=False):
+        force = damaged
         if (self.live / 'app.sh').is_file() and not damaged:
             try:
-                self.app('stop')
-            except subprocess.CalledProcessError:
-                pass
-        elif damaged:
+                self.app('stop', timeout=0.5 if self.fake else 30)
+            except subprocess.TimeoutExpired:
+                say('App stop timed out; checking the deployed processes')
+                force = True
+        if force:
             mains, supervisors = self.processes()
             for proc in supervisors + mains:
                 try:
@@ -308,27 +422,39 @@ class Deployment:
         while any(self.processes()):
             require(time.monotonic() < deadline, 'app.sh stop left a deployed process running')
             time.sleep(0.1)
-        if damaged:
+        if force:
             for name in ('kobra-ui.pid', 'kobra-ui-app.pid'):
                 (self.tmp / name).unlink(missing_ok=True)
 
-    def start_and_health(self, *, allow_legacy, checkpoint=False):
-        readiness_deadline = time.monotonic() + (2 if self.fake else 30)
+    def start_and_health(self, *, allow_legacy, checkpoint=False, adopt=False):
+        legacy = allow_legacy and not (self.live / 'kms_display.py').exists()
+        readiness_deadline = time.monotonic() + (2 if self.fake else 60 if legacy else 30)
         logs = Logs(self.tmp)
-        self.app('start', timeout=10)
+        if adopt:
+            mains, _ = self.processes()
+            require(len(mains) == 1, 'One running live app is required to rebuild the journal')
+            if not legacy:
+                logs.paths = logs.paths[:2]
+                logs.offsets.clear()
+            adopted_pid = mains[0].name.encode()
+            adoption_proof = re.compile(rb'touch grabbed pid=' + adopted_pid + rb'\r?$', re.MULTILINE)
+        else:
+            self.app('start', timeout=10)
         if checkpoint:
             self.point('start')
         stable_since = None
         identity = None
         samples = []
         reason = 'waiting for candidate and its supervisor'
-        legacy = allow_legacy and not (self.live / 'kms_display.py').exists()
         while True:
             now = time.monotonic()
             data = logs.fresh()
-            require(not any(token in data for token in (b'Traceback', b'app exited rc=',
-                                                        b'screen restart requested', b'crash reboot')),
-                    'Fresh startup logs reported a crash or restart')
+            if adopt and not legacy:
+                # Discard previous startups recorded ahead of this PID's grab.
+                proof = adoption_proof.search(data)
+                data = data[proof.start():] if proof else b''
+            require(not (TOP_LEVEL_TRACEBACK.search(data) or any(token in data for token in FATAL_LOGS)),
+                    'Startup logs reported an unhandled error or restart')
             mains, supervisors = self.processes()
             require(data.count(b'supervisor entered') <= 1 and data.count(b'launching main.py') <= 1,
                     'Supervisor relaunched during startup')
@@ -399,6 +525,10 @@ class Deployment:
         fsync_dir(path)
 
     def restore(self):
+        external = self.apps / (APP + '.disabled')
+        if self.external_disabled is not None and not external.exists():
+            external.write_bytes(self.external_disabled)
+            sync_tree(self.apps, {external.name: [0, 'marker']})
         require(self.original_inode is not None, 'No outgoing directory to restore; verified backup retained')
         if self.live.stat().st_ino != self.original_inode:
             self.stop()
@@ -422,8 +552,6 @@ class Deployment:
         if not preserve and self.stage.exists():
             shutil.rmtree(self.stage)
             fsync_dir(self.backups)
-        if self.work is not None:
-            shutil.rmtree(self.work)
         for path in self.backups.glob('work-*'):
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
@@ -451,14 +579,16 @@ class Deployment:
             except ValueError:
                 require(restoring, 'Invalid live build marker')
                 current = None
-            damaged = not self.launchable() or current is None
+            damaged = (not self.launchable() or current is None
+                       or (current != journal.data['last_good'] and not prior['pending']))
             backup_entries = None
             if restoring:
                 target = journal.target(to)
-                if target is None and damaged:
-                    target = journal.data['last_good']
                 running = len(self.processes()[0]) == 1
-                if target is None or (target == current and not damaged and running):
+                if target is None and (damaged or not running):
+                    target = journal.data['last_good']
+                pending_rollback = (prior['pending'] or {}).get('mode') == 'rollback'
+                if target is None or (target == current and not damaged and running and not pending_rollback):
                     require(not damaged and running, 'No verified backup is available for this recovery')
                     if journal.data['pending']:
                         journal.data['pending'] = None
@@ -472,18 +602,17 @@ class Deployment:
                 verify_tar_checksum(source)
                 require(current == journal.data['last_good'], 'Live build disagrees with the journal; run rollback')
                 payload_size = source.stat().st_size
-            self.space_preflight(payload_size, source_size(self.live))
+            self.space_preflight(payload_size, 0 if restoring else source_size(self.live))
             sequence = journal.reserve()
             if not restoring:
                 target = sequence
-            if not damaged:
-                journal.snapshot(self.live, current, sequence, 'rolled-back' if restoring else 'good',
-                                 lambda: self.point('backup-copy'))
+            if not restoring:
+                journal.snapshot(self.live, current, sequence, lambda: self.point('backup-copy'))
             self.point('backup')
             self.stage_tree(source, backup_entries, target)
             self.point('stage')
             preflight(restoring)
-            journal.data['pending'] = dict(old=(prior['last_good'] if restoring else current), new=target)
+            journal.data['pending'] = dict(old=current, new=target, mode=mode)
             journal.save()
             self.stop_attempted = True
             self.stop(damaged=damaged)
@@ -500,6 +629,9 @@ class Deployment:
                 (self.apps / (APP + '.disabled')).unlink(missing_ok=True)
                 fsync_dir(self.apps)
             journal.data.update(last_good=target, previous_good=None if restoring else current, pending=None)
+            if restoring:
+                journal.data.pop('last_rolled_back', None)
+                journal.data['last_rollback'] = dict(from_build=current, to_build=target, sequence=sequence)
             journal.save()
             committed = True
         except (Exception, KeyboardInterrupt):
@@ -539,14 +671,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('deploy', 'rollback'))
     parser.add_argument('target', nargs='?')
-    parser.add_argument('--to', type=int, help='restore a particular retained build sequence')
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument('--to', type=int, metavar='BUILD', help='restore a retained build shown by --list')
+    operation.add_argument('--list', action='store_true', help='show the active and retained builds')
+    operation.add_argument('--rebuild-journal', action='store_true', help='verify and re-adopt the running app')
     parser.add_argument('--health-seconds', type=float, help='stable Home observation window (default 20)')
     parser.add_argument('--result-dir', type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.mode == 'deploy' and (not args.target or args.to is not None):
+    if args.mode == 'deploy' and (not args.target or args.to is not None or args.list or args.rebuild_journal):
         parser.error('deploy requires a package.tar and its adjacent .sha256')
     if args.mode == 'rollback' and args.target:
-        parser.error('use rollback.sh [--to <seq>]')
+        parser.error('use rollback.sh [--to BUILD | --list | --rebuild-journal]')
     fake_root = os.environ.get('KOBRA_DEPLOY_FAKE_ROOT')
     if fake_root:
         root = Path(fake_root).resolve(strict=True)
@@ -562,6 +697,9 @@ def main():
     if args.health_seconds is not None:
         require((0.1 if fake_root else 20) <= args.health_seconds <= 120,
                 'Health window must be 20–120 seconds on the printer')
+    if args.list:
+        Deployment(root, fake=bool(fake_root)).list_builds()
+        return
     detach = not fake_root or os.environ.get('KOBRA_FIXTURE_DETACH') == '1'
     if detach and args.result_dir is None:
         base = root / 'useremain/tmp/kobra-deploy'
@@ -579,7 +717,11 @@ def main():
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupted)
     try:
-        Deployment(root, fake=bool(fake_root), health_seconds=seconds).run(args.mode, args.target, args.to)
+        deployment = Deployment(root, fake=bool(fake_root), health_seconds=seconds)
+        if args.rebuild_journal:
+            deployment.rebuild_journal()
+        else:
+            deployment.run(args.mode, args.target, args.to)
     except (Exception, KeyboardInterrupt) as error:
         if args.result_dir:
             write_json(args.result_dir / 'result.json', dict(status='failed', error=str(error)))

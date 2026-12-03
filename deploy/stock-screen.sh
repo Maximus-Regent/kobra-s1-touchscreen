@@ -5,9 +5,9 @@ if [ "$#" -ne 1 ] || [ "$1" != --dry-run ]; then
     exit 2
 fi
 cat <<'PLAN'
-Plan only. Perform these steps on an idle printer with nothing else driving the panel.
+Plan only. Follow these steps while the printer is idle and the screen is available.
 
-1. Confirm print_stats.state is standby. Avoid sending any new jobs until the restart finishes.
+1. Confirm the printer and ACE are idle, the print queue is empty, and the heaters are off. Avoid sending any new jobs until the restart finishes.
 2. From the printer SSH shell, disable only the Kobra screen app:
        . /useremain/rinkhals/.current/tools.sh
        disable_app 90-kobra-ui

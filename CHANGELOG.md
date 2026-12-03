@@ -15,6 +15,12 @@ Every PR updates the `Unreleased` section.
 
 - Restore the frozen source for the optional `libinstant_fx.so` fallback and document the app import layout.
 
+### Changed
+
+- Update deploy and rollback with sequence journal recovery, two verified backups outside the app list,
+  a 20-second same-PID health trial, and shared ACE/MMU idle checks. Allow fully idle terminal print states
+  and package instant-navigation libraries when present. Include the owner guide and host rehearsal.
+
 ## [0.9.0-rc1] - 2026-12-02
 
 First import of the touchscreen app as a release candidate. It's built from the frozen `L17-adaptive-rich`
