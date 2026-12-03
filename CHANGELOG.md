@@ -18,6 +18,8 @@ Every PR updates the `Unreleased` section.
 - Fade the panel backlight on idle dim and wake. The first touch only wakes the display, and late filament runout
   wakes it even when the print was already paused.
 - Bring up the first warm-start view before warming temperature glyphs and starting Moonraker background workers.
+- Restore idle UI scheduling priority as soon as idle telemetry is confirmed. The retained-stock watchdog
+  runs off the render thread and exits once it verifies retirement for the current boot.
 
 ### Fixed
 

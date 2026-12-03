@@ -6,6 +6,7 @@ import select
 GROWTH_READY = b'\x80'
 GROWTH_INVALIDATED = b'\x81'
 MEMORY_CHANGED = b'\x82'
+STOCK_PAUSED = b'\x83'
 
 
 class WakePipe:

@@ -61,7 +61,7 @@ from kms_restore import backlight_can_ramp, set_backlight
 from queued_pointer import QueuedPointer  # noqa: E402
 from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_image_source, thumbnail_source
-from ui_events import GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, WakePipe
+from ui_events import GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, STOCK_PAUSED, WakePipe
 from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
 from ui_motion import (Motion, LinearFill, ScrollSurface, FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
@@ -1487,9 +1487,7 @@ class App:
         self._sorted_files = []
         self.frame_pending = self.last_live_pending = None
         self.fails = []
-        self.k3_pid = None
-        self.k3_scan = 0
-        self.last_k3 = 0
+        self.stock_watch = None
         self.update_timer = lv.timer_create(safe(self.update_due), 0, None)
         _thumb_cache.enable_files(
             os.path.join(self.moon.cache_dir, 'files-xrgb-v1'),
@@ -3076,6 +3074,11 @@ class App:
     def handle_wake(self, events=None):
         if events is None:
             events = self.ui_wake.drain()
+        if STOCK_PAUSED in events:
+            # A retained stock screen may have drawn before it was re-paused.
+            self.scr.invalidate()
+            lv.layer_top().invalidate()
+            MOTION.request_frame()
         if self.memory_budget is not None:
             if MEMORY_CHANGED in events:
                 self.service_pressure(self.pressure_timer)
@@ -3099,8 +3102,8 @@ class App:
             timer.reset()
 
     def next_update(self, now):
-        # The stock-screen watchdog is independent of rendering and dimming.
-        deadline = self.last_k3 + 5
+        # Bound the fallback interval even if no state or animation is due.
+        deadline = now + 60
         offline = self.initial_status_deadline if self.view == BOOT_VIEW else self.offline_deadline()
         if offline is not None and now < offline:
             deadline = min(deadline, offline)
@@ -3180,8 +3183,7 @@ class App:
         activity = activity_mode(self.st(), locally_active)
         mode = self.printmode
         mode.observe(activity, now, memory_event_at=self.moon.memory_event_at)
-        if activity != 'idle':
-            self.ui_priority.set_mode(activity)
+        self.ui_priority.set_mode(activity)
         home = self.screens.get(BROWSE_VIEWS['home'])
         hero = getattr(home, 'hero3d', None)
         budget = self.memory_budget
@@ -3193,8 +3195,6 @@ class App:
         self.service_printmode(now, hero)
         if not mode.lean_requested(now):
             self.set_files_cache_lean(False)
-        if activity == 'idle':
-            self.ui_priority.set_mode('active' if mode.lean else 'idle')
 
     def set_files_cache_lean(self, lean):
         if self.memory_budget is not None:
@@ -3320,9 +3320,6 @@ class App:
                 self.files_thumbs.request({}, 0)
         if self.memory_budget is not None:
             self.check_growth_signals()
-        if not self._wake_pending and now >= self.last_k3 + 5:
-            self.last_k3 = now
-            self.keep_stock_paused()
         if (not self.dimmed and not self._wake_pending and not finger
                 and not getattr(self.pointer, 'physical_down', False)
                 and now >= self.last_touch + DIM_AFTER and want[0] in ('browse', 'print', 'done')):
@@ -3439,38 +3436,10 @@ class App:
 
     # ---------------------------------------------------------------- Anycubic's UI stays paused
     def keep_stock_paused(self):
-        pid = self.k3_pid
-        if pid is None or not os.path.exists('/proc/%d' % pid):
-            if time.monotonic() - self.k3_scan < 30 and pid is None:
-                return
-            self.k3_scan = time.monotonic()
-            pid = None
-            for p in os.listdir('/proc'):
-                if p.isdigit():
-                    try:
-                        with open('/proc/%s/comm' % p) as f:
-                            if f.read().strip() == 'K3SysUi':
-                                pid = int(p)
-                                break
-                    except Exception:
-                        pass
-            self.k3_pid = pid
-        if pid is None:
-            return
-        try:
-            # The PID may have been reused since the scan; never stop anything but K3SysUi.
-            with open('/proc/%d/stat' % pid) as f:
-                state = f.read().split(') ', 1)[1][0]
-            if state != 'T':
-                with open('/proc/%d/comm' % pid) as f:
-                    if f.read().strip() != 'K3SysUi':
-                        self.k3_pid = None
-                        return
-                os.kill(pid, 19)   # SIGSTOP
-                log.info('re-paused K3SysUi %d', pid)
-                self.scr.invalidate()   # it may have drawn over us before the pause
-        except Exception:
-            pass
+        from stock_watch import StockWatch
+
+        self.stock_watch = StockWatch(HERE, lambda: self.ui_wake.notify(STOCK_PAUSED))
+        self.stock_watch.start()
 
     def snapshot_widget_changing(self, widget):
         if self.snapshots is not None:
@@ -5725,6 +5694,7 @@ class App:
         previous_fd = signal.set_wakeup_fd(self.ui_wake.write_fd, warn_on_full_buffer=False)
         self.kms_loop_running = True
         try:
+            self.keep_stock_paused()
             if PROFILE_STARTUP:
                 startup_event('input dispatch ready')
             # The Rinkhals fbdev driver installs LVGL's monotonic clock.
@@ -5817,12 +5787,12 @@ class App:
                     if self.rail_slide_active():
                         events = self.ui_wake.drain()
                         deferred_wakes.update(events)
-                        if (MEMORY_CHANGED in events or not self.moon.state.get('online')
+                        if (MEMORY_CHANGED in events or STOCK_PAUSED in events or not self.moon.state.get('online')
                                 or self.pstate() not in ('standby', 'complete')):
                             self.snapshots.cancel()
                     elif self.rail_target is not None:
                         events = self.ui_wake.drain()
-                        if MEMORY_CHANGED in events or not self.moon.state.get('online'):
+                        if MEMORY_CHANGED in events or STOCK_PAUSED in events or not self.moon.state.get('online'):
                             self.handle_wake(events)
                         else:
                             deferred_wakes.update(events)
@@ -5831,6 +5801,8 @@ class App:
                 self.service_rail_press()
         finally:
             self.kms_loop_running = False
+            if self.stock_watch is not None:
+                self.stock_watch.stopped.set()
             if self.memory_budget is not None:
                 self.memory_budget.stopped.set()
             self.ui_priority.close()

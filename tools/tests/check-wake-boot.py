@@ -89,12 +89,23 @@ def run(base, case, work, status_delay):
 
     if case == 'warm':
         until(lambda: app.moon.state.get('online'), lv)
+        if hasattr(app, 'service_display_wake'):
+            app.update_priority()
+            assert app.ui_priority.mode == 'idle' and app.ui_priority.level == 0
+            assert app.printmode.lean, 'scheduler change enabled speculative work'
         first_press_at = time.monotonic()
         input_report(True, 1)
         input_report(False, 1)
         assert app.view == main.BROWSE_VIEWS['filament'], 'first warm tap missed'
         print(f'host fixture entered {fixture_entered:.6f}; first press {first_press_at:.6f}; '
               f'first tap dispatched {time.monotonic():.6f}')
+        if hasattr(app, 'service_display_wake'):
+            for snapshot, activity in ((dict(READY, stale=True), 'unknown'),
+                                       (dict(READY, print_stats={'state': 'printing'}), 'print')):
+                app.moon._publish_state(snapshot)
+                app.update_priority()
+                assert app.ui_priority.mode == activity and app.ui_priority.level == app.ui_priority.base
+                assert app.printmode.lean_requested()
     else:
         if case in ('done', 'runout'):
             state = 'printing' if case == 'done' else 'paused'

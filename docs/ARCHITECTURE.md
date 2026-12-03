@@ -108,7 +108,7 @@ Gotchas the client works around:
 | | RICH | LEAN |
 |---|---|---|
 | When | ≥ 10 s of *confirmed* idle | printing, paused, preheating, local commands, pending start, MMU activity, stale or unknown state |
-| Priority | nice 0 | nice +10 (immediately) |
+| Priority | nice 0 | nice 0 with confirmed idle telemetry, nice +10 with active or unknown state |
 | Transitions | animated slide or fade | cuts |
 | Hero | idle spin + drag | frozen idle motion, drag still works |
 | Live updates | full rate | 2 Hz |
