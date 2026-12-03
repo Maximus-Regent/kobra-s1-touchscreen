@@ -19,13 +19,12 @@ KS1 firmware `2.7.0.9` and `2.7.2.7`.
 | | |
 |---|---|
 | Release | **Unreleased** (latest tag: `v0.9.0-rc1`) |
-| Latest frozen checkpoint | `L17.1-UX1` (frozen) |
-| Layer manifest SHA-256 | `a330c8f60970dd1b7d24e1f1f5bf3ef91e229edd8dcea5ec765f9db254dfb04f` |
-| `main.py` SHA-256 at checkpoint | `71565f9eca36e8606b8237b5060d67892b27658816bee6d3b06c07ef92bea9bf` |
+| Latest frozen checkpoint | `L17.5` (frozen) |
+| Layer manifest SHA-256 | `e840fe8995704feab7176b030cdefc427a2e1fd9016679bca2248d232c3a8ba2` |
+| `main.py` SHA-256 at checkpoint | `882fe527b574a5a14b740bf63c375ae44e8e007750e375bc596d18ab13f02eb9` |
 | Repo manifest | [`app/SHA256SUMS`](../app/SHA256SUMS) (verify with `scripts/verify.sh`) |
 
-The app starts from the frozen checkpoint and also includes the unreleased changes in the
-[changelog](../CHANGELOG.md). Build-time sources move to `native/`,
+The runtime files in `app/` are byte-identical to the frozen checkpoint. Build-time sources move to `native/`,
 including `ui_transition_rows.c`, `hero_tint_worker.c` and [`instant_fx.c`](../native/instant_fx/). The
 turntable packer moves to `tools/assets/`. The import drops `main.py.orig` and the in-tree build scripts.
 The repo manifest covers the curated app tree, including the bundled license files.
@@ -66,4 +65,9 @@ host, and, where noted in the [changelog](../CHANGELOG.md), checked on the panel
 | L16 | PrintMode RICH/LEAN | `d4b201a67441` |
 | L17 | Adaptive RICH memory and the adaptive tint worker | `6edb5a89c2a6` |
 | L17.1 | PID-tagged log marker after a successful touchscreen grab | `3f574e45d9b9` |
-| **L17.1-UX1** | **Runout recovery, colour matching and walkthrough fixes** | **`a330c8f60970`** |
+| L17.1-UX1 | Runout recovery, colour matching and walkthrough fixes | `a330c8f60970` |
+| L17.2 | Event-driven adaptive growth and the Files snapshot subscription | `d9aff6e368b0` |
+| L17.2-touchfeel | Cancel a press and hold on drag | `07d1cfb00f83` |
+| L17.3 | Releasable pixel buffers and LEAN cache shedding | `506f308ca58d` |
+| L17.4 | Validate cached cuts against live tab state | `27f0d5327bd8` |
+| **L17.5** | **r4 memory headroom and eight-vblank slides** | **`e840fe8995704`** |
