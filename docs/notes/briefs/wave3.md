@@ -49,7 +49,7 @@ A headless x86-64 build of the printer's exact LVGL renders the app pixel-identi
 ## The real panel (shared, ONE screen, ~16 agents) — only if your track truly needs hardware
 - **Gate:** if `C:\Users\<user>\kobra-s1\scratch\wave3\PANEL-CLOSED` exists, do NOT touch the printer at
   all (not even ssh). Work on the host and check again later. The lead removes that file when the panel opens.
-- Printer: `ssh kobra` **from WSL only** (root@192.0.2.147). BusyBox: no pkill/pidof/rmdir; `timeout -t N`; integer sleep.
+- Printer: `ssh kobra` **from WSL only** (root@192.0.2.10). BusyBox: no pkill/pidof/rmdir; `timeout -t N`; integer sleep.
 - Follow the lock + FIFO queue protocol, memory rules, kernel-crash hazards, "don't impersonate the deployed app"
   and polling budget in `/home/z/kobra/scratch/perf/BRIEF-COMMON.md` (sections "The panel is shared: lock it"
   onwards; its older "where you work" section is superseded by this file). Key points:

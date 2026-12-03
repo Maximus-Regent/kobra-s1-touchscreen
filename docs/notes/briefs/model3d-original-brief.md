@@ -24,7 +24,7 @@ You are the LEAD DESIGNER for a highly realistic 3D model of the owner's 3D prin
 Project dir: `<project-dir>/`
 - Put everything under `model3d/`: `refs/` (photos + SOURCES.md), `blender/` (build script(s) + .blend), `renders/` (hero stills, comparison sheets), `device/` (assets for the screen), `README.md` (how to rebuild, decisions, what's accurate vs approximated).
 - Add `model3d/refs/` to the project's `.gitignore` (third-party photos must not be committed). Don't commit anything.
-- **Do NOT touch** `app/` (another engineer is changing it right now) and **do NOT ssh to or touch the printer** (192.0.2.147, a review is running on it). Integration into the app and on-panel testing will be done by the lead engineer from your `device/` output.
+- **Do NOT touch** `app/` (another engineer is changing it right now) and **do NOT ssh to or touch the printer** (192.0.2.10, a review is running on it). Integration into the app and on-panel testing will be done by the lead engineer from your `device/` output.
 
 ## Target display constraints (design within these)
 - Panel: 800x480 px, ~217 PPI, viewed close, at an angle. Read `DESIGN.md` (approved design spec) and `mockups/ui-v7.html` / `mockups/screens-v7/*.png` to see the app's look: true-black background, dark surfaces (~#16181c), Inter font, accent = active filament color. The model will most likely sit as a hero on the idle Home screen (left/center area roughly 340x380 px to the right of a 104 px side rail) and possibly small on other screens — you decide the best size/placement and justify it; produce a mockup PNG of the Home screen with the model in place.

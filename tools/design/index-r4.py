@@ -84,7 +84,7 @@ def check_layout(directory):
         return
     for name in ('45-print-failed', '46-printer-stopped'):
         result = read_barcode(opened(name).crop((666, 129, 778, 258)))
-        assert result and result.text == 'http://192.0.2.147:7125/server/files/klippy.log', name
+        assert result and result.text == 'http://192.0.2.10:7125/server/files/klippy.log', name
     print('Both Klipper log QR codes decode to the fixture LAN URL.')
 
 

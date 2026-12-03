@@ -295,7 +295,7 @@ asks for a pre-rendered digit-only bitmap font, yet §4.7 sets "Heating"/"Starti
 
 | # | Rank | Problem | Fix |
 |---|---|---|---|
-| G1 | P2 | The Wi-Fi card's title is the SSID `Lab`, which reads like a product name. | Title `Wi-Fi`, detail `Lab · 192.0.2.147 · strong`. |
+| G1 | P2 | The Wi-Fi card's title is the SSID `Lab`, which reads like a product name. | Title `Wi-Fi`, detail `Lab · 192.0.2.10 · strong`. |
 | G2 | P2 | The note floats at y 250 with 100 px of void under it. | Move the note to just above the actions (cap-bottom at y 376), so it captions the buttons it explains. |
 | G3 | P2 | `Anycubic screen / Hold · restarts` fills its 216-px button with ~8 px side padding (spec 12). | Label `Stock screen`, or drop the icon on this one button. |
 

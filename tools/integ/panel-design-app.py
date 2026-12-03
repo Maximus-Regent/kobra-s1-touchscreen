@@ -25,7 +25,7 @@ UX1 = hasattr(moon, 'paused_runout')
 if UX1:
     design.R5_REQUIRED.update({
         '11': ('Which slot feeds', 'White PETG', 'Material differs', 'Close'),
-        '27': ('Wi-Fi', 'Lab', '192.0.2.147', 'Strong', 'Storage', 'Dims after 3 min', 'Stock screen'),
+        '27': ('Wi-Fi', 'Lab', '192.0.2.10', 'Strong', 'Storage', 'Dims after 3 min', 'Stock screen'),
         '29': ('HEATING', 'Heating bed', '41\u00b0 \u2192 60\u00b0', 'FILAMENT'),
         '41': ('PAUSED', 'Paused by you'),
     })
@@ -41,7 +41,7 @@ def visible_labels(root):
 
 class DesignMoon(moon.Moon):
     def _read_net(self):
-        net = {'ssid': 'Lab', 'ip': '192.0.2.147', 'signal': -51}
+        net = {'ssid': 'Lab', 'ip': '192.0.2.10', 'signal': -51}
         if self.net != net:
             self.net = net
             self.notify()

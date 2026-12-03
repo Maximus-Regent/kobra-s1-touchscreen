@@ -544,7 +544,7 @@ def run_app(args, appdir, out, fifo):
     ui.shutil.disk_usage = storage
 
     def network(client):
-        net = {'ssid': 'Lab', 'ip': '192.0.2.147', 'signal': -51}
+        net = {'ssid': 'Lab', 'ip': '192.0.2.10', 'signal': -51}
         if client.net != net:
             client.net = net
             client.notify()

@@ -195,7 +195,7 @@ Paths: code is under `/home/z/kobra/project/app/`. Screenshots are under `/home/
 - `pause_resume`, `fan` and the dryer fields are polled but unused.
 
 ## Verified OK
-- **Wi-Fi fix:** on this boot `/tmp/kobra-ui.out` shows "Wi-Fi up after 8s (192.0.2.147); taking over the screen". `wpa_supplicant` and `udhcpc` on wlan0 are running, SSH worked throughout, and the wait logic (K3SysUi up, then supplicant, DHCP client and IPv4) reads correctly.
+- **Wi-Fi fix:** on this boot `/tmp/kobra-ui.out` shows "Wi-Fi up after 8s (192.0.2.10); taking over the screen". `wpa_supplicant` and `udhcpc` on wlan0 are running, SSH worked throughout, and the wait logic (K3SysUi up, then supplicant, DHCP client and IPv4) reads correctly.
 - **`box()` click-through fix:** taps on the text, icon and corner of Pause, Stop (hold), Cancel, rail items, pills, file tiles, recent tiles and slot tiles all registered.
 - **Hold timing:** a 0.4 s press on Stop does nothing; a 1 s or longer hold sends cancel once.
 - **Navigation:** Files paging forward and back, Start to Cancel or the Files pill, Menu to "Back to print", Done to Print again or Home, and slot strip to Filament with the slot selected all work.

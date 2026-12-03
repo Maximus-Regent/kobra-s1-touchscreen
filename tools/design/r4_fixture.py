@@ -64,7 +64,7 @@ REQUIRED = {
     '24': ('Home all', 'Motors off', '−10', '−1'),
     '25': ('Motors off',),
     '26': ('Home the printer first', 'Tap Home all, then try the move again.', 'Must home axis first', 'Log ·'),
-    '27': ('Wi-Fi', 'Lab · 192.0.2.147 · strong', 'Storage', 'Dims after 3 min', 'Stock screen'),
+    '27': ('Wi-Fi', 'Lab · 192.0.2.10 · strong', 'Storage', 'Dims after 3 min', 'Stock screen'),
     '28': ('Starting the print didn’t work', 'printer rejected the job'),
     '29': ('HEATING', '60°', 'Heating bed · 41° → 60°'),
     '30': ('STARTING', 'Leveling and loading filament'),
@@ -342,7 +342,7 @@ def install(main, moon, panel=False):
 
     class FixtureMoon(moon.Moon):
         def _poll_net(self):
-            self.net = {'ssid': 'Lab', 'ip': '192.0.2.147', 'signal': -51}
+            self.net = {'ssid': 'Lab', 'ip': '192.0.2.10', 'signal': -51}
 
         def meta(self, path):
             if config().get('loading'):

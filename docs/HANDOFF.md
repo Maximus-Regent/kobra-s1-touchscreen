@@ -19,7 +19,7 @@ context than this file and the files it points to — read them.
     (Fable's round-1 and round-2 review reports), `bak-v2/` (pre-round-2 code), `perf/` (performance push, below),
     `model3d-original-brief.md`.
   - `memory/kobra-s1-touchscreen-ui.md` — accumulated gotchas. Read it.
-- Printer: `ssh kobra` (root@192.0.2.147, key auth, **from WSL only**). BusyBox (no pkill/pidof; integer sleep).
+- Printer: `ssh kobra` (root@192.0.2.10, key auth, **from WSL only**). BusyBox (no pkill/pidof; integer sleep).
   Stock firmware 2.7.2.7 + Rinkhals; Moonraker :7125; panel 800x480 rotated 180°, touch `/dev/input/event0`.
   Deployed app: `/useremain/home/rinkhals/apps/90-kobra-ui/` (supervisor `kobra-ui.sh` pauses Anycubic's
   `K3SysUi`; `sh app.sh start|stop`). Logs `/tmp/kobra-ui.log`, `/tmp/kobra-ui.out`.

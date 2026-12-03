@@ -1,6 +1,6 @@
 ---
 name: kobra-s1-touchscreen-ui
-description: "Custom touchscreen UI for the Anycubic Kobra S1 Combo printer (192.0.2.147) — Rinkhals, Python/LVGL, display and recovery"
+description: "Custom touchscreen UI for the Anycubic Kobra S1 Combo printer (192.0.2.10) — Rinkhals, Python/LVGL, display and recovery"
 metadata:
   type: project
 ---
