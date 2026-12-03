@@ -1,6 +1,11 @@
 """Display preconverted turntable frames through the Rinkhals LVGL binding."""
+from collections import OrderedDict
+import logging
+import math
 import mmap
 import os
+import threading
+import time
 
 
 FORMATS = {"argb8888": ("ARGB8888", 4), "xrgb8888": ("XRGB8888", 4),
@@ -74,3 +79,151 @@ class Turntable:
             limit = end * self.frame_bytes // page * page
             if offset < limit:
                 self.data.madvise(mmap.MADV_DONTNEED, offset, limit - offset)
+
+
+# Bounds for a native-size panel asset and a complete revolution down to 1 degree.
+MAX_WIDTH, MAX_HEIGHT, MAX_FRAMES = 800, 480, 360
+
+
+def pack_geometry(manifest):
+    width, height, count = (manifest[key] for key in ('width', 'height', 'frame_count'))
+    step = float(manifest['step_deg'])
+    if (not all(type(value) is int for value in (width, height, count)) or
+            not (0 < width <= MAX_WIDTH and 0 < height <= MAX_HEIGHT and 2 <= count <= MAX_FRAMES) or
+            not math.isclose(count * step, 360, abs_tol=.5)):
+        raise ValueError('invalid turntable dimensions or angle interval')
+    return width, height, count, step
+
+
+class FrameQueue:
+    """Decode the latest requested frame first, then spend spare time on its neighbours.
+
+    The renderer owns the displayed entry. The worker owns its scratch space,
+    and only swaps references while holding the condition lock.
+    """
+
+    def __init__(self, decode, max_bytes):
+        self.decode = decode
+        self.max_bytes = max_bytes
+        self.changed = threading.Condition()
+        self.cache = OrderedDict()
+        self.cache_bytes = 0
+        self.wanted = ()
+        self.attempted = set()
+        self.demand = self.ready = None
+        self.generation = 0
+        self.thread = None
+        self.closed = False
+        self.failure = None
+        self.retry_at = 0.0
+
+    def request(self, key, shown, neighbours, between):
+        with self.changed:
+            if self.failure is not None:
+                return None
+            result = self.cache.get(key) if key != shown else None
+            if result is not None:
+                self.cache.move_to_end(key)
+            elif key != shown and self.ready is not None:
+                ready_key, ready = self.ready
+                if ready_key == key or (ready.error is None and ready_key[1:] == key[1:]
+                                        and between(ready_key[0])):
+                    result = ready
+            if result is not None:
+                if self.ready is not None and self.ready[1] is result:
+                    self.ready = None
+                shown = result.key
+            if time.perf_counter() < self.retry_at:
+                neighbours = ()
+            wanted = tuple(candidate for candidate in dict.fromkeys((key, *neighbours)) if candidate != shown)
+            demand = key if key != shown else None
+            self.attempted.intersection_update(neighbours)
+            if self.wanted != wanted or self.demand != demand:
+                self.wanted, self.demand = wanted, demand
+                self.changed.notify()
+            if wanted and self.thread is None:
+                self.thread = threading.Thread(target=self._run, name='hero-decode', daemon=True)
+                try:
+                    self.thread.start()
+                except RuntimeError as exc:
+                    self.failure = exc.with_traceback(None)
+                    logging.exception('Could not start the Home decode thread')
+            return result
+
+    def shed(self, *, retry_after=0):
+        with self.changed:
+            if retry_after:
+                self.retry_at = time.perf_counter() + retry_after
+            demand = (self.demand,) if self.demand is not None else ()
+            if self.wanted != demand or self.cache:
+                self.generation += 1
+                self.wanted = demand
+            self.attempted.clear()
+            if self.ready is not None and self.ready[0] != self.demand:
+                self.ready = None
+            self.cache.clear()
+            self.cache_bytes = 0
+            self.changed.notify()
+
+    def cancel(self, *, close=False):
+        with self.changed:
+            self.generation += 1
+            self.wanted = ()
+            self.attempted.clear()
+            self.demand = self.ready = None
+            if close:
+                self.closed = True
+                self.cache.clear()
+                self.cache_bytes = 0
+            self.changed.notify()
+
+    def _run(self):
+        try:
+            self._decode_loop()
+        except Exception as exc:
+            logging.exception('Home decode thread failed')
+            with self.changed:
+                self.failure = exc.with_traceback(None)
+
+    def _decode_loop(self):
+        try:
+            os.setpriority(os.PRIO_PROCESS, 0, 10)
+        except OSError:
+            pass
+        while True:
+            with self.changed:
+                while not self.closed:
+                    key = next((candidate for candidate in self.wanted if candidate not in self.cache
+                                and (candidate == self.demand or candidate not in self.attempted)
+                                and (self.ready is None or candidate != self.ready[0])), None)
+                    if key is not None:
+                        break
+                    self.changed.wait()
+                if self.closed:
+                    return
+                remaining = self.retry_at - time.perf_counter()
+                if remaining > 0:
+                    self.changed.wait(remaining)
+                    continue
+                generation = self.generation
+                urgent = key == self.demand
+                if not urgent:
+                    self.attempted.add(key)
+            try:
+                result = self.decode(key)
+            except MemoryError:
+                self.shed(retry_after=.25)
+                continue
+            with self.changed:
+                if self.generation == generation and self.wanted and self.wanted[0][1:] == key[1:]:
+                    if urgent or key == self.demand:
+                        self.ready = key, result
+                    if (self.wanted != (self.demand,) and key in self.wanted and
+                            result.error is None and result.size <= self.max_bytes):
+                        while self.cache_bytes + result.size > self.max_bytes or len(self.cache) >= 4:
+                            _, evicted = self.cache.popitem(last=False)
+                            self.cache_bytes -= evicted.size
+                        self.cache[key] = result
+                        self.cache_bytes += result.size
+            # Do not keep a reference to an evicted frame while waiting on the condition.
+            result = None

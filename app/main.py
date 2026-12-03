@@ -3000,6 +3000,9 @@ class App:
         if (pipeline is not None and pipeline.scanout is not None and pipeline.scanout.busy or
                 self.snapshots is not None and self.snapshots.transition is not None):
             return False
+        home = self.screens.get(BROWSE_VIEWS['home'])
+        if (hero := getattr(home, 'hero3d', None)) is not None:
+            hero.shed_frames()
         if level:
             self.surfaces.clear_copies()
             _thumb_cache.shed_unpinned()
@@ -3258,6 +3261,7 @@ class App:
             if hero is not None:
                 if target:
                     hero.suspend()
+                    hero.shed_frames()
                 else:
                     hero.resume()
         if not mode.shed_pending:
@@ -3279,6 +3283,9 @@ class App:
             threshold = MEMORY_RECOVER_KIB if self.memory_pressure else MEMORY_SHED_KIB
             self.memory_pressure = available_kib() < threshold
             if self.memory_pressure:
+                home = self.screens.get(BROWSE_VIEWS['home'])
+                if (hero := getattr(home, 'hero3d', None)) is not None:
+                    hero.shed_frames()
                 _thumb_cache.shed_unpinned()
                 if self.glyph_warmup.shed():
                     self.heap_trim.request(after_shed=True)
@@ -3708,6 +3715,8 @@ class App:
         hero = Hero3D(HERE, self.disp, self.touch, lambda: self.moon.light, can_animate,
                       self.guard, is_printing=self.printmode.lean_requested,
                       lean=lambda: self.printmode.lean,
+                      can_cache=lambda: (not self.memory_pressure and not self.printmode.lean_requested()
+                                         and (self.memory_budget is None or not self.memory_budget.level)),
                       widget_event=widget_event, delete_widgets=delete_widgets)
         if pack_start is not None:
             startup_event('Home hero pack and buffers initialized (%.1fms)' % ((time.monotonic() - pack_start) * 1000))

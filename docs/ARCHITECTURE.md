@@ -136,10 +136,12 @@ start/stop/abort at 68/66/63 MiB).
 
 ## Home hero and Filament
 
-- **Home** shows the printer alone. `hero3d.py` scrubs a 72-frame, 336×428 pre-rendered turntable
-  (`hero/kobra_printer/`, zlib-packed XRGB8888 frames in light-on and light-off sets). The loaded filament is
-  composited into the feed tube in its real colour using an A8 mask per frame. While the tint cache warms, a live
-  tint overlay renders the same result. `hero_tint_worker` fills the cache in the background.
+- **Home** reads the dimensions, frame count and angle step from the turntable manifest
+  (`hero/kobra_printer/`, light-on and light-off XRGB8888 frames in raw, zlib or LZ4 block format). A background thread decodes the
+  latest requested frame and predicts neighbours during a drag or animation. Only the UI thread
+  switches the image and its filament and display layers. The decoded cache holds up to four frames
+  and 3 MiB. PrintMode and the memory policy shed it while the displayed frame stays pinned.
+  `hero_tint_worker` builds the separate on-flash tint cache. Live filament layers cover missing frames.
 - **Filament** shows the ACE Pro as one 384×296 still (`assets/ace/`). `ace_widget.py` composites per-slot spool
   tints, empty-bay patches, the selection ring and the bay LED in the same frame.
 - Layout constants live in `hero_layout.py` and are shared with the boot player, so boot and Home line up
