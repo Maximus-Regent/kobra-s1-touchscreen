@@ -15,7 +15,7 @@
 
 Round-1 scorecard: of M1–M7, **5 fixed, 2 partly fixed**. Of the 16 minors, **13 fixed, 1 partly, 2 not fixed**.
 
-![Home, Ready, red filament loaded](step-201.png)
+<img src="step-201.png" alt="Home, Ready, red filament loaded" width="760">
 
 ## M3 verdict: can an owner tell which colour is loaded from Home?
 
@@ -26,7 +26,7 @@ Round-1 scorecard: of M1–M7, **5 fixed, 2 partly fixed**. Of the 16 minors, **
 
 What goes wrong with the tube colour:
 
-![Tube colour: before load, 2 s after load, 10 s after load, and during a print](detail-tube.png)
+<img src="detail-tube.png" alt="Tube colour: before load, 2 s after load, 10 s after load, and during a print" width="760">
 
 | Situation | What Home shows | Step |
 |---|---|---|
@@ -50,7 +50,7 @@ The picture is frozen whenever the printer is busy (heating, loading, printing, 
 | M3 | **Loaded colour on Home: partly fixed.** See the section above. | [53](step-53.png), [70](step-70.png), [154](step-154.png), [291](step-291.png) | See above. |
 | N2 | **Resume works with an empty slot.** On the runout pause, Resume is the big white button. Tapping it before loading a spool sends the resume command; the screen then says "PRINTING · Black · waiting for the ACE". The instructions say to load first, but nothing stops the owner. The app already locks Resume while filament is moving ([148](step-148.png)). The fake printer accepts any resume, so the real outcome is unknown. | [156](step-156.png) → [157](step-157.png) | While the runout slot is empty, dim Resume with the caption "load a spool first" and make Filament the white button. Confirm on the printer what the firmware does today. |
 
-![Close-up of the model's screen in six states, enlarged 5×](detail-status-face.png)
+<img src="detail-status-face.png" alt="Close-up of the model's screen in six states, enlarged 5×" width="760">
 
 ### Round-1 majors
 

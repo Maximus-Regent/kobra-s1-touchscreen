@@ -22,6 +22,8 @@ Every PR updates the `Unreleased` section.
   runs off the render thread and exits once it verifies retirement for the current boot.
 - Add short opening motion for Tune, dialogs and command error cards, and slide command banners in and out.
   Cross-fade small state changes and add `KOBRA_SURFACE_MOTION` to control the effects.
+- Publish new 4K documentation renders and pixel-exact 4× LVGL and panel captures. Restore the inline
+  walkthrough evidence and keep original-size captures available alongside the larger copies.
 
 ### Improved
 

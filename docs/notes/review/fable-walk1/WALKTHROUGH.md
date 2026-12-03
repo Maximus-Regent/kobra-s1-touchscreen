@@ -47,8 +47,8 @@ Single-tap with no confirmation, judged acceptable: Start print, Load, Unload, D
 
 #### M1. Runout during a print: the two screens contradict each other, and there is no way back to Resume from Filament
 
-![](step-65.png)
-![](step-66.png)
+<img src="step-65.png" alt="Earlier Print screen paused on filament runout" width="760">
+<img src="step-66.png" alt="Earlier Filament screen during filament runout" width="760">
 
 Steps [65](step-65.png)–[71](step-71.png).
 
@@ -63,8 +63,8 @@ Steps [65](step-65.png)–[71](step-71.png).
 
 #### M2. Start screen says "Matches ✓" when the slot's colour is not the file's colour
 
-![](step-17.png)
-![](step-18.png)
+<img src="step-17.png" alt="Earlier Start screen showing material matches" width="760">
+<img src="step-18.png" alt="Earlier slot picker showing the assigned orange spool" width="760">
 
 Steps [17](step-17.png), [18](step-18.png). The file was sliced for Gray PLA. The row shows "PLA Gray" next to a green "Slot 3 · Matches ✓", and slot 3 holds **Orange** PLA. "Matches" means material only (SPEC line 354 specifies the caption, so this is as designed). The slot's real colour is visible only after opening the picker. An owner who trusts the green tick gets an orange print.
 
@@ -73,8 +73,8 @@ Steps [17](step-17.png), [18](step-18.png). The file was sliced for Gray PLA. Th
 
 #### M3. The loaded filament's colour is not visible on the Home printer
 
-![](step-11.png)
-![](step-53.png)
+<img src="step-11.png" alt="Earlier Home screen with filament loaded" width="760">
+<img src="step-53.png" alt="Earlier Home screen after a filament load" width="760">
 
 Steps [11](step-11.png) (nothing loaded) vs [52](step-52.png)/[53](step-53.png) (Orange loaded). The journey asks that the loaded colour is reflected on the Home printer. Only about 86 px of the tube tip changes, and to a pale tan that does not read as orange. The only other cue is a small dot before the colour name on the slot tile; nothing says "Loaded".
 
@@ -85,7 +85,7 @@ Caveat: the L12 README says the final hero and ACE art packs arrive in separate 
 
 #### M4. Controls while printing: the hint is cut off by the bottom of the screen
 
-![](step-32.png)
+<img src="step-32.png" alt="Earlier Controls screen during a print" width="760">
 
 Step [32](step-32.png). "Presets are locked while printing; −/+ still adjust." starts at y = 468 on a 480 px screen and is clipped, so the owner sees dimmed presets (SPEC line 382) and no readable reason.
 
@@ -94,8 +94,8 @@ Step [32](step-32.png). "Presets are locked while printing; −/+ still adjust."
 
 #### M5. Printer offline: no explanation and no advice
 
-![](step-114.png)
-![](step-119.png)
+<img src="step-114.png" alt="Earlier offline screen with recovery actions" width="760">
+<img src="step-119.png" alt="Earlier offline screen after a disconnect during printing" width="760">
 
 Steps [114](step-114.png), [119](step-119.png). After 45 s the screen shows "Printer offline", "Printer address 192.168.1.42" and three buttons. It does not say what is wrong or what to try first. SPEC line 441 has the copy ("The printer’s software isn’t answering yet. / This usually clears within a minute.") and it is not on screen. In the mid-print variant the warning text sits tight against the address line.
 
@@ -106,7 +106,7 @@ The mid-print wording itself is good: "A print was running. It may still be runn
 
 #### M6. A refused jog gives slicer advice and a raw firmware string
 
-![](step-89.png)
+<img src="step-89.png" alt="Earlier move error card" width="760">
 
 Step [89](step-89.png). Jogging past the end of travel shows "The move is outside the print area" with "Check the model position and printer settings in your slicer." and the raw "!! Move out of range". The owner pressed an arrow; there is no model or slicer involved.
 
@@ -115,8 +115,8 @@ Step [89](step-89.png). Jogging past the end of travel shows "The move is outsid
 
 #### M7. Settings network row truncates the useful part, and "Not connected" is a dead end
 
-![](step-103.png)
-![](step-104.png)
+<img src="step-103.png" alt="Earlier Settings screen with Wi-Fi details redacted" width="760">
+<img src="step-104.png" alt="Earlier Settings screen with Wi-Fi disconnected" width="760">
 
 Steps [96](step-96.png), [103](step-103.png), [104](step-104.png).
 

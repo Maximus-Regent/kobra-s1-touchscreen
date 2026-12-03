@@ -13,7 +13,7 @@ One thing this walk cannot settle: what the real firmware does when the owner us
 
 Round-2 scorecard, 19 open items: **14 fixed, 2 partly fixed, 3 accepted skips, 0 not fixed.**
 
-![Home, Ready, red filament loaded](step-201.png)
+<img src="step-201.png" alt="Home, Ready, red filament loaded" width="760">
 
 ## Resume after a runout: what the printer received
 
@@ -33,7 +33,7 @@ Counted on the fake printer in journey 12 ([log-j12.txt](log-j12.txt)). "Resume 
 
 The full runout journey (j7) sent one Resume in total. In round 2 the same script sent two, one of them with the slot empty.
 
-![Resume button: resting, after a tap, hold in progress, filament moving, after the load (enlarged 3×)](detail-resume.png)
+<img src="detail-resume.png" alt="Resume button: resting, after a tap, hold in progress, filament moving, after the load (enlarged 3×)" width="760">
 
 ## Findings
 
@@ -86,7 +86,7 @@ Also still true from round 2: with Wi-Fi off, Settings says "Not connected · Se
 | n11 | Home tile does not mark the slot that ran out | **Fixed** | [143](../fable-walk2/step-143.png) → [143](step-143.png) | Amber ring, "Slot 2 / ran out". |
 | n12 | Black spool looks like an empty bay in the ACE picture | **Fixed** | [46](../fable-walk2/step-46.png) → [46](step-46.png) | Black reads as a dark winding next to the empty bay; also with navy and near-black spools ([561](step-561.png)). Close-up: [detail-ace-dark.png](detail-ace-dark.png). |
 
-![Tube colour: red, blue, white, black, unloaded, blue after a mid-print swap, black while printing (enlarged 5×)](detail-tube.png)
+<img src="detail-tube.png" alt="Tube colour: red, blue, white, black, unloaded, blue after a mid-print swap, black while printing (enlarged 5×)" width="760">
 
 ### New problems from the fixes?
 

@@ -78,15 +78,16 @@ from `sheet,dialog,banner,swap`. All four are enabled by default.
 ## 3D renders
 
 The printer and the ACE Pro are modelled procedurally in Blender (see [model3d/](../model3d/)) and rendered with
-Cycles at 2× supersampling. Then `post.py` applies a Lanczos downsample, unsharp mask, highlight shoulder,
+Cycles. The documentation gallery uses native 3840 px-wide renders. For the panel, `post.py` downsamples
+supersampled renders with Lanczos, then applies an unsharp mask, a highlight shoulder,
 dark-only TPDF dither and a toe to pure black. Edges stay clean on the panel's black background, with no halos
 and no banding. A bake-time 6-bit ordered dither matches the panel glass.
 
 | | | |
 |---|---|---|
-| ![Front right](media/renders/front_right.png) | ![Front left](media/renders/front_left.png) | ![Rear right](media/renders/rear_right.png) |
+| <img src="media/renders/front_right.png" alt="Front right" width="260"> | <img src="media/renders/front_left.png" alt="Front left" width="260"> | <img src="media/renders/rear_right.png" alt="Rear right" width="260"> |
 | Front right, white filament | Front left | Rear, filament hub |
-| ![Light off](media/renders/front_right_light_off.png) | ![Red filament](media/renders/front_right_red.png) | ![ACE Pro](media/renders/ace.png) |
+| <img src="media/renders/front_right_light_off.png" alt="Light off" width="260"> | <img src="media/renders/front_right_red.png" alt="Red filament" width="260"> | <img src="media/renders/ace.png" alt="ACE Pro" width="260"> |
 | Chamber light off | Red filament | ACE Pro, Filament screen still |
 
 **How the runtime assets are built:**
@@ -105,7 +106,7 @@ re-rendered with softer studio lighting and a low-reflectance cover on the door 
 own screen stays legible. The chamber lamp in the model follows the printer's real light. The strand renders with a
 minimal-alpha patch, so every filament colour, including black and white, stays visible against the empty tube.
 
-![Home hero before and after r4.1](media/renders/home-r41-before-after.jpg)
+<img src="media/renders/home-r41-before-after.png" alt="Home hero before and after r4.1" width="760">
 
 The base frames render the display off. On the 36 frames where it faces the camera, the pack carries a per-frame
 gain and uv layer, and `libhero_display.so` composites a 200×120 status face onto it: Ready, Printing, Paused,
@@ -114,7 +115,7 @@ Home's active job card and filament runout ring still show job and slot details 
 The Print, error and offline screens show their own status and recovery information.
 During a print only the display tile is re-composited. The angle, lamp pose and base frames stay fixed.
 
-![Status faces on the hero's screen](media/renders/status-faces-r41-states.jpg)
+<img src="media/renders/status-faces-r41-states.png" alt="Status faces on the hero's screen" width="760">
 
 The r4.2 faces widen the progress ring to 14 px with round caps, put it on a darker track, and give Heating its own
 `HEAT` hue. The live printing ring and progress bars use `SILVER` across spool
@@ -127,9 +128,8 @@ sampler. To reproduce the masks and preview PNGs, run `python3 tools/design3d/in
 --out /tmp/kobra-status-faces` from the repository root. The builder reads the face manifest and uses the app's
 bundled Inter ExtraBold font.
 
-![Printing and Heating faces, r4.1 and r4.2](media/renders/status-faces-r42-progress.png)
+<img src="media/renders/status-faces-r42-progress.png" alt="Printing and Heating faces, r4.1 and r4.2" width="760">
 
-The boot frames in `app/boot-assets/` are rebaked from the same pack, so the boot-to-Home handoff still matches pixel
-for pixel. The stills in the table above predate r4.1. Swapping in new stills is a file replacement in
-`docs/media/renders/` (see [media/README.md](media/README.md)). New runtime packs also need a matching boot-asset
-rebake.
+The boot frames in `app/boot-assets/` are rebaked from the same runtime pack so the boot-to-Home handoff matches
+pixel for pixel. New runtime packs need a matching boot-asset rebake. For studio imagery and captured evidence,
+see the [documentation media guide](media/README.md).
