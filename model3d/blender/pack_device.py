@@ -20,6 +20,12 @@ Byte-identical to the panel benchmark's frame packer for the chosen format:
                               strand patch (ARGB8888, NORMAL, = the strand loaded with black filament) ...
   filament/{v}_mask_fNNN.a8.z     ... and its additive mask (recolour = active filament colour).  No filament
                               loaded: draw neither (the base frame shows the empty tube).
+  display/{v}_gain_fNNN.a8.z     printer layout, r4: the printer's own display (tools/design3d/integ3d/home/DISPLAY-BAKE.md). Per frame and light
+                              variant, the additive gain (zlib level 9 of w*h bytes) ...
+  display/uv_fNNN.uv.z        ... and the texture coordinate of every pixel of the same rect (zlib level 9 of
+                              w*h*2 bytes, u,v interleaved, row-major; one file shared by both variants).  The app
+                              adds gain * statusface(u, v) after the filament layers.  No "display" key in a
+                              frame = the display isn't visible there.
   ACE still (manifest without "frames"): base.z (XRGB8888), spool/sS.a8.z, spool/eRUN.argb.z, led/lS.a8.z,
                               same encodings; draw order in its manifest.
   manifest.json               the master manifest with file names swapped and format = "xrgb8888-zlib",
@@ -78,7 +84,8 @@ def main():
     if os.path.isdir(dst):
         shutil.rmtree(dst)
     os.makedirs(dst)
-    total = {"base": 0, "masks": 0, "patches": 0}
+    total = {"base": 0, "masks": 0, "patches": 0, "display": 0}
+    uv_done = {}
     pid = hashlib.sha256(b"kobra-hero-pack-v1\0")
 
     def put(rel, blob):
@@ -122,6 +129,23 @@ def main():
         total["patches"] += e["bytes"]
         e["file"] = rel.replace(os.sep, "/")
 
+    def uvz(e):                         # raw u,v bytes (master) -> zlib, shared by both variants
+        if e["file"] not in uv_done:
+            raw = open(os.path.join(src, e["file"]), "rb").read()
+            if len(raw) != e["w"] * e["h"] * 2:
+                raise ValueError(f"{e['file']} does not match its uv rect")
+            rel = os.path.splitext(e["file"])[0] + ".uv.z"
+            n = put(rel, zlib.compress(raw, 9))
+            total["display"] += n
+            uv_done[e["file"]] = (rel.replace(os.sep, "/"), n)
+        e["file"], e["bytes"] = uv_done[e["file"]]
+
+    def gain(e):
+        before = total["masks"]
+        a8(e)
+        total["display"] += total["masks"] - before
+        total["masks"] = before
+
     if "frames" in man:                 # turntable (printer hero; legacy combo)
         if a.frames:
             keep = [int(x) for x in a.frames.split(",")]
@@ -138,6 +162,11 @@ def main():
             for lay in fr.get("filament", {}).values():
                 argb(lay["patch"])
                 a8(lay["mask"])
+            for v in ("light_on", "light_off"):
+                lay = (fr.get("display") or {}).get(v)
+                if lay:
+                    gain(lay["gain"])
+                    uvz(lay["uv"])
     else:                               # ACE still
         man["base"], man["base_bytes"] = xrgb(man["base"])
         for m in man.get("spool_masks", {}).values():
@@ -155,6 +184,9 @@ def main():
                     "of an ARGB8888 buffer pre-filled with 0xFF, recolour = the colour, recolor_opa 255, ADDITIVE"),
         "argb8888-zlib": ("zlib(level 9) of the cropped patch as ARGB8888 (B,G,R,A, straight alpha, RGB = 0 where "
                           "A = 0), blend NORMAL, drawn before the masks")}
+    if any("display" in fr for fr in man.get("frames", [])):
+        man["display_format"] = {"gain": "a8-zlib (w*h bytes)",
+                                 "uv": "zlib(level 9) of w*h*2 bytes, u,v interleaved, row-major, 0..255"}
     if "spool_tint" in man:             # legacy combo keys, kept for the old runtime
         man["empty_format"] = "argb8888-zlib"
         man["spool_tint"]["mask_format"] = man["formats"]["a8-zlib"]
@@ -164,7 +196,7 @@ def main():
     json.dump(man, open(os.path.join(dst, "manifest.json"), "w"), indent=1)
     n = len(man.get("frames", [None]))
     print(f"[pack] {n} frame(s)  base {total['base'] / 1e6:.2f} MB  masks {total['masks'] / 1e6:.2f} MB  "
-          f"patches {total['patches'] / 1e6:.2f} MB  -> {dst}")
+          f"patches {total['patches'] / 1e6:.2f} MB  display {total['display'] / 1e6:.2f} MB  -> {dst}")
 
 
 main()

@@ -48,6 +48,9 @@ def lin(hexc):
 if A.layout == "printer":
     from kobra import printer_only
     STRAND, BSDF = printer_only.apply()
+    from kobra import studio            # r4 product lighting, same as the device frames (render_turntable.py)
+    studio.screen(studio.apply(), image=os.path.join(HERE, "..", "device", "screen_ui_r5.png"))
+    studio._exclude("STUDIO_TUBES", [bpy.data.objects.get(n) for n in printer_only.FEED_TUBES], studio.RIG_LIGHTS)
     ELEV = CAM.get("elevation_deg", 18.0)
     # name: (turntable, elevation, light_on, lens_scale, filament override)
     SHOTS = {

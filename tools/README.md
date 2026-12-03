@@ -6,6 +6,11 @@
 | [`icons/`](icons/) | Pixel-fitted icon pipeline: Lucide SVG sources → A8 and ARGB packs used by the app |
 | [`assets/pack_turntable.py`](assets/pack_turntable.py) | Packs turntable frame sets into the app's zlib frame format |
 | [`tests/`](tests/) | Host regression tests for app behaviour, run against host LVGL |
+| [`perf/`](perf/) | Per-track perf harnesses, panel sessions, analyzers and their reports (archived from the build sprint) |
+| [`retirement/`](retirement/) | Stock-UI (K3SysUi) retirement kit: panel session, recovery and release verifiers |
+| [`design/`](design/), [`design3d/`](design3d/) | Design and 3D host renderers, fixtures, pixel and contrast checks, look-dev sweeps |
+| [`integ/`](integ/), [`review/`](review/), [`ux/`](ux/) | Integration panel checks, review and walkthrough harnesses, UX fix-round tests |
+| [`dev/`](dev/) | Early dev helper `kdev.sh`: copy the app to the printer and screenshot the panel |
 
 ## Fake Moonraker
 
@@ -42,3 +47,12 @@ same LVGL commit and `lv_conf.h`. Point `KOBRA_HOST_LVGL` at the directory that 
 ```sh
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-growth-deadline.py all
 ```
+
+## Archived sprint tooling
+
+`perf/`, `retirement/`, `design/`, `design3d/`, `integ/`, `review/`, `ux/` and `dev/` hold the scripts the tracks
+used during the build sprint, with each track's `REPORT.md`. They're kept as reference and as a starting point for
+new measurements. They aren't maintained: many assume the original workspace layout (`/home/<user>/kobra/scratch/…`
+in WSL), an `ssh kobra` alias for the printer, and the panel lease in `/tmp/panel.lock`. Read a script before running
+it, and follow the hardware rules in [docs/RUNBOOK.md](../docs/RUNBOOK.md#testing-on-the-hardware). The notes that go
+with them are indexed in [docs/notes/](../docs/notes/README.md).

@@ -80,6 +80,11 @@ def args():
     p.add_argument("--wind-depth", type=float, default=0.15,
                    help="strand ridge depth (mm) of the rebuilt winding (scene: 0.42; its 37-deg ridge flanks alias at 1:1)")
     p.add_argument("--fil-lead", type=int, default=1, help="1 = show the loose filament end (spool -> feed inlet)")
+    p.add_argument("--hide", default="", help="debug: comma list of name substrings to hide (look-dev tests)")
+    p.add_argument("--studio", default="r4", help="r4 = kobra/studio.py product lighting (same as the printer hero)")
+    p.add_argument("--flange-key-only", type=int, default=1,
+                   help="1 = of the rig lights only the Key reaches the spool flanges (one key-side edge; the "
+                        "fill/rim/top facets lit every rim on both sides and crossed the lid band at ~178)")
     p.add_argument("--out", default=os.path.join(HERE, "..", "device", "ace_master"))
     p.add_argument("--keep-hi", action="store_true")
     p.add_argument("--only", default="base,mask,empty,led")
@@ -120,6 +125,9 @@ for ob in bpy.data.objects:
     elif ob.type in ("MESH", "CURVE", "FONT"):
         ob.hide_render = True
 rig.set_turntable(A.yaw)
+for _ob in bpy.data.objects:
+    if any(s and s in _ob.name for s in A.hide.split(",")):
+        _ob.hide_render = True
 
 
 def lid_look(world_rot, kick):
@@ -153,13 +161,47 @@ def lid_look(world_rot, kick):
 
 
 lid_look(A.world_rot, A.lid_kick)
+STUDIO = None
+if A.studio == "r4":
+    from kobra import studio
+    STUDIO = studio.apply()          # AgX, soft key / fill / subtle rims, low HDRI, low-reflectance lid, no rig
+                                     # light on the glass (the LidKick stays: it lights the lid only)
+
+
+def only_key(obs, lights=("Fill", "RimL", "RimR", "Top", "Strip"), tag="NOFLANGE"):
+    """These rig lights stop reaching obs; each gets its OWN copy of its receiver collection (shared ones like
+    GLASS_NOKEY also feed the Key), with obs added as EXCLUDE."""
+    for n in lights:
+        L = bpy.data.objects.get(n)
+        if L is None or L.type != "LIGHT":
+            continue
+        rc = L.light_linking.receiver_collection
+        col = bpy.data.collections.new(f"{tag}_{n}")
+        if rc is not None:
+            states = [(ob, co.light_linking.link_state) for ob, co in zip(rc.objects, rc.collection_objects)]
+            for ob, _ in states:
+                col.objects.link(ob)
+            st = {ob.name: s for ob, s in states}
+            for ob, co in zip(col.objects, col.collection_objects):
+                co.light_linking.link_state = st[ob.name]
+        if STUDIO is not None:
+            studio._exclude_in(col, obs)
+        else:
+            for ob in obs:
+                if ob.name not in col.objects:
+                    col.objects.link(ob)
+            for ob, co in zip(col.objects, col.collection_objects):
+                if ob in obs:
+                    co.light_linking.link_state = "EXCLUDE"
+        L.light_linking.receiver_collection = col
 
 
 def lid_glass(t, haze):
     """Override the lid smoke (materials.py: T 0.34, haze 0.06).  The haze is a diffuse veil lit by the studio;
     against the official photo it reads milky and softens the spools behind it."""
-    C.glass("ACE_LidSmoke", tint=C.srgb("#8C9096"), rough=0.02, ior=1.585, total_T=t, haze=haze)
-    print(f"[lid] glass T {t}, haze {haze}")
+    ior, rough = (STUDIO["glass_ior"], STUDIO["glass_rough"]) if STUDIO is not None else (1.585, 0.02)
+    C.glass("ACE_LidSmoke", tint=C.srgb("#8C9096"), rough=rough, ior=ior, total_T=t, haze=haze)
+    print(f"[lid] glass T {t}, haze {haze}, ior {ior}, rough {rough}")
 
 
 def _wind(m):
@@ -312,6 +354,7 @@ def spool_flanges(color, rough, bevel_mm):
     b.inputs["Roughness"].default_value = rough
     b.inputs["Specular IOR Level"].default_value = 0.5
     n = 0
+    fl = []
     for ob in bpy.data.objects:
         if ob.type == "MESH" and ob.name.startswith("Spool_S") and "_Flange" in ob.name:
             ob.data = ob.data.copy()
@@ -323,7 +366,10 @@ def spool_flanges(color, rough, bevel_mm):
                 bv.segments = 2
                 bv.limit_method = "ANGLE"
             n += 1
-    print(f"[spool] {n} flanges {color} rough {rough} bevel {bevel_mm} mm")
+            fl.append(ob)
+    if A.flange_key_only:
+        only_key(fl)
+    print(f"[spool] {n} flanges {color} rough {rough} bevel {bevel_mm} mm, key only {bool(A.flange_key_only)}")
 
 
 if (A.lid_t, A.lid_haze) != (0.34, 0.06):
@@ -591,6 +637,10 @@ man["render"] = {"supersampling": SS, "samples": A.samples, "mask_samples": A.ma
                  "fil_rough": A.fil_rough, "fil_aniso": A.fil_aniso, "fil_coat": A.fil_coat,
                  "flange": A.flange, "flange_rough": A.flange_rough, "flange_bevel_mm": A.flange_bevel,
                  "fil_lead": A.fil_lead, "smooth_wind": A.smooth_wind, "wind_depth_mm": A.wind_depth,
+                 "flange_key_only": A.flange_key_only,
+                 "studio": ({k: (list(v) if isinstance(v, tuple) else v) for k, v in STUDIO.items()
+                             if not isinstance(v, dict)} | {k: dict(v) for k, v in STUDIO.items() if isinstance(v, dict)})
+                           if STUDIO is not None else "v2 (as saved)",
                  "times_s": {k: round(v, 1) for k, v in tt.items()}}
 json.dump(man, open(os.path.join(OUT, "manifest.json"), "w"), indent=1)
 if not A.keep_hi:

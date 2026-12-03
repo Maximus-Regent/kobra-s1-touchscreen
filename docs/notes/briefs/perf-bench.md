@@ -1,0 +1,10 @@
+Track name: `bench`. First read /home/z/kobra/scratch/perf/BRIEF-COMMON.md (Windows: C:\Users\<user>\kobra-s1\scratch\perf\BRIEF-COMMON.md) completely and follow it (machine/WSL notes, lock protocol, safety rules, where to work). This is a RESUMED run: your folder /home/z/kobra/scratch/perf/bench/ may already hold partial work from an earlier attempt that was stopped when the work moved machines — read it first and continue.
+
+Your job: build the shared measurement toolkit for this performance push and record the baseline. Other agents (display pipeline, app rendering, motion/animation, custom LVGL build) work in parallel and will use your tools. The earlier attempt already built a first version (perfmon.py, fbprobe.py, scenarios.py, summarize.py, panel-run.sh, README.md in perf/bench/) that passed local checks but the baseline run never happened — verify the tools work from WSL, fix paths, and announce readiness by keeping README.md current.
+
+Build/finish:
+1. Frame timing inside the app (env-flag `KOBRA_PERF=1` module): per-frame render+flush time, FPS over sliding windows, dirty-area size per refresh, timer_handler time, Python time in tick/render; compact log/CSV on the printer.
+2. External ground truth: sample /dev/fb0 (or a region) at high rate and timestamp changes → real update rate and touch-to-photon latency (inject a touch with a timestamp, detect first framebuffer change in the expected region).
+3. Scripted scenarios against the fake Moonraker (:7199): tab switches across all rail tabs, open/close a dialog, Files paging, press-and-hold fill, print-screen live updates (fake print state), idle CPU, plus smooth multi-point swipes. One-page summary (median/p95 frame time, FPS during interaction, touch-to-photon latency, CPU%).
+4. Baseline: run on the baseline app (perf/baseline/) and write perf/bench/BASELINE.md with numbers and top bottlenecks.
+Keep tooling light; document exactly how another agent runs it against their copy in /tmp/<their-track>/. Deliverables per BRIEF-COMMON in perf/bench/ (README.md, tools, BASELINE.md, REPORT.md). Never leave the panel locked or the normal app stopped.

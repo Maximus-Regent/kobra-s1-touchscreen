@@ -1,0 +1,4 @@
+#!/bin/bash
+python3 /home/z/kobra/scratch/review/bench/analyze.py /home/z/kobra/scratch/perf/review-bench/results/rev1
+python3 /home/z/kobra/scratch/review/bench/quant.py /home/z/kobra/scratch/perf/review-bench/results/rev1/external.json | grep -E "hold|swipe|dialog close"
+ssh -o BatchMode=yes kobra 'n=0; for d in /proc/[0-9]*; do [ "$(readlink $d/cwd 2>/dev/null)" = /useremain/home/rinkhals/apps/90-kobra-ui ] && tr "\0" " " < $d/cmdline | grep -q "python main.py" && { n=$((n+1)); echo "deployed app ${d#/proc/}"; }; done; echo "deployed main.py count=$n"; cat /tmp/panel.lock/owner 2>/dev/null || echo "lock free"; cat /tmp/panel.next 2>/dev/null; grep MemAvailable /proc/meminfo; ls /useremain/tmp/review-bench/bench-cache | wc -l; ls /useremain/home/rinkhals/apps/90-kobra-ui/cache 2>/dev/null | wc -l; du -s /tmp/review-bench /useremain/tmp/review-bench 2>/dev/null'

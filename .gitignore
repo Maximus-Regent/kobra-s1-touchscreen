@@ -28,11 +28,13 @@ tools/icons/before_after.png
 tools/icons/scores.*
 
 # 3D build outputs and third-party references
-model3d/blender/*.blend
+# model3d/blender/kobra_s1_combo.blend is tracked (Git LFS); Blender backups are not
 model3d/blender/*.blend1
 model3d/device/*/
 model3d/renders/
-model3d/refs/
+model3d/refs/**
+!model3d/refs/**/
+!model3d/refs/**/*.md
 
 # Local
 .DS_Store

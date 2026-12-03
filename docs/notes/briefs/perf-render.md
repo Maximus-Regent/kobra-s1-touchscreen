@@ -1,0 +1,9 @@
+Track name: `render`. First read /home/z/kobra/scratch/perf/BRIEF-COMMON.md (Windows: C:\Users\<user>\kobra-s1\scratch\perf\BRIEF-COMMON.md) completely and follow it (machine/WSL notes, lock protocol, safety rules, where to work). This is a RESUMED run: your folder /home/z/kobra/scratch/perf/render/ may already hold partial work from an earlier attempt that was stopped when the work moved machines — read it first and continue.
+
+Your job: remove app-level jank in main.py. Every navigation and signature change destroys and rebuilds the whole screen in Python (render(), ~85–440 ms per rebuild), blocking input and forcing full-screen redraws. You own render(), tick(), scr_* builder structure, upd callbacks, sig(); leave visual styling to the motion track and the driver/run loop to the pipeline track.
+- Measure rebuild cost per screen and per data change first (earlier attempt left probe.py/exercise.py/baseline.jsonl in perf/render/).
+- Near-instant tab switches: build each tab once and keep it (cached screens, update in place); rebuild only what changed (Files page, a slot tile, a button state).
+- Convert signature-triggered full rebuilds into targeted in-place updates (gate/slot, pending/busy states, metadata arriving, light icon, dryer, print values). Live numbers invalidate only their small area.
+- No redundant set_text/style changes; no per-tick allocations; cache mode()/sig()/pending_kind() per tick.
+- Keep all baseline behaviour: every screen, touch guard/wake swallow, overlays not yanked away, toasts/error cards, dimming, never rebuild under a finger, fallback screen on exceptions. A stale screen is worse than a slow one.
+- Verify on the panel against the fake Moonraker (all tabs, Start screen, slot picker, print/paused/done/error/offline via overlay JSON), measure before/after (rebuild ms, tap→new screen visible). Deliverables in perf/render/; keep the diff readable for merging with pipeline and motion patches.
