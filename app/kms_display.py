@@ -13,7 +13,7 @@ import struct
 import tempfile
 import time
 from pixel_memory import buffer as pixel_buffer
-from rail_cadence import SlideTrace
+from rail_cadence import SchedulerSample, SlideTrace
 
 
 class Resources(ct.Structure):
@@ -326,6 +326,7 @@ class Scanout:
         self._mirror_dirty = False
         self._mirror_at = None
         self._mirror_damage = [FULL_FRAME]
+        self._trace_scheduler = None
         try:
             self._fb0 = ffi.from_buffer('uint8_t[]', framebuffer)
             shadow = pixel_buffer(len(framebuffer))
@@ -342,6 +343,8 @@ class Scanout:
             if available_kib() <= MEMORY_FLOOR:
                 raise RuntimeError('KMS allocation crossed the available-memory floor')
             self._device.remember_console()
+            if TRACE_RAIL:
+                self._trace_scheduler = SchedulerSample()
         except BaseException:
             self.close(restore=False)
             raise
@@ -505,7 +508,8 @@ class Scanout:
             return False
         if not isinstance(producer.slots, int) or producer.slots < 1:
             raise ValueError('A transition needs at least one frame slot')
-        trace = SlideTrace() if TRACE_RAIL and getattr(producer, 'effect', None) == 'slide' else None
+        trace = (SlideTrace(getattr(self, '_trace_scheduler', None))
+                 if TRACE_RAIL and getattr(producer, 'effect', None) == 'slide' else None)
         timeout = getattr(producer, 'first_submit_timeout', None)
         deadline = None if timeout is None else time.monotonic() + timeout
         self._transition = Transition(producer, on_finished, producer.slots, first_deadline=deadline, trace=trace)
@@ -898,6 +902,8 @@ class Scanout:
                 device.restore()
         finally:
             self._device = None
+            if getattr(self, '_trace_scheduler', None) is not None:
+                self._trace_scheduler.close()
             try:
                 for snapshot in self._snapshots:
                     device.library.drmModeRmFB(device.fd, snapshot.page.fb_id)

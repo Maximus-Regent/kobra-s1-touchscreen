@@ -519,11 +519,14 @@ class RailSnapshots:
                 log.warning('Finishing without a transition: cannot prepare endpoints: %s', error)
                 return backend.present_snapshot(entry.page)
             screen = entry.screen
+            producer.activate_on_finish = None
 
             def finished(presented):
                 self.transition = None
                 shadow_current = False
                 try:
+                    if producer.activate_on_finish is not None:
+                        self._activate(producer.activate_on_finish)
                     if presented:
                         try:
                             self.lv.ffi.memmove(shadow, incoming, SIZE)
@@ -553,6 +556,13 @@ class RailSnapshots:
                 self.pipeline.resume_flushes(redraw=False)
 
     def activate(self, screen):
+        transition = self.transition
+        if isinstance(transition, FrameProducer) and transition.effect == 'slide':
+            transition.activate_on_finish = screen
+            return
+        self._activate(screen)
+
+    def _activate(self, screen):
         # Suppress the screen-load invalidation only. Interaction, telemetry
         # and layout invalidations continue to accumulate during transitions.
         root = screen.root
