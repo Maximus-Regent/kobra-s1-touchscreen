@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Regression checks for cache shedding and idle allocator trimming."""
+import os
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -9,6 +11,8 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'app'))
 from heap_trim import HeapTrim
+import kms_display
+import memory_budget
 from memory_budget import HARD_SHED, LEAN_SHED, SOFT_SHED, MemoryBudget
 from rich_tints import TINT_RESERVE_KIB, loaded_colours, worker_reserve_kib
 
@@ -82,6 +86,32 @@ class CacheShedTest(unittest.TestCase):
         mmu = {'gate_color': ['#E53935FF', 'e53935', '090909', '#123', 'ffba08'],
                'gate_status': [1, 2, 1, 1, 1]}
         self.assertEqual(loaded_colours(mmu), ('e53935',))
+
+    def test_memavailable_reuses_fd_and_observes_changes(self):
+        with tempfile.TemporaryFile() as source, patch.object(kms_display, '_MEMINFO_FD', source.fileno()):
+            data = b'MemTotal: 200000 kB\nMemFree: 30000 kB\nMemAvailable: 94000 kB\n'
+            os.pwrite(source.fileno(), data, 0)
+            self.assertEqual(kms_display.available_kib(), 94000)
+            os.pwrite(source.fileno(), data.replace(b'94000', b'80000'), 0)
+            self.assertEqual(kms_display.available_kib(), 80000)
+            # The positioned reads leave other callers' offsets alone.
+            self.assertEqual(source.tell(), 0)
+        with patch.object(kms_display.os, 'pread', return_value=b'MemAvailable: 7'), \
+                patch.object(kms_display, '_MEMINFO_FD', 3), \
+                patch.object(kms_display, 'memory_fields', return_value={'MemAvailable': 70000}):
+            self.assertEqual(kms_display.available_kib(), 70000)
+
+    def test_psi_absence_and_live_some_avg10(self):
+        with patch.object(memory_budget, '_PSI_FD', None), patch.object(memory_budget.os, 'pread') as read:
+            self.assertIsNone(memory_budget.psi_avg10())
+            self.assertIsNone(memory_budget.psi_avg10())
+            read.assert_not_called()
+        with tempfile.TemporaryFile() as source, patch.object(memory_budget, '_PSI_FD', source.fileno()):
+            data = b'some avg10=2.73 avg60=0.00 avg300=0.00 total=318\nfull avg10=0.00 total=0\n'
+            os.pwrite(source.fileno(), data, 0)
+            self.assertEqual(memory_budget.psi_avg10(), 2.73)
+            os.pwrite(source.fileno(), data.replace(b'2.73', b'0.14'), 0)
+            self.assertEqual(memory_budget.psi_avg10(), .14)
 
 
 if __name__ == '__main__':

@@ -64,6 +64,7 @@ Every PR updates the `Unreleased` section.
 
 - Release unused rail snapshots under soft memory pressure, trim the heap after cache shedding, and
   let new asset caches register their footprint and shed callback with the adaptive memory policy.
+- Reuse procfs descriptors for memory admission and skip PSI polling on kernels without PSI support.
 
 - Ship the pinned ARM `fx_snapshot.so` (`b0cab191175b…`) in the app, with its LVGL source and build script.
   Stock LVGL lacks `lv_snapshot_take_to_draw_buf`, so without it the app fell back to normal rail navigation,

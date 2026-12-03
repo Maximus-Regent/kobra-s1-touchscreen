@@ -21,6 +21,13 @@ SAMPLE_INTERVAL = .5
 PAGE_KIB = os.sysconf('SC_PAGE_SIZE') // 1024
 SOFT_SHED, HARD_SHED, LEAN_SHED = 1, 2, 3
 
+# PSI is optional in the kernel. A missing file selects the MemAvailable
+# trend fallback for this process without repeatedly probing procfs.
+try:
+    _PSI_FD = os.open('/proc/pressure/memory', os.O_RDONLY)
+except OSError:
+    _PSI_FD = None
+
 
 def rss_kib():
     with open('/proc/self/statm') as statm:
@@ -28,11 +35,12 @@ def rss_kib():
 
 
 def psi_avg10():
+    if _PSI_FD is None:
+        return None
     try:
-        with open('/proc/pressure/memory') as pressure:
-            for row in pressure:
-                if row.startswith('some '):
-                    return float(next(value[6:] for value in row.split() if value.startswith('avg10=')))
+        for row in os.pread(_PSI_FD, 256, 0).splitlines():
+            if row.startswith(b'some '):
+                return float(next(value[6:] for value in row.split() if value.startswith(b'avg10=')))
     except (OSError, ValueError, StopIteration):
         pass
     return None
