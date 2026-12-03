@@ -141,7 +141,9 @@ OFFLINE_GRACE_S = 3.0
 VIEWS = {name: (name, name) for name in ('offline', 'print', 'done', 'error')}
 BROWSE_VIEWS = {name: ('browse', name) for name in ('home', 'files', 'start', 'filament', 'controls', 'settings')}
 BROWSE_TABS = tuple(BROWSE_VIEWS[name] for name in ('home', 'filament', 'files', 'controls', 'settings'))
+COMMAND_PARTS = (BROWSE_VIEWS['controls'], BROWSE_VIEWS['files'], BROWSE_VIEWS['start'], VIEWS['error'])
 PENDING_LABELS = {'pause': 'Pausing…', 'resume': 'Resuming…', 'cancel': 'Stopping…'}
+SPEED_PRESETS = (50, 75, 100, 125, 150)
 EMPTY = {}  # read-only fallback for missing status objects
 HOTPATH_TUNING = os.environ.get('KOBRA_HOTPATH_TUNING') == '1'
 GC_YOUNG_THRESHOLD = 1800
@@ -1469,7 +1471,6 @@ class App:
         self.paused_by_user = False
         self.heat_progress = {}
         self.heating_heater = None
-        self.load_progress = 0.0, None
         self.last_print = None     # {'file','result','duration','progress'}
         self.cur = {}              # live info about the running print
         self.sel_slot = 0
@@ -1479,12 +1480,14 @@ class App:
         self.sort = 'new'
         self.overrides = {}        # path -> {tool: gate} chosen on the Start screen
         self.dry_started = None    # (time, minutes) when this screen started the dryer
+        self.dry_command = None
         self.overlay = None
         self.overlay_scroll = None
         self.overlay_update = None
         self.startup_since = None
         self.attn = None
-        self.targets = {}          # heater -> (target, monotonic) sent but not yet reported
+        self.targets = {}          # heater -> last requested target and command, for stepping
+        self.temperature_steps = {}
         self.pending = None
         self.resume_warning = None  # (slot, needs a fresh Loaded transition)
         self.toast_obj = None
@@ -1522,6 +1525,7 @@ class App:
         self._sorted_from = None
         self._sorted_files = []
         self.frame_pending = self.last_live_pending = None
+        self.last_live_commands = self.moon.command_version
         self.fails = []
         self.stock_watch = None
         self.update_deadline = 0.0
@@ -1707,13 +1711,18 @@ class App:
     def heater(self, obj):
         h = self.st().get(obj) or {}
         t, tt = num(h.get('temperature')), num(h.get('target'))
-        p = self.targets.get(obj)
-        if p:
-            if abs(p[0] - tt) < .5 or time.monotonic() >= p[1] + 4:
-                self.targets.pop(obj, None)
-            else:
-                tt = p[0]
+        self.requested_target(obj, tt)
         return t, tt
+
+    def requested_target(self, obj, confirmed):
+        p = self.targets.get(obj)
+        if p is None:
+            return confirmed
+        target, command = p
+        if abs(target - confirmed) < .5 or time.monotonic() >= command.started + 4:
+            self.targets.pop(obj, None)
+            return confirmed
+        return target
 
     def printing(self):
         return self.pstate() in ACTIVE
@@ -2190,11 +2199,13 @@ class App:
             return None
         ps = self.pstate()
         k = p['kind']
-        done = ((k == 'start' and ps in ACTIVE) or (k == 'pause' and ps == 'paused') or
-                (k == 'resume' and ps == 'printing') or (k == 'cancel' and ps not in ACTIVE))
-        n = self.moon.notice
-        failed = n is not None and n[1] and n[2] >= p['t']
-        late = time.monotonic() >= p['t'] + (100 if k == 'start' else 40)
+        st = self.st()
+        done = st.get('online') and not st.get('stale') and (
+            (k == 'start' and ps in ACTIVE and self.cur_file() == self.started_file) or
+            (k == 'pause' and ps == 'paused') or (k == 'resume' and ps == 'printing') or
+            (k == 'cancel' and ps not in ACTIVE))
+        failed = p['command'].failed
+        late = p['command'].finished and time.monotonic() >= p['t'] + (100 if k == 'start' else 40)
         if done or failed or late:
             self.pending = None
             if k == 'pause' and done:
@@ -2205,11 +2216,9 @@ class App:
             if k == 'start':
                 self.started_file = None
             if late and not done and not failed:
-                self.moon.notice = ({'start': 'The printer didn\'t start the print. Nothing was changed.',
-                                     'pause': 'The printer hasn\'t paused yet. Try Pause again.',
-                                     'resume': 'The printer hasn\'t resumed yet. Try Resume again.',
-                                     'cancel': 'The printer hasn\'t stopped yet. Hold Stop again.'}[k],
-                                    True, time.monotonic())
+                msg = {'start': 'Start unconfirmed', 'pause': 'Pause unconfirmed',
+                       'resume': 'Resume unconfirmed', 'cancel': 'Stop unconfirmed'}[k]
+                self.moon.notice = (msg, True, time.monotonic(), k, None, msg, k)
             return None
         return k
 
@@ -2235,7 +2244,7 @@ class App:
                     (kind == 'resume' and (state != 'paused' or self.moon.busy.get('filament') or
                                            not self.moon.resume_allowed(self.st(), runout_hold=runout_hold)))):
                 return
-        self.pending = {'kind': kind, 't': time.monotonic()}
+        pending = {}
         if kind == 'resume' and runout_hold is not None:
             kw['runout_hold'] = runout_hold
             state = self.st()
@@ -2244,12 +2253,19 @@ class App:
                 mmu = state.get('mmu') or EMPTY
                 # Inserting a spool can reveal a stale Loaded reading from before the runout.
                 waiting_for_unload = mmu.get('gate') == slot and str(mmu.get('filament', '')).casefold() == 'loaded'
-                self.pending['resume_warning'] = slot, waiting_for_unload
-                self.pending['override_file'] = self.cur_file()
+                pending['resume_warning'] = slot, waiting_for_unload
+                pending['override_file'] = self.cur_file()
         if kind == 'start':
             self.update_priority(command_pending=True)
-        self.moon.send(kind, **kw)
-        self.render()
+        command = self.moon.send(kind, **kw)
+        if command is not None:
+            pending.update(kind=kind, t=command.started, command=command)
+            self.pending = pending
+            if kind == 'start':
+                self.started_file = kw['filename']
+                self.browse = False
+                self.tab = 'home'
+            self.render()
 
     def offline_long(self):
         now = time.monotonic()
@@ -2664,12 +2680,14 @@ class App:
                 last[2] != moon.files_ver or last[3] != moon.meta_ver or last[4] is not moon.net or
                 last[5] != moon.busy.get('filament') or last[6] != moon.busy.get('move') or
                 last[7] != moon.busy.get('dryer') or
-                (screen.key == BROWSE_VIEWS['settings'] and last[8] != moon.versions))
+                (screen.key == BROWSE_VIEWS['settings'] and last[8] != moon.versions) or
+                (screen.key in COMMAND_PARTS and last[9] != moon.command_version))
 
     def refresh_parts(self):
         moon = self.moon
         self.current.last_parts = (self._state, self.frame_pending, moon.files_ver, moon.meta_ver, moon.net,
-                                   moon.busy.get('filament'), moon.busy.get('move'), moon.busy.get('dryer'), moon.versions)
+                                   moon.busy.get('filament'), moon.busy.get('move'), moon.busy.get('dryer'),
+                                   moon.versions, moon.command_version)
         changed = False
         for update in self.current.parts:
             changed = update() or changed
@@ -3250,23 +3268,27 @@ class App:
                 deadline = min(deadline, now + 5)
         if self.pending is not None:
             p = self.pending
-            deadline = min(deadline, p['t'] + (100 if p['kind'] == 'start' else 40))
+            due = p['t'] + (100 if p['kind'] == 'start' else 40)
+            if now < due:
+                deadline = min(deadline, due)
         if now < self.moon.priority_until < deadline:
             deadline = self.moon.priority_until
-        for target, stamp in self.targets.values():
-            if (target > 0 or self.view == BROWSE_VIEWS['controls']) and now < stamp + 4 < deadline:
-                deadline = stamp + 4
+        if now < (light_deadline := self.moon.light_deadline) < deadline:
+            deadline = light_deadline
+        for target, command in self.targets.values():
+            if (target > 0 or self.view == BROWSE_VIEWS['controls']) and now < command.started + 4 < deadline:
+                deadline = command.started + 4
         if not finger:
             if (not self.dimmed and not self._wake_pending and not getattr(self.pointer, 'physical_down', False)
                     and self.view[0] in ('browse', 'print', 'done')):
                 deadline = min(deadline, self.last_touch + DIM_AFTER)
+            if not self.toast_modal and self.toast_key is not None and now < self.toast_key[1] + BANNER_SECONDS:
+                deadline = min(deadline, self.toast_key[1] + BANNER_SECONDS)
             if not modal:
                 if self.display_pipeline is not None:
                     retry = self.display_pipeline.retry_deadline
                     if retry is not None:
                         deadline = min(deadline, retry)
-                if self.toast_key is not None:
-                    deadline = min(deadline, self.toast_key[1] + BANNER_SECONDS)
                 if now < self.retry_at < deadline:
                     deadline = self.retry_at
                 if (self.memory_budget is None and not self.printmode.lean_requested(now)
@@ -3311,7 +3333,7 @@ class App:
         locally_active = (command_pending or (self.pending or {}).get('kind') == 'start'
                           or self.moon.priority_busy
                           or any(self.moon.busy.get(tag) for tag in ('move', 'mmu', 'filament'))
-                          or any(target > 0 and now < stamp + 4 for target, stamp in self.targets.values()))
+                          or any(target > 0 and now < command.started + 4 for target, command in self.targets.values()))
         activity = activity_mode(self.st(), locally_active)
         mode = self.printmode
         mode.observe(activity, now, memory_event_at=self.moon.memory_event_at)
@@ -3393,8 +3415,10 @@ class App:
         pk = self.frame_pending = self.pending_kind()
         self.update_priority()
         self.service_memory_budget(finger)
-        if not self.moon.busy.get('filament'):
-            self.load_progress = 0.0, None
+        if self.dry_command is not None and self.dry_command.finished:
+            if not self.dry_command.failed:
+                self.dry_started = (time.time(), 240) if self.dry_command.value else None
+            self.dry_command = None
         state = self.pstate()
         runout = state == 'paused' and paused_runout(self.st())[0]
         notice = self.moon.notice
@@ -3420,8 +3444,12 @@ class App:
                 if not finger:
                     self.refresh_overlay()
             elif not self.dimmed and self.printmode.allow_live(
-                    now, immediate=self._wake_pending or attention_changed or pk != self.last_live_pending):
+                    now, immediate=self._wake_pending or attention_changed or pk != self.last_live_pending or
+                    self.last_live_commands != self.moon.command_version or
+                    (self.cache.get('tb_l', (None, False))[1] and self.moon.light_pending(now) is None)):
                 self.last_live_pending = pk
+                if not finger:
+                    self.last_live_commands = self.moon.command_version
                 # The offline timeout can elapse without a new state snapshot.
                 if not finger and (self.parts_changed(self.current) or want == VIEWS['offline']):
                     try:
@@ -3487,18 +3515,23 @@ class App:
                 if n is shown:
                     self.moon.notice = None
                     n = None
-        if self.modal_open():
+        short_error = n[5] if n is not None and len(n) > 5 else None
+        if short_error and len(n) > 7 and n[7]:
+            raw = n[0].partition(': ')[2]
+            if error_copy(raw, None, None)[0] is not None:
+                short_error = None
+        if self.toast_modal or (self.overlay is not None and not short_error):
             return
         key, msg, err = None, None, False
-        if n is not None and (n[1] or now - n[2] < BANNER_SECONDS):
-            key, msg, err = ('n', n[2]), n[0], n[1]
+        if n is not None and ((n[1] and short_error is None) or now - n[2] < BANNER_SECONDS):
+            key, msg, err = ('n', n[2]), short_error or n[0], n[1]
         elif (pk == 'start' and self.view not in (BROWSE_VIEWS['home'], BROWSE_VIEWS['start'])
               and now - self.pending['t'] < BANNER_SECONDS):
             key, msg = ('p', self.pending['t']), 'Starting %s' % short_name(self.started_file or '')
         if key != self.toast_key:
             self.hide_toast()
             self.toast_key = key
-            if msg and err:
+            if msg and err and short_error is None:
                 settle_presses()
                 self.error_context = (self.view, n[3] if len(n) > 3 else None,
                                       n[4] if len(n) > 4 else None, n)
@@ -3513,14 +3546,14 @@ class App:
                     x = 352  # Leave Back to print available after the replacement spool loads.
                 w = 656 - x
                 holder = box(lv.layer_top(), x, TOP_Y, w, TOP_H)
-                t = box(holder, 0, 0, w, TOP_H, bg=S3, r=R_CTL)
+                t = box(holder, 0, 0, w, TOP_H, bg=BAD_S if err else S3, r=R_CTL)
                 l = wrap(t, msg, 44, 0, 'label', TX, w - 56, 2)
                 height = 60 if l.get_height() > lh('label') else TOP_H
                 holder.set_height(height)
                 t.set_height(height)
-                icon(t, IC['info'], 12, (height - IC_S) // 2, IC_S, TX2)
+                icon(t, IC['warn'] if err else IC['info'], 12, (height - IC_S) // 2, IC_S, BAD if err else TX2)
                 l.align(lv.ALIGN.LEFT_MID, 44, 0)
-                tap(t, self.dismiss_toast, mix(S3, TX, .12))
+                tap(t, self.dismiss_toast, mix(BAD_S, BG, .22) if err else mix(S3, TX, .12))
                 self.toast_obj = holder
                 self.surfaces.enter(holder, 'banner')
             MOTION.request_frame()
@@ -3663,19 +3696,23 @@ class App:
                     self.setx(key, label, '')
                 else:
                     self.set_formatted(key, label, round(num(temp)), '%d°')
-            on = bool(self.moon.light)
-            if sun is not None and self.cache.get('tb_l') != on:
-                self.cache['tb_l'] = on
+            pending = self.moon.light_pending(time.monotonic()) if sun is not None else None
+            on = self.moon.light if pending is None else pending.value
+            key = on, pending is not None
+            if sun is not None and self.cache.get('tb_l') != key:
+                self.cache['tb_l'] = key
                 self.snapshot_widget_changing(sun)
                 recolor(sun, LIGHT if on else TX)
-                self.setx('tb_light_label', light_label, 'Light on' if on else 'Light off')
+                self.setx('tb_light_label', light_label,
+                          'Light…' if pending else 'Light on' if on else 'Light off' if on is False else 'Light')
         u()
         self.upd.append(u)
         self.current.rail_labels.append(u)
 
     def toggle_light(self):
-        self.moon.send('light', on=not self.moon.light, what='Light')
-        self.render()
+        pending = self.moon.light_pending(time.monotonic())
+        on = pending.value if pending is not None else self.moon.light
+        self.moon.send('light', on=not on, what='Light')
 
     def feeding_label(self, parent, x, y, width, color, centered=False):
         fg = accent(color)
@@ -3917,8 +3954,7 @@ class App:
                     return 'ready', 0, 0, None
             if face[0] in ('ready', 'heating', 'printing'):
                 phase, heat = self.print_phase()
-                starting = self.frame_pending == 'start' or phase
-                if starting or (heat and face[0] != 'printing'):
+                if phase or (heat and face[0] != 'printing'):
                     if heat and heat[2] > 0:
                         _, current, target = heat
                         return 'heating', max(0, current), round(100 * max(0, min(1, current / target))), None
@@ -3973,7 +4009,7 @@ class App:
             if printing:
                 button(parent, 0, 0, rw, ACT_H, 'Back to print', 'pri', cb=self.back_to_print)
             elif starting:
-                start = button(parent, 0, 0, rw, ACT_H, 'Starting…', 'busy', sub='Checking filament')
+                start = button(parent, 0, 0, rw, ACT_H, 'Starting…', 'busy', sub='Waiting for the printer')
                 for key in ('start_step', 'start_label', 'start_progress'):
                     self.cache.pop(key, None)
             elif fn:
@@ -4317,16 +4353,20 @@ class App:
         if hidden != tile.no_image.has_flag(lv.OBJ_FLAG.HIDDEN):
             files_hidden(tile.no_image, hidden)
             changed = True
-        plan = (key, metadata, gates, mapping, self.overrides.get(path))
+        deleting = self.moon.command(('delete', path)) is not None
+        plan = (key, metadata, gates, mapping, self.overrides.get(path), deleting)
         if plan == tile.file_plan:
             return changed
         tile.file_plan = plan
         problem = self.first_slot_problem(self.plan(path, metadata)) if metadata else None
-        return tile.chip.update((path, metadata, problem), self.draw_file_chip, path, metadata, problem,
+        return tile.chip.update((path, metadata, problem, deleting), self.draw_file_chip,
+                                path, metadata, problem, deleting,
                                 motion=self.surfaces if same_file else None) or changed
 
-    def draw_file_chip(self, parent, path, metadata, problem):
-        if metadata is not None:
+    def draw_file_chip(self, parent, path, metadata, problem, deleting):
+        if deleting:
+            text(parent, 'Deleting…', 0, 0, 'label', TX2, width=192)
+        elif metadata is not None:
             self.file_chip(parent, 0, 0, 192, path, metadata, problem)
 
     def file_chip(self, p, x, y, maxw, path, m, problem):
@@ -4425,11 +4465,14 @@ class App:
                 for i in range(2):
                     box(parent, i * 336, 0, 328, 64, bg=S, r=R_CARD)
 
-        def draw_delete(parent, path, in_use):
+        def draw_delete(parent, path, in_use, deleting):
             if path:
-                button(parent, 0, 0, 216, ACT_H, 'Delete', 'dim' if in_use else 'dng', 'delete',
-                       sub='in use' if in_use else 'Hold 1 s',
-                       on_hold=None if in_use else lambda: self.delete_file(path))
+                if deleting:
+                    button(parent, 0, 0, 216, ACT_H, 'Deleting…', 'busy')
+                else:
+                    button(parent, 0, 0, 216, ACT_H, 'Delete', 'dim' if in_use else 'dng', 'delete',
+                           sub='in use' if in_use else 'Hold 1 s',
+                           on_hold=None if in_use else lambda: self.delete_file(path))
 
         def refresh():
             nonlocal prior_plan, rows, known, present
@@ -4470,7 +4513,8 @@ class App:
                                   m is not None, meta_failed, problem, gates, wrapped) or changed
             printing = self.printing()
             in_use = printing and self.cur_file() == path
-            changed = delete.update((path, in_use), draw_delete, path, in_use) or changed
+            args = path, in_use, self.moon.command(('delete', path)) is not None
+            changed = delete.update(args, draw_delete, *args) or changed
             starting = self.frame_pending == 'start'
             changed = submit.update((path, rows, printing, starting, m is not None), self.start_submit,
                                     path, rows, printing, starting, m is not None) or changed
@@ -4557,8 +4601,10 @@ class App:
         problem = self.first_slot_problem(rows)
         if printing:
             button(parent, 0, 0, 440, ACT_H, 'Start print', 'dim', 'play', sub='after the current print')
-        elif not received or starting:
-            button(parent, 0, 0, 440, ACT_H, 'Start print', 'busy', sub='starting' if starting else 'reading the file')
+        elif starting:
+            button(parent, 0, 0, 440, ACT_H, 'Starting…', 'busy', sub='Waiting for the printer')
+        elif not received:
+            button(parent, 0, 0, 440, ACT_H, 'Start print', 'busy', sub='reading the file')
         elif problem and problem['status'] == 'empty':
             button(parent, 0, 0, 440, ACT_H, 'Start print', 'dim', 'play', sub='pick a slot above')
         elif problem:
@@ -4700,9 +4746,6 @@ class App:
         for r in rows:
             if r['g'] is not None and r['t'] < len(ttg):
                 ttg[r['t']] = r['g']
-        self.browse = False
-        self.tab = 'home'
-        self.started_file = p
         self.act('start', filename=p, ttg=ttg, what='Starting the print')
 
     def delete_file(self, p):
@@ -4847,8 +4890,7 @@ class App:
                                   before=self.snapshot_widget_changing) or changed
             drying = self.dryer()['on']
             dbusy = self.moon.busy.get('dryer')
-            changed = dry.update((drying, dbusy, bool(self.dry_started), gs),
-                                 self.dryer_button, bw, drying, dbusy) or changed
+            changed = dry.update((drying, dbusy, gs), self.dryer_button, bw, drying, dbusy) or changed
             return changed
 
         def live():
@@ -4886,24 +4928,20 @@ class App:
         view.upd.append(live)
 
     def update_filament_progress(self, button):
-        progress, fed_at = self.load_progress
+        st = self.st()
+        action = None if st.get('stale') else (st.get('mmu') or {}).get('action')
         temp, target = self.heater('extruder')
-        if target and temp < target - 3 and fed_at is None:
-            value = .5 * self.thermal_progress('filament', 'extruder', temp, target)
-            line = 'Heating nozzle \u00b7 %d\u00b0' % round(temp)
-        elif fed_at is not None or target or temp >= 170:
-            now = time.monotonic()
-            fed_at = now if fed_at is None else fed_at
-            value = min(.95, .5 + .5 * (now - fed_at) / 50)
-            loading = (self.moon.busy.get('filament') or '').startswith('Loading')
-            line = 'Feeding\u2026' if loading else 'Retracting\u2026'
+        if action == 'Heating':
+            line = 'Heating nozzle · %d°' % round(temp)
+            value = .5 * self.thermal_progress('filament', 'extruder', temp, target) if target else 0
+        elif action in ('Loading', 'Loading Ext', 'Unloading', 'Unloading Ext'):
+            line = 'Feeding…' if action.startswith('Loading') else 'Retracting…'
+            value = 0
         else:
-            value, line = 0.0, 'Waiting for the nozzle\u2026'
-        progress = max(progress, value)
-        self.load_progress = progress, fed_at
+            value, line = 0, 'Waiting for the printer…'
         self.setx('filament_phase', button.subtitle, line)
         self.heat_underline(button, line.startswith('Heating'))
-        button.busy_progress(progress, self.snapshot_widget_changing)
+        button.busy_progress(value, self.snapshot_widget_changing)
 
     def filament_tile(self, parent, i, g, status, runout):
         loaded = g['ok']
@@ -4968,7 +5006,7 @@ class App:
 
     def dryer_button(self, parent, bw, drying, busy):
         if busy:
-            button(parent, 0, 0, bw, ACT_H, 'Starting…' if self.dry_started else 'Stopping…', 'busy')
+            button(parent, 0, 0, bw, ACT_H, 'Starting…' if busy.startswith('Starting') else 'Stopping…', 'busy')
         elif drying:
             button(parent, 0, 0, bw, ACT_H, 'Stop drying', 'n', 'dry', cb=lambda: self.dry(False))
         else:
@@ -4988,14 +5026,14 @@ class App:
 
     def dry(self, on, temp=45):
         if on:
-            self.dry_started = (time.time(), 240)
-            self.moon.send('dryer', on=True, script='MMU_DRYER_START UNIT=0 DURATION=240 TEMP=%d' % temp, tag='dryer',
-                           what='Starting the dryer', done='Dryer on · %d° for 4 h' % temp)
+            command = self.moon.send('dryer', on=True, script='MMU_DRYER_START UNIT=0 DURATION=240 TEMP=%d' % temp,
+                                     tag='dryer', what='Starting the dryer', done='Dryer on · %d° for 4 h' % temp)
         else:
-            self.dry_started = None
-            self.moon.send('dryer', on=False, script='MMU_DRYER_STOP UNIT=0', tag='dryer', what='Stopping the dryer',
-                           done='Dryer stopped')
-        self.render()
+            command = self.moon.send('dryer', on=False, script='MMU_DRYER_STOP UNIT=0', tag='dryer',
+                                     what='Stopping the dryer', done='Dryer stopped')
+        if command is not None:
+            self.dry_command = command
+            self.render()
 
     def filament_op(self, gate):
         state = self.moon.state
@@ -5007,10 +5045,10 @@ class App:
         if 'target' not in (self.st().get('extruder') or {}):
             return
         _, tt = self.heater('extruder')
+        tt = self.requested_target('extruder', tt)
         what = ('Loading slot %d' % (gate + 1)) if gate is not None else 'Unloading'
         # it heats the nozzle by itself; if the nozzle was off, turn it off again afterwards
         self.update_priority(command_pending=True)
-        self.load_progress = 0.0, None
         self.heat_progress.pop(('filament', 'extruder'), None)
         self.moon.send('filament', gate=gate, cool=not tt and not recovery, recovering=recovery, tag='filament', what=what,
                        done=('Slot %d loaded' % (gate + 1)) if gate is not None else 'Filament unloaded')
@@ -5066,7 +5104,11 @@ class App:
             if shown == 'move':
                 printing, busy = self.printing(), bool(self.moon.busy.get('move'))
                 homed = self.homed() if not printing and not busy else ''
-                changed = move.update((printing, busy, homed), self.controls_move, w, printing, busy, homed) or changed
+                pending = tuple(key for key in ('motors_off', *(('jog', axis, step)
+                                for axis in homed.upper() for step in (-10, -1, 1, 10)))
+                                if self.moon.command(key))
+                changed = move.update((printing, busy, homed, pending),
+                                      self.controls_move, w, printing, busy, homed, pending) or changed
             return changed
 
         self.current.parts.append(refresh)
@@ -5075,17 +5117,17 @@ class App:
         rows = [('extruder', 'Nozzle', [('Off', 0), ('PLA 220', 220), ('PETG 250', 250)], 'M104 S%d', 300),
                 ('heater_bed', 'Bed', [('Off', 0), ('PLA 60', 60), ('PETG 80', 80)], 'M140 S%d', 110)]
         presets = []
+        steppers = []
         for k, (obj, name, pre, cmd, cap) in enumerate(rows):
             y = k * 176
             text(parent, name, 0, y, 'title')
             cur = text(parent, '', 0, y + lh('title'), 'display', width=144)
             stl = text(parent, '', 0, y + lh('title') + lh('display'), 'caption', TX2, width=200)
             rx, rw = 224, w - 224
-            button(parent, rx, y, 72, 72, '−', cb=(lambda obj=obj, cmd=cmd, cap=cap: self.bump(obj, cmd, -5, cap)), t='headline')
+            steppers.append((Region(parent, rx, y, 72, 72), obj, cmd, -5, cap))
             text(parent, 'TARGET', rx + 80, y + 4, 'label', TX3, width=rw - 160, align='center', ls=1)
             tg = text(parent, '', rx + 80, y + 26, 'headline', width=rw - 160, align='center')
-            button(parent, rx + rw - 72, y, 72, 72, '+',
-                   cb=(lambda obj=obj, cmd=cmd, cap=cap: self.bump(obj, cmd, 5, cap)), t='headline')
+            steppers.append((Region(parent, rx + rw - 72, y, 72, 72), obj, cmd, 5, cap))
             presets.append((Region(parent, rx, y + 80, rw, 72), obj, pre, cmd))
             ck, tk, sk = 'c%d' % k, 't%d' % k, 's%d' % k
             sample = {}
@@ -5122,38 +5164,51 @@ class App:
             self.current.rail_labels.append(live)
 
         box(parent, 0, 164, w, HAIR, bg=S2)
-        last_printing = None
+        def draw_stepper(parent, obj, cmd, delta, cap, pending):
+            label = '…' if pending else '−' if delta < 0 else '+'
+            button(parent, 0, 0, 72, 72, label,
+                   cb=lambda: self.bump(obj, cmd, delta, cap), t='headline')
 
         def refresh():
-            nonlocal last_printing
-            show_hint = self.ctl_tab == 'heat' and self.printing()
-            self.setx('controls_preset_hint', note, 'Printing locks presets\n−/+ still work' if show_hint else '')
+            printing = self.printing()
+            self.setx('controls_preset_hint', note, 'Printing locks presets\n−/+ still work'
+                      if self.ctl_tab == 'heat' and printing else '')
             if self.ctl_tab != 'heat':
                 return False
-            printing = self.printing()
-            if printing == last_printing:
-                return False
+            changed = False
+            for region, obj, cmd, delta, cap in steppers:
+                step = self.temperature_steps.get((obj, delta))
+                pending = step is not None and not step.finished
+                changed = region.update(pending, draw_stepper, obj, cmd, delta, cap, pending) or changed
             for region, obj, pre, cmd in presets:
-                region.update(printing, self.controls_presets, (rw - 16) // 3, printing, obj, pre, cmd)
-            last_printing = printing
-            return True
+                latest = self.moon.command(('temperature', obj))
+                pending = tuple(latest is not None and latest.value == v for _, v in pre)
+                changed = region.update((printing, pending), self.controls_presets,
+                                        (rw - 16) // 3, printing, obj, pre, cmd, pending) or changed
+            return changed
 
         self.current.parts.append(refresh)
 
-    def controls_presets(self, parent, w, printing, obj, presets, cmd):
-        for j, (lab, v) in enumerate(presets):
-            button(parent, j * (w + 8), 0, w, 64, lab, 'dim' if printing else 'n', size=18,
+    def controls_presets(self, parent, w, printing, obj, presets, cmd, pending):
+        for j, ((lab, v), waiting) in enumerate(zip(presets, pending)):
+            button(parent, j * (w + 8), 0, w, 64, lab, 'busy' if waiting else 'dim' if printing else 'n',
+                   sub='Sending…' if waiting else None, size=18,
                    cb=lambda v=v: self.set_target(obj, cmd, v) if not self.printing() else None)
 
-    def set_target(self, obj, cmd, v):
-        self.targets[obj] = (v, time.monotonic())
+    def set_target(self, obj, cmd, v, step=None):
         self.update_priority(command_pending=True)
-        self.moon.send('gcode', script=cmd % v, what='Temperature')
+        command = self.moon.send('gcode', key=('temperature', obj), intent=v, script=cmd % v, what='Temperature')
+        if command is not None:
+            self.targets[obj] = v, command
+            if step is not None:
+                self.temperature_steps[obj, step] = command
+            self.render()
 
     def bump(self, obj, cmd, d, cap):
         if obj not in self.targets and 'target' not in (self.st().get(obj) or {}):
             return
         _, tt = self.heater(obj)
+        tt = self.requested_target(obj, tt)
         if tt <= 0:
             if d < 0:
                 return            # "−" at Off does nothing
@@ -5162,9 +5217,9 @@ class App:
             tt = max(0, tt + d)
             if tt < (170 if obj == 'extruder' else 40) and d < 0:
                 tt = 0 if not self.printing() else tt + -d   # stepping below a useful temp means Off (never mid-print)
-        self.set_target(obj, cmd, int(min(tt, cap)))
+        self.set_target(obj, cmd, int(min(tt, cap)), step=d)
 
-    def controls_move(self, parent, w, printing, busy, homed):
+    def controls_move(self, parent, w, printing, busy, homed, pending):
         if printing:
             text(parent, 'Move controls are locked', 0, 28, 'title')
             text(parent, 'You can move the printer after the print ends.', 0, 60, 'caption', TX2, width=w)
@@ -5177,8 +5232,10 @@ class App:
         home = button(parent, 0, 4, bw, 72, 'Home all', 'n' if homed else 'pri', IC['home'], sub='X Y Z',
                cb=lambda: self.move_command(script='G28', timeout=180, long=True, tag='move', what='Homing', done='Homed'))
         hint = outline_flash(home) if homed != 'xyz' else None
-        button(parent, bw + 8, 4, bw, 72, 'Motors off', 'n', IC['power'],
-               cb=lambda: self.move_command(script='M84', what='Motors off', done='Motors off'))
+        motors = 'motors_off' in pending
+        button(parent, bw + 8, 4, bw, 72, 'Disabling…' if motors else 'Motors off',
+               'busy' if motors else 'n', IC['power'],
+               cb=lambda: self.move_command(key='motors_off', script='M84', what='Motors off', done='Motors off'))
         text(parent, ('Homed: %s' % homed.upper()) if homed else 'Not homed', 2 * (bw + 8) + 6, 18, 20, 's',
              TX if homed else WARN, width=bw)
         text(parent, 'Home first to move' if not homed else 'Steps in mm', 2 * (bw + 8) + 6, 44, 'caption', TX3, width=bw)
@@ -5192,9 +5249,13 @@ class App:
                 direction = ('Bed up' if s < 0 else 'Bed down') if ax == 'Z' else None
                 x = 108 + j * (sw + 8)
                 if enabled:
-                    button(parent, x, y, sw, 72, label, size=22, sub=direction,
-                           cb=lambda ax=ax, s=s, feed=feed: self.move_command(
-                               ax, scripts=['G91', 'G1 %s%d F%d' % (ax, s, feed)], after=['G90'], what='Move'))
+                    key = ('jog', ax, s)
+                    moving = key in pending
+                    button(parent, x, y, sw, 72, label, 'busy' if moving else 'n', size=22,
+                           sub='Moving…' if moving else direction,
+                           cb=lambda ax=ax, s=s, feed=feed, key=key: self.move_command(
+                               ax, key=key, scripts=['G91', 'G1 %s%d F%d' % (ax, s, feed)],
+                               after=['G90'], what='Move'))
                 else:
                     tap(button(parent, x, y, sw, 72, label, 'dim', size=22, sub=direction), hint)
 
@@ -5419,15 +5480,15 @@ class App:
         return heater, round(nozzle), round(nozzle_target)
 
     def update_starting_button(self, button):
-        heat = self.heating_step()
-        step, line, progress = 'Checking filament', ' ', 0
+        state = self.st()
+        heat = None if state.get('stale') else self.heating_step()
+        step, line, progress = 'Starting…', 'Waiting for the printer', 0
         if heat:
             name, current, goal = heat
             temp, target = self.heater('heater_bed' if name == 'bed' else 'extruder')
             progress = min(.95, self.thermal_progress('start', name, temp, target))
             step, line = 'Heating ' + name, '%d° → %d°' % (current, goal)
-        else:
-            state = self.st()
+        elif not state.get('stale'):
             action = (state.get('mmu') or EMPTY).get('action') or ''
             message = (state.get('display_status') or EMPTY).get('message') or ''
             if action in ('Loading', 'Loading Ext') or re.search(r'\bloading filament\b', message, re.I):
@@ -5438,9 +5499,6 @@ class App:
                 step = 'Preparing print'
         self.setx('start_label', button.title, step)
         self.setx('start_step', button.subtitle, line)
-        if button.subtitle.has_flag(lv.OBJ_FLAG.HIDDEN) != (not heat):
-            self.snapshot_widget_changing(button.subtitle)
-            files_hidden(button.subtitle, not heat)
         self.heat_underline(button, bool(heat))
         progress = max(self.cache.get('start_progress', 0), progress)
         self.cache['start_progress'] = progress
@@ -5486,7 +5544,6 @@ class App:
         tune = button(self.scr, 448, ACT_Y, 160, ACT_H, 'Tune', 'n', 'tune', sub='Speed 100%', cb=self.tune)
         stop = Region(self.scr, 616, ACT_Y, 168, ACT_H)
         paused, color = False, SILVER
-        speed = 100
         eta_minute = None
         eta = ''
         bar_phase = None
@@ -5545,7 +5602,7 @@ class App:
             return changed
 
         def live():
-            nonlocal speed, eta_minute, eta, bar_phase
+            nonlocal eta_minute, eta, bar_phase
             st = self.st()
             ps = st.get('print_stats') or {}
             p = self.progress()
@@ -5618,9 +5675,8 @@ class App:
                 self.cache.pop('target_pct', None)
             sf = num((st.get('gcode_move') or {}).get('speed_factor'), 1.0) or 1.0
             percent = round(sf * 100)
-            if speed != percent:
-                tune.subtitle.set_text('Speed %d%%' % percent)
-                speed = percent
+            setting = any(self.moon.command(('speed', v)) for v in SPEED_PRESETS)
+            self.setx('tune_speed', tune.subtitle, 'Setting speed…' if setting else 'Speed %d%%' % percent)
             phase = self.print_seq, starting, heating is not None, paused
             # Keep the temperature readout and its bar in the same LEAN refresh during warm-up.
             lean_heating = starting and heating is not None and self.printmode.lean
@@ -5726,11 +5782,12 @@ class App:
         text(pnl, 'Print speed', 24, 20, 'title')
         ring = 3  # Leave room for the outline outside the button's hit area.
         presets = [(v, Region(pnl, 24 + i * 112 - ring, 72 - ring, 104 + 2 * ring, 72 + 2 * ring))
-                   for i, v in enumerate((50, 75, 100, 125, 150))]
+                   for i, v in enumerate(SPEED_PRESETS)]
 
-        def draw(parent, v, selected):
-            button(parent, ring, ring, 104, 72, '%d%%' % v, 's2', outline=TX if selected else None, size=20,
-                   cb=lambda: (self.moon.send('gcode', script='M220 S%d' % v, what='Speed'), close()))
+        def draw(parent, v, selected, waiting):
+            button(parent, ring, ring, 104, 72, '%d%%' % v, 'busy' if waiting else 's2',
+                   outline=TX if selected else None, size=20, cb=lambda: (
+                       self.moon.send('gcode', key=('speed', v), script='M220 S%d' % v, what='Speed'), close()))
 
         def refresh():
             factor = (self.st().get('gcode_move') or EMPTY).get('speed_factor')
@@ -5738,7 +5795,8 @@ class App:
             changed = False
             for v, region in presets:
                 selected = v == sf
-                changed = region.update(selected, draw, v, selected) or changed
+                waiting = self.moon.command(('speed', v)) is not None
+                changed = region.update((selected, waiting), draw, v, selected, waiting) or changed
             return changed
 
         self.overlay_update = refresh
@@ -5822,7 +5880,7 @@ class App:
         def draw_body(parent, phase, was):
             view.waiting_status = wait_status(os.path.join(HERE, 'boot-assets'), phase)
             headline = {'printer_offline': 'Printer offline', 'starting': 'Almost ready…',
-                        'loading': 'Waiting for printer…'}[phase]
+                        'loading': 'Reconnecting…' if self.moon.last_online else 'Waiting for printer…'}[phase]
             icon(parent, 'offline' if phase == 'printer_offline' else 'restart', 16, 8, IC_S, TX3)
             text(parent, headline, 48, 4, 'title', width=STATUS_W - 64)
             explanation = ('The printer firmware is starting.' if phase == 'starting' else
@@ -5892,7 +5950,8 @@ class App:
             self.setx('error_overline', overline, 'PRINTER STOPPED' if firmware else 'PRINT FAILED')
             msg, ip = self.err_msg(), self.moon.net.get('ip')
             changed = body.update((firmware, msg, ip), self.error_body, firmware, msg, ip)
-            return actions.update(firmware, self.error_actions, firmware) or changed
+            restarting = self.moon.command('firmware_restart') is not None
+            return actions.update((firmware, restarting), self.error_actions, firmware, restarting) or changed
 
         self.current.parts.append(refresh)
 
@@ -5922,9 +5981,10 @@ class App:
             text(card, 'Scan for the\ntechnical log', label_x, inset + 96 + G, 'caption', TX2,
                  width=label_width, align='center', lines=2)
 
-    def error_actions(self, parent, firmware):
+    def error_actions(self, parent, firmware, restarting):
         if firmware:
-            button(parent, 0, 0, 376, ACT_H, 'Restart firmware', 'pri', 'restart',
+            button(parent, 0, 0, 376, ACT_H, 'Restarting…' if restarting else 'Restart firmware',
+                   'busy' if restarting else 'pri', 'restart',
                    cb=lambda: self.moon.send('firmware_restart', what='Restart firmware', done='Firmware restarting…'))
             button(parent, 376 + G, 0, FW - 376 - G, ACT_H, 'Stock screen at next power-on',
                    sub='Hold to schedule', on_hold=self.schedule_stock_screen)

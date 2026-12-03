@@ -51,6 +51,7 @@ class FilamentRecoveryTest(unittest.TestCase):
         app.update_priority, app.render = Mock(), Mock()
         app.st, app.heater = lambda: app.moon.state, lambda _: (120, 0)
         app.pending, app.heat_progress = None, {}
+        app.targets = {}
         for gate in (1, None):
             app.filament_op(gate)
         app.moon.send.assert_not_called()

@@ -56,6 +56,10 @@ Every PR updates the `Unreleased` section.
   heater selection when the temperature gaps are close. Home shows material, color and load status together, the
   empty tube is darker, and print progress is silver across spool colors.
 
+- Show pending feedback on printer controls, suppress identical requests in flight, and keep actionable error
+  cards alongside short failure toasts. Keep the lamp tappable during readback and reset Moonraker's retry delay
+  as soon as fresh status returns.
+
 - Ship the pinned ARM `fx_snapshot.so` (`b0cab191175b…`) in the app, with its LVGL source and build script.
   Stock LVGL lacks `lv_snapshot_take_to_draw_buf`, so without it the app fell back to normal rail navigation,
   with no slides or fades. Panel runs had staged the library separately. The deploy packager now requires

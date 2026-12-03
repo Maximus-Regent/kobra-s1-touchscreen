@@ -21,7 +21,7 @@ def _fixture():
         # Normal workspace launch, or place live_fixture.py beside this module
         # when staging a self-contained fixture on the printer.
         import sys
-        sys.path.insert(0, str(Path(__file__).resolve().parent / 'perf' / 'print-live'))
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'perf' / 'print-live'))
         import live_fixture
     return live_fixture
 
@@ -34,6 +34,8 @@ def synthetic_result(path, config):
     if result is None:
         return 404, {'error': {'message': 'Unavailable in the isolated print fixture'}}
     url = urlsplit(path)
+    if url.path == '/machine/device_power/devices' and 'light' in config:
+        result['devices'][0]['status'] = 'on' if config['light'] else 'off'
     if url.path == '/printer/objects/query' and config.get('status'):
         request = {name: fields.split(',') if fields else None
                    for name, fields in parse_qsl(url.query, keep_blank_values=True)}
@@ -83,7 +85,7 @@ class FakeSocket:
     def serve(self):
         h = self.handler
         initial = self.config()
-        if initial.get('down'):
+        if initial.get('down') or initial.get('ws_down'):
             h.send_error(503, 'Offline fixture')
             return
         key = h.headers.get('Sec-WebSocket-Key', '')
@@ -134,9 +136,12 @@ class FakeSocket:
             now = time.monotonic()
             if now >= next_config:
                 config = self.config()
-                if config.get('down'):
+                if config.get('down') or config.get('ws_down'):
                     return
                 next_config = now + .25
+            if config.get('ws_stall'):
+                time.sleep(max(0, next_config - time.monotonic()))
+                continue
             # Watch both descriptors immediately. The 250 ms timeout is for the
             # local overlay file / fixture clock only, never an upstream query.
             frame = self.down.receive(0)

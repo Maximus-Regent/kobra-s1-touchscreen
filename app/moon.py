@@ -58,8 +58,10 @@ ACTIVE_FIELDS = {'virtual_sdcard': ['progress'], 'display_status': ['progress']}
 NET_VIEWS = ('offline', 'settings')
 FILE_VIEWS = ('home', 'files', 'start', 'print', 'done')
 LOCAL_REFRESH = 30.0
-PING_INTERVAL = 5.0
+PING_INTERVAL = 3.0
 RESPONSE_TIMEOUT = 3.0
+RECONNECT_DELAYS = (.15, .5, 1.0, 2.0, 4.0, 8.0)
+RECONNECT_STABLE = 3.0
 
 
 def _subscription(view, state):
@@ -167,6 +169,7 @@ MMU_MOTION = {'Loading', 'Loading Ext', 'Unloading', 'Unloading Ext', 'Forming T
 PRIORITY_JOBS = {'start', 'filament', 'gcode'}
 PRIORITY_STATUS_GRACE = 1.0                # allow the next status publication to pick up the activity
 OFFLINE_AFTER = 3                         # consecutive failed attempts before the UI says "offline"
+LIGHT_READBACK_GRACE = .35
 
 log = logging.getLogger('moon')
 
@@ -180,6 +183,16 @@ def _lower_worker_priority():
 
 class MoonError(Exception):
     pass
+
+
+class Command:
+    """A queued or running user action, and its result when the worker finishes."""
+
+    def __init__(self, started, value=None):
+        self.started = started
+        self.value = value
+        self.finished = False
+        self.failed = False
 
 
 def paused_runout(status, *, slot_hint=None):
@@ -407,6 +420,7 @@ class Moon:
         self._retry_subscription = threading.Event()
         self.state = {'online': False, 'booting': True}
         self.light = None
+        self._light_revision = 0
         self.files = []            # [{'path','modified','size'}], newest first
         self.files_ready = False
         self.cache_dir = CACHE
@@ -428,6 +442,8 @@ class Moon:
         self._signal.setblocking(False)
         self._refresh = threading.Condition()
         self._refresh_work = set()
+        self._light_check = None
+        self._light_preview = None
         self._file_events = []
         self._last_local = float('-inf')
         self._meta = {}
@@ -441,6 +457,9 @@ class Moon:
         self._urgent = queue.Queue()
         self._long = queue.Queue()
         self.busy = {}             # tag -> what, for queued/running commands the UI shows as busy
+        self.command_version = 0
+        self._commands = {}
+        self._command_lock = threading.Lock()
         self._runout = None        # (slot, spool present, observed unloaded, recovery token)
         self._fed_runout = None    # token from a verified Load command
         self._unfed_runout = None  # verified Unload waiting for subscription telemetry
@@ -468,10 +487,25 @@ class Moon:
     def retry_connection(self):
         self._retry_subscription.set()
 
-    def _set_light(self, on):
-        if self.light != on:
+    def _set_light(self, on, *, revision=None):
+        with self._command_lock:
+            if revision is not None and self._light_revision != revision:
+                return self.light
+            self._light_revision += 1
+            changed = self.light != on
             self.light = on
+        if changed:
             self.notify()
+        return on
+
+    @property
+    def light_deadline(self):
+        preview = self._light_preview
+        return preview[1] if preview is not None else 0.0
+
+    def light_pending(self, now):
+        preview = self._light_preview
+        return self.command('light') or (preview[0] if preview is not None and now < preview[1] else None)
 
     def set_view(self, view):
         if self._view != view:
@@ -518,8 +552,11 @@ class Moon:
                     self._refresh.wait(None if due == float('inf') else max(0, due - time.monotonic()))
                 work, self._refresh_work = self._refresh_work, set()
                 events, self._file_events = self._file_events, []
+                light_check, self._light_check = self._light_check, None
             if 'light' in work:
-                self._read_light()
+                confirmed = self._read_light()
+                if light_check is not None:
+                    self._finish_light_check(light_check, confirmed)
             if 'files' in work or any(not self.apply_file_change(notice) for notice in events):
                 self.refresh_files()
                 self._last_local = time.monotonic()
@@ -554,18 +591,24 @@ class Moon:
             finally:
                 self._initial_status_done.set()
             self._background.wait()
+        retry = 0
         while True:
             ws = None
+            self._subscription_ready_at = None
             try:
                 ws = WebSocket.connect(BASE)
                 self._subscription_session(ws)
             except (OSError, ValueError, MoonError) as error:
+                if self._subscription_ready_at is not None:
+                    age = time.monotonic() - self._subscription_ready_at
+                    retry = 0 if age >= RECONNECT_STABLE else 1
                 self._failed_subscription(error)
             finally:
                 if ws is not None:
                     ws.close()
-            self._retry_subscription.wait(min(8, 0.5 * 2 ** min(4, self._fails - 1)))
+            self._retry_subscription.wait(RECONNECT_DELAYS[retry])
             self._retry_subscription.clear()
+            retry = min(retry + 1, len(RECONNECT_DELAYS) - 1)
 
     def _initial_status(self):
         """Fetch only the first view's printer status, before websocket startup."""
@@ -642,11 +685,12 @@ class Moon:
                         state = _merge_status(state, delta, objects)
                         eventtime = when
                 buffered.clear()
-                if self._fails:
-                    self._request_memory_shed()
-                self._fails = 0
-                self.offline_since = None
                 if refresh:
+                    self._subscription_ready_at = time.monotonic()
+                    if self._fails:
+                        self._request_memory_shed()
+                    self._fails = 0
+                    self.offline_since = None
                     self._schedule_refresh('light', 'files')
                     refresh = False
             elif method == 'notify_status_update' and len(params) >= 2 and isinstance(params[0], dict):
@@ -757,12 +801,14 @@ class Moon:
         return not runout or loaded
 
     def _read_light(self):
+        revision = self._light_revision
         try:
             for dev in _req('/machine/device_power/devices')['result']['devices']:
-                if dev['device'] == 'chamber_light':
-                    self._set_light(dev['status'] == 'on')
+                if dev['device'] == 'chamber_light' and dev['status'] in ('on', 'off'):
+                    return self._set_light(dev['status'] == 'on', revision=revision)
         except Exception:
-            pass
+            if self._light_revision != revision:
+                return self.light
 
     def _read_net(self):
         import subprocess
@@ -1037,15 +1083,77 @@ class Moon:
         with self._priority_lock:
             return bool(self._priority_jobs) or time.monotonic() < self.priority_until
 
-    def send(self, kind, **kw):
-        if kw.get('tag'):
-            self.busy[kw['tag']] = kw.get('what', kind)
+    def command(self, key):
+        return self._commands.get(key)
+
+    def send(self, kind, *, key=None, intent=None, **kw):
+        if key is None:
+            if kind == 'gcode' and not kw.get('tag'):
+                key = kind, kw.get('script'), tuple(kw.get('scripts') or ()), tuple(kw.get('after') or ())
+            elif kind == 'delete':
+                key = kind, kw['path']
+            else:
+                key = kw.get('tag') or kind
+        now = time.monotonic()
+        with self._command_lock:
+            previous = self._commands.get(key)
+            # For a heater, only the latest queued target can make a tap redundant.
+            if previous is not None and (intent is None or intent == previous.value):
+                return None
+            if kind == 'light':
+                self._light_preview = None
+            notice = self.notice
+            if notice is not None and len(notice) > 6 and notice[6] == key:
+                self.notice = None
+            command = self._commands[key] = Command(now, kw.get('on') if intent is None else intent)
+            self.command_version += 1
+            if kw.get('tag'):
+                self.busy[kw['tag']] = kw.get('what', kind)
         if kind in PRIORITY_JOBS:
             token = kw['_priority_job'] = object()
             with self._priority_lock:
                 self._priority_jobs.add(token)
-        (self._urgent if kind in URGENT else self._long if kind in LONG or kw.get('long') else self._jobs).put((kind, kw))
+        jobs = self._urgent if kind in URGENT else self._long if kind in LONG or kw.get('long') else self._jobs
+        jobs.put((kind, kw, key, command))
         self.notify()
+        return command
+
+    def _finish_command(self, key, command, failed, tag=None):
+        with self._command_lock:
+            command.failed = failed
+            command.finished = True
+            if self._commands.get(key) is command:
+                self._commands.pop(key)
+                if tag:
+                    self.busy.pop(tag, None)
+            self.command_version += 1
+        self.notify()
+
+    def _finish_light_check(self, command, confirmed):
+        with self._command_lock:
+            preview = self._light_preview
+            if preview is None or preview[0] is not command:
+                return
+            self._light_preview = None
+            now = time.monotonic()
+            if now < preview[1] and confirmed != command.value:
+                self.notice = ('Light state unconfirmed', True, now, 'light', None, 'Light state unconfirmed', 'light')
+            self.command_version += 1
+        self.notify()
+
+    def _command_error(self, key, kind, what, kw, error):
+        log.error('command %s failed: %s', kind, error)
+        msg = str(error).removeprefix('Error while trying to print: ')
+        transport = isinstance(error, OSError)
+        if transport:
+            short = '%s · no reply' % what
+        elif kind == 'resume' and msg.startswith('Wait for filament'):
+            short = 'Check filament before resuming'
+        else:
+            short = '%s failed' % what
+        with self._command_lock:
+            self.notice = ('%s didn\'t work: %s' % (what, msg[:300] or 'no answer from the printer'), True,
+                           time.monotonic(), kind, kw.get('filename'), short, key, not transport)
 
     def _query(self, objs, timeout=6):
         q = '&'.join(urllib.parse.quote(k) + ('=' + ','.join(v) if v else '') for k, v in objs.items())
@@ -1096,9 +1204,10 @@ class Moon:
     def _job_loop(self, q):
         _lower_worker_priority()
         while True:
-            kind, kw = q.get()
+            kind, kw, key, command = q.get()
             what = kw.pop('what', kind)
             priority_job = kw.pop('_priority_job', None)
+            failed = False
             try:
                 if kind == 'gcode':
                     try:
@@ -1141,7 +1250,13 @@ class Moon:
                 elif kind == 'light':
                     _req('/machine/device_power/device', 'POST',
                          {'device': 'chamber_light', 'action': 'on' if kw['on'] else 'off'})
-                    self._schedule_refresh('light')
+                    with self._command_lock:
+                        self._light_revision += 1
+                        self._light_preview = command, time.monotonic() + LIGHT_READBACK_GRACE
+                    with self._refresh:
+                        self._light_check = command
+                        self._refresh_work.add('light')
+                        self._refresh.notify()
                 elif kind == 'firmware_restart':
                     _req('/printer/firmware_restart', 'POST')
                 elif kind == 'refresh':
@@ -1161,17 +1276,11 @@ class Moon:
                 if kw.get('done'):
                     self.notice = (kw['done'], False, time.monotonic())
             except Exception as e:
-                log.error('command %s failed: %s', kind, e)
-                msg = str(e)
-                if msg.startswith('Error while trying to print: '):
-                    msg = msg[len('Error while trying to print: '):]
-                self.notice = ('%s didn\'t work: %s' % (what, msg[:300] or 'no answer from the printer'), True,
-                               time.monotonic(), kind, kw.get('filename'))
+                failed = True
+                self._command_error(key, kind, what, kw, e)
             finally:
                 if priority_job is not None:
                     with self._priority_lock:
                         self.priority_until = time.monotonic() + PRIORITY_STATUS_GRACE
                         self._priority_jobs.discard(priority_job)
-                if kw.get('tag'):
-                    self.busy.pop(kw['tag'], None)
-                self.notify()
+                self._finish_command(key, command, failed, kw.get('tag'))
