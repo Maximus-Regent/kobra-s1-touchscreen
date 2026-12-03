@@ -2310,8 +2310,9 @@ class App:
             self.snapshots.active = screen
         lv.screen_load(screen.root)
         self.request_update()
-        if screen.key[0] == 'browse' and self.prebuild_at == float('inf'):
+        if screen.key[0] == 'browse' and not math.isfinite(self.prebuild_at):
             self.prebuild_at = time.monotonic() + 2
+            self.schedule_growth()
         MOTION.request_frame()
         return True
 
@@ -2563,6 +2564,10 @@ class App:
     def schedule_growth(self, delay=0):
         if not self.growth_pending:
             return
+        if self.prebuild_views and not math.isfinite(self.prebuild_at):
+            # Browse activation sets the first deadline and resumes this timer.
+            self.growth_timer.pause()
+            return
         now = time.monotonic()
         deadline = max(now + delay, self.last_touch + IDLE_TOUCH_GAP,
                        self.idle_work_again, self.prebuild_at if self.prebuild_views else 0)
@@ -2625,7 +2630,8 @@ class App:
                 (self.snapshots is not None and self.snapshots.transition is not None)):
             self.schedule_growth(.2)
             return
-        if now < max(self.last_touch + IDLE_TOUCH_GAP, self.idle_work_again):
+        if now < max(self.last_touch + IDLE_TOUCH_GAP, self.idle_work_again,
+                     self.prebuild_at if self.prebuild_views else 0):
             self.schedule_growth()
             return
         if self.view[0] != 'browse':

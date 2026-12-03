@@ -8,6 +8,11 @@ Every PR updates the `Unreleased` section.
 
 ### Fixed
 
+- Keep adaptive cache growth paused until the first browse view sets a finite prebuild deadline. Before, an
+  infinite deadline could raise `OverflowError` when the app started on the boot bridge with
+  `KOBRA_PRINTMODE=0`, or when an Error view left LEAN after the idle confirmation. The deployed production
+  build has the same defect.
+
 - Cancel the pressed visual and any armed hold as soon as the active contact crosses the drag threshold.
 
 - Keep the MMU tool-to-gate map subscribed on Home so rail snapshots can stay fresh across Files navigation.
