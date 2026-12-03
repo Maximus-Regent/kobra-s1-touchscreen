@@ -56,8 +56,8 @@ from hero_layout import HOME_HERO_RECT
 from waiting_art import STATUS_X, STATUS_W
 from heap_trim import HeapTrim  # noqa: E402
 from fbdev_180 import DisplayPipeline
-from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SNAPSHOT_LIMIT, available_kib
-from memory_budget import GROW_KIB, GROW_MARGIN_KIB, REARM_KIB, TINT_CANCEL_KIB, TINT_RESERVE_KIB, MemoryBudget
+from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SIZE as SCANOUT_BYTES, SNAPSHOT_LIMIT, available_kib
+from memory_budget import GROW_KIB, GROW_MARGIN_KIB, LEAN_SHED, REARM_KIB, SOFT_SHED, TINT_CANCEL_KIB, MemoryBudget
 from kms_restore import backlight_can_ramp, set_backlight
 from queued_pointer import QueuedPointer  # noqa: E402
 from stock_ui import mark_home_ready
@@ -1578,7 +1578,7 @@ class App:
             mode = self.display_pipeline.mode if self.display_pipeline is not None else 'stock fbdev'
             startup_event('display pipeline initialized (%s, %.1fms)' % (mode, (time.monotonic() - setup) * 1000))
         self.show_bright_frame()
-        self.heap_trim.start(lv, self, busy=_thumb_cache.decode_active)
+        self.heap_trim.start(lv, self, busy=self.memory_trim_busy)
         if self.memory_budget is not None:
             self.memory_budget.start(lambda: self.ui_wake.notify(MEMORY_CHANGED))
             self.rearm_growth()
@@ -2902,6 +2902,11 @@ class App:
                 return
             self.snapshots.active = self.current
             self.snapshots.allow_effect = lambda: self.printmode.speculative
+            if budget is not None:
+                budget.register_cache(
+                    'rail snapshots',
+                    cost_kib=lambda: len(self.snapshots.entries) * SCANOUT_BYTES // 1024,
+                    shed=self.shed_rail_cache)
         if budget is not None:
             pipeline.scanout.snapshot_min_kib = GROW_KIB
         if budget is None:
@@ -3075,6 +3080,21 @@ class App:
         finally:
             self._state = None
 
+    def shed_rail_cache(self, level):
+        if level != LEAN_SHED:
+            return self.snapshots.shed_snapshots(limit=3 if level == SOFT_SHED else 1)
+        if not self.snapshots.shed_snapshots(limit=0):
+            # Replace a borrowed front snapshot with a regular scanout page.
+            self.scr.invalidate()
+            self.disp.get_refr_timer().ready()
+            return False
+        return True
+
+    def memory_trim_busy(self):
+        scanout = self.display_pipeline.scanout if self.display_pipeline is not None else None
+        return (_thumb_cache.decode_active() or self.idle_input_pending() or
+                bool(MOTION.tracks) or (scanout is not None and scanout.busy))
+
     def service_memory_budget(self, finger):
         if self.memory_budget is None:
             return
@@ -3094,18 +3114,15 @@ class App:
         home = self.screens.get(BROWSE_VIEWS['home'])
         if (hero := getattr(home, 'hero3d', None)) is not None:
             hero.shed_frames()
+        previews_before = _thumb_cache.bytes
         if level:
             self.surfaces.clear_copies()
             _thumb_cache.shed_unpinned()
             if self.glyph_warmup.shed():
                 self.heap_trim.request(after_shed=True)
-        if self.snapshots is not None and cache_lean:
-            if not self.snapshots.shed_snapshots(limit=0):
-                self.scr.invalidate()
-                self.disp.get_refr_timer().ready()
-        elif level == 2 and self.snapshots is not None:
-            if not self.snapshots.shed_snapshots():
-                return False
+        caches_ready, reclaimed = self.memory_budget.shed_caches(LEAN_SHED if cache_lean else level)
+        if reclaimed or _thumb_cache.bytes < previews_before:
+            self.heap_trim.request(after_shed=True)
         if (cache_lean or level) and self.view != BROWSE_VIEWS['files']:
             self.files_thumbs.request({}, 0)
         if settled_print or (cache_lean and not self.printmode.lean):
@@ -3125,6 +3142,7 @@ class App:
             if retired:
                 _thumb_cache.shed_unpinned()
                 self.heap_trim.request(after_shed=True)
+        return caches_ready
 
     def view_failed(self, view, failed, previous):
         if self.boot_reveal is not None:
@@ -4132,7 +4150,9 @@ class App:
         # crop workspace room by returning optional, unbound previews first.
         workspace_kib = VISIBLE_WORK_KIB
         if self.tint_child_running():
-            workspace_kib += TINT_RESERVE_KIB
+            from rich_tints import worker_reserve_kib
+
+            workspace_kib += worker_reserve_kib(self.screens[BROWSE_VIEWS['home']].hero3d.assets)
         _thumb_cache.reclaim_for_visible(GROW_KIB + GROW_MARGIN_KIB + workspace_kib)
 
     def warm_rich_previews(self):
@@ -4177,6 +4197,7 @@ class App:
             if self.memory_budget.growth_blocked_at is not None:
                 break
         self.growth_pending = False
+        self.heap_trim.warmup_done()
 
     def scr_files(self):
         self.rail()

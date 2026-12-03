@@ -19,6 +19,7 @@ CEILING_KIB = 90 * MIB
 REARM_KIB = 4 * MIB
 SAMPLE_INTERVAL = .5
 PAGE_KIB = os.sysconf('SC_PAGE_SIZE') // 1024
+SOFT_SHED, HARD_SHED, LEAN_SHED = 1, 2, 3
 
 
 def rss_kib():
@@ -45,6 +46,37 @@ class MemoryBudget:
         self.sample_at = 0.0
         self.growth_blocked_at = None
         self.stopped = Event()
+        self._caches = {}
+
+    def register_cache(self, name, *, cost_kib, shed):
+        """Register a UI-thread cache.
+
+        cost_kib() reports the cache's current footprint, including pinned
+        entries. shed(level) releases optional entries and returns False if a
+        borrowed entry needs another attempt. Use can_grow(extra_kib) before
+        allocating. Current cost is already reflected in the system readings.
+        """
+        if name in self._caches:
+            raise ValueError(f'Cache already registered: {name}')
+        self._caches[name] = cost_kib, shed
+
+    def unregister_cache(self, name):
+        """Remove a UI-thread registration when its owner is retired."""
+        del self._caches[name]
+
+    def cache_costs_kib(self):
+        return {name: cost() for name, (cost, _) in self._caches.items()}
+
+    def shed_caches(self, level):
+        """Run on the UI thread once input and scanout are idle."""
+        complete = True
+        reclaimed = 0
+        for cost, shed in tuple(self._caches.values()):
+            before = cost()
+            if shed(level) is False:
+                complete = False
+            reclaimed += max(0, before - cost())
+        return complete, reclaimed
 
     def start(self, notify):
         def watch():
@@ -82,9 +114,9 @@ class MemoryBudget:
             sinking = loss_rate >= 8 * MIB and available - loss_rate * 2 < SHED_KIB
         self.previous = now, available
         if available < HARD_KIB or rss_kib() >= CEILING_KIB:
-            self.level = 2
+            self.level = HARD_SHED
         elif available < SHED_KIB or sinking or (psi is not None and psi > 5):
-            self.level = max(1, self.level)
+            self.level = max(SOFT_SHED, self.level)
         elif available >= GROW_KIB:
             self.level = 0
 

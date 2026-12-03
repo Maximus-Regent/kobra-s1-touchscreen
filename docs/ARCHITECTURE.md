@@ -133,10 +133,15 @@ refresh immediately. A visible live view refreshes within five seconds even when
 - **Grow** above 48 MiB: in order, five rail snapshot pages, the symmetric Files window, tint packs for every
   loaded colour, then extra thumbnail previews.
 - **Soft-shed** below 44 MiB: stop speculative admissions, unmap unbound previews and speculative tiles, retire
-  unbound snapshots. The target is to finish within ~2 s once surfaces are idle.
-- **Hard-shed** below 40 MiB. The RICH RSS ceiling is ~90 MiB, and LEAN aims for ~42 MiB steady.
-- After shedding, the app queues one `malloc_trim` (uClibc 1.0.44 exports it) at idle.
+  unbound snapshots until three remain. The target is to finish within ~2 s once surfaces are idle.
+- **Hard-shed** below 40 MiB keeps at most one cached snapshot. The RICH RSS ceiling is ~90 MiB,
+  and LEAN aims for ~42 MiB steady.
+- After cache shedding or startup warmup, the app queues one `malloc_trim` (uClibc 1.0.44 exports it) at idle.
 - The app sets `oom_score_adj=250` so the kernel reclaims it before print services.
+
+Asset caches can register a footprint and a UI-thread shed callback with `MemoryBudget.register_cache`.
+Cache owners use `can_grow(extra_kib)` before speculative allocations and preserve displayed objects in their
+shed callbacks. The footprint accounts for current allocations and the admission check takes the incremental cost.
 
 `KOBRA_ADAPTIVE_RAM=0` restores the fixed budget (shed below 66 MiB, resume at 70 MiB, with tint worker
 start/stop/abort at 68/66/63 MiB).

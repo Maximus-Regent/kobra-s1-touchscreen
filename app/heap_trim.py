@@ -8,6 +8,8 @@ class HeapTrim:
         self.timer = None
         self.trim = None
         self.shed_requested = False
+        self.pending = False
+        self.warming = True
         try:
             import ctypes
             libc = ctypes.CDLL(None)
@@ -30,13 +32,23 @@ class HeapTrim:
         self.app = app
         self.busy = busy
         self.last_trim = float('-inf')
+        self.pending = True
         self.timer = lv.timer_create(self._when_idle, 2000, None)
 
     def request(self, *, after_shed=False):
-        if self.timer is not None:
-            self.shed_requested |= after_shed
+        if self.timer is None:
+            return
+        self.shed_requested |= after_shed
+        if not self.pending:
+            self.pending = True
             self.timer.reset()
             self.timer.resume()
+
+    def warmup_done(self):
+        """Return freed startup scratch without waiting for the regular cooldown."""
+        if self.warming:
+            self.warming = False
+            self.request(after_shed=True)
 
     def _when_idle(self, timer):
         now = time.monotonic()
@@ -46,5 +58,6 @@ class HeapTrim:
             return
         self.shed_requested = False
         self.last_trim = now
+        self.pending = False
         timer.pause()
         self.trim(0)
