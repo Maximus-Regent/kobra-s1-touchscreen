@@ -59,8 +59,9 @@ The motion tokens live in `app/ui_motion.py`.
 | Wake | `WAKE_SWALLOW_S = 0.4` | The wake touch never triggers an action |
 | Live progress | `PROGRESS_STEP_PX = 3` | The bar moves only when the change reaches 3 px |
 | Info banner | `BANNER_SECONDS = 6.0` | Dismissed on tap |
-| Files paging | `PAGE_SWIPE = 52`, `PAGE_DOMINANCE = 1.6`, `TAP_SLOP = 20` | The arrow acknowledges the swipe before the page swaps |
-| Settle / flick | `SETTLE = 0.22 s spring_out`, `FLICK = 0.28 s ease_out` | Hero rotation and paging |
+| Files paging | `PAGE_SWIPE = 52`, `PAGE_DOMINANCE = 1.6`, `TAP_SLOP = 12`, `PAGE_JITTER_PX = 4` | A neighbouring page follows horizontal touch reports. Small jitter holds the last drawn position, and release can turn one page |
+| Scroll edges | `EDGE_TRAVEL_PX = 32`, `EDGE_GAIN = .55` | Clipped list and picker content follows the finger within bounds and resists at the edges |
+| Settle / flick | `SETTLE = 0.22 s spring_out`, `FLICK = 0.28 s ease_out` | Paging, list coast and edge rebound; LEAN mode cuts to the settled position |
 
 ## 3D renders
 
