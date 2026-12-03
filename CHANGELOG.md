@@ -36,6 +36,7 @@ Every PR updates the `Unreleased` section.
 
 ### Improved
 
+- Reduce peak startup memory during Python compilation by keeping adaptive cache callbacks outside the main module.
 - Use the largest supported plate preview in Files, Start and Print, with a larger crop in Home's
   Newest file card. Cache final-size pixels and read ahead while Files is idle. On Print, the runout
   resume warning takes the thumbnail's place when it is active.

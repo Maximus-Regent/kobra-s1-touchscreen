@@ -56,10 +56,9 @@ from hero_layout import HOME_HERO_RECT
 from waiting_art import STATUS_X, STATUS_W
 from heap_trim import HeapTrim  # noqa: E402
 from fbdev_180 import DisplayPipeline
-from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SIZE as SCANOUT_BYTES, SNAPSHOT_LIMIT, available_kib
-from memory_budget import (FILES_SHED_ORDER, GLYPH_SHED_ORDER, GROW_KIB, GROW_MARGIN_KIB, HERO_SHED_ORDER,
-                           LEAN_SHED, RAIL_SHED_ORDER, REARM_KIB, SOFT_SHED, SURFACE_SHED_ORDER,
-                           THUMBNAIL_SHED_ORDER, TINT_CANCEL_KIB, TINT_RESERVE_KIB, MemoryBudget)
+from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SNAPSHOT_LIMIT, available_kib
+from memory_budget import (GROW_KIB, GROW_MARGIN_KIB, LEAN_SHED, REARM_KIB, TINT_CANCEL_KIB, TINT_RESERVE_KIB,
+                           MemoryBudget, register_asset_caches, register_rail_cache)
 from kms_restore import backlight_can_ramp, set_backlight
 from queued_pointer import QueuedPointer  # noqa: E402
 from stock_ui import mark_home_ready
@@ -1542,21 +1541,7 @@ class App:
         self.files_thumbs.set_lean(self.files_cache_lean)
         self.lean_cache_shed = False
         if self.memory_budget is not None:
-            self.memory_budget.register_cache(
-                'surface copies', order=SURFACE_SHED_ORDER,
-                cost_kib=lambda: sum(self.surfaces.copies.values()) * 4 // 1024,
-                shed=self.shed_surface_copies)
-            self.memory_budget.register_cache(
-                'thumbnail previews', order=THUMBNAIL_SHED_ORDER, cost_kib=lambda: _thumb_cache.bytes // 1024,
-                shed=self.shed_thumbnail_previews)
-            self.memory_budget.register_cache(
-                'Files grid', order=FILES_SHED_ORDER,
-                cost_kib=lambda: self.files_thumbs.ready_kib, shed=self.shed_files_grid)
-            # TinyTTF does not expose the current native glyph footprint.
-            self.memory_budget.register_cache(
-                'glyphs', order=GLYPH_SHED_ORDER, cost_kib=lambda: 0, shed=self.shed_glyph_cache)
-            self.memory_budget.register_cache(
-                'hero frames', order=HERO_SHED_ORDER, cost_kib=self.hero_cache_kib, shed=self.shed_hero_cache)
+            register_asset_caches(self, _thumb_cache, home=BROWSE_VIEWS['home'], files=BROWSE_VIEWS['files'])
             self.growth_timer = lv.timer_create(safe(self.service_growth), 1, None)
             self.growth_timer.pause()
             self.pressure_timer = lv.timer_create(safe(self.service_pressure), 40, None)
@@ -2921,10 +2906,7 @@ class App:
             self.snapshots.active = self.current
             self.snapshots.allow_effect = lambda: self.printmode.speculative
             if budget is not None:
-                budget.register_cache(
-                    'rail snapshots', order=RAIL_SHED_ORDER,
-                    cost_kib=lambda: len(self.snapshots.entries) * SCANOUT_BYTES // 1024,
-                    shed=self.shed_rail_cache)
+                register_rail_cache(self)
         if budget is not None:
             pipeline.scanout.snapshot_min_kib = GROW_KIB
         if budget is None:
@@ -3099,44 +3081,6 @@ class App:
             self.warm_rich_previews()
         finally:
             self._state = None
-
-    def shed_surface_copies(self, _level):
-        if self.memory_budget.level:
-            self.surfaces.clear_copies()
-
-    def shed_thumbnail_previews(self, _level):
-        if self.memory_budget.level or not self.lean_cache_shed:
-            _thumb_cache.shed_unpinned()
-
-    def shed_files_grid(self, _level):
-        if self.memory_budget.level or not self.lean_cache_shed:
-            if self.view != BROWSE_VIEWS['files']:
-                self.files_thumbs.request({}, 0)
-            self.files_thumbs.shed_unpinned()
-
-    def shed_glyph_cache(self, _level):
-        if self.memory_budget.level and self.glyph_warmup.shed():
-            self.heap_trim.request(after_shed=True)
-
-    def hero_cache_kib(self):
-        hero = getattr(self.screens.get(BROWSE_VIEWS['home']), 'hero3d', None)
-        frames = getattr(hero, 'frames', None)
-        return frames.cache_bytes // 1024 if frames is not None else 0
-
-    def shed_hero_cache(self, _level):
-        hero = getattr(self.screens.get(BROWSE_VIEWS['home']), 'hero3d', None)
-        if hero is not None:
-            hero.shed_frames()
-
-    def shed_rail_cache(self, level):
-        if level != LEAN_SHED:
-            return self.snapshots.shed_snapshots(limit=3 if level == SOFT_SHED else 1)
-        if not self.snapshots.shed_snapshots(limit=0):
-            # Replace a borrowed front snapshot with a regular scanout page.
-            self.scr.invalidate()
-            self.disp.get_refr_timer().ready()
-            return False
-        return True
 
     def memory_trim_busy(self):
         scanout = self.display_pipeline.scanout if self.display_pipeline is not None else None
