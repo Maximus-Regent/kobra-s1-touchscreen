@@ -2,10 +2,11 @@
 
 APP_ROOT=$(dirname "$(realpath "$0")")
 . "$APP_ROOT/kms-tunables.sh"
+runtime=${KOBRA_UI_RUNTIME:-/tmp}
 
 pid_alive() { [ -n "$1" ] && [ -d /proc/$1 ] && grep -q "$2" /proc/$1/cmdline 2>/dev/null; }
 sup_pid() {
-    p=$(cat /tmp/kobra-ui.pid 2>/dev/null)
+    p=$(cat "$runtime/kobra-ui.pid" 2>/dev/null)
     pid_alive "$p" kobra-ui.sh && [ "$(readlink "/proc/$p/cwd")" = "$APP_ROOT" ] && echo "$p"
 }
 app_pids() {
@@ -49,7 +50,8 @@ kill_app() {
         [ "$(readlink "/proc/$p/exe")" = "$APP_ROOT/boot-player" ] && kill -9 "$p" 2>/dev/null
     done
     if [ -n "$supervisor" ]; then
-        boot_dir=/tmp/kobra-ui-boot.$supervisor
+        rm -f "$runtime/kobra-ui.ready.$supervisor" "$runtime/kobra-ui.ready.$supervisor.new"
+        boot_dir=$runtime/kobra-ui-boot.$supervisor
         # Complete player/app shutdown before changing the scanned-out frame.
         if [ -f "$boot_dir/stage.lock" ]; then
             (flock -x 9) 9< "$boot_dir/stage.lock" || return 1
@@ -57,7 +59,7 @@ kill_app() {
         rm -f "$boot_dir/stage" "$boot_dir/stage.tmp" "$boot_dir/stage.lock" "$boot_dir/handoff" "$boot_dir/handoff.next"
         case "$supervisor" in *[!0-9]*|'') ;; *) rm -rf "$boot_dir" ;; esac
     fi
-    rm -f /tmp/kobra-ui.pid /tmp/kobra-ui-app.pid
+    rm -f "$runtime/kobra-ui.pid" /tmp/kobra-ui-app.pid
     kms_tunables restore
     if [ -n "$apps" ] || [ -f "${KOBRA_FBCON_STATE:-/tmp/kobra-ui.fbcon}" ]; then
         python "$APP_ROOT/kms_restore.py"
@@ -66,9 +68,13 @@ kill_app() {
 start() {
     kill_app || return 1
     if [ -f "$APP_ROOT/.skip-once" ]; then
-        rm -f "$APP_ROOT/.skip-once"
-        log "kobra-ui: skipped once (stock screen requested)"
-        return
+        requested_boot=$(cat "$APP_ROOT/.skip-once") || return 1
+        boot_id=$(cat /proc/sys/kernel/random/boot_id) || return 1
+        if [ -z "$requested_boot" ] || [ "$requested_boot" != "$boot_id" ]; then
+            rm -f "$APP_ROOT/.skip-once" || return 1
+            log "kobra-ui: skipped once (stock screen requested)"
+            return
+        fi
     fi
     cd "$APP_ROOT" || return 1
     chmod +x kobra-ui.sh

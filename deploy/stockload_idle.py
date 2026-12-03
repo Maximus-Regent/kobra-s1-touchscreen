@@ -100,6 +100,7 @@ def preflight(*, states=('standby',), minimum_kib=None, retirement=False):
         require(isinstance(heaters, list) and {'extruder', 'heater_bed'} <= set(heaters),
                 'printer heaters unavailable')
         fields.update(dict.fromkeys(heaters, 'target'))
+        fields.update(extruder='target,temperature', heater_bed='target,temperature')
         fields['heaters'] = 'available_heaters'
     status = query(fields)
     state = status['print_stats']['state']
@@ -111,9 +112,14 @@ def preflight(*, states=('standby',), minimum_kib=None, retirement=False):
         require(status['heaters'] == discovery, 'printer heater discovery changed')
         for heater in heaters:
             require(zero(status[heater]['target']), '%s target is active or unknown' % heater)
+        for heater, limit in (('extruder', 50), ('heater_bed', 45)):
+            temperature = status[heater].get('temperature')
+            require(type(temperature) in (int, float) and 0 <= temperature < float('inf'),
+                    '%s temperature is unavailable' % heater)
+            require(temperature < limit, 'Cooling down — try again in a few minutes.')
     check_mmu(status, objects)
     if minimum_kib is not None:
         mem = Path('/proc/meminfo').read_text().splitlines()
         available = next(int(line.split()[1]) for line in mem if line.startswith('MemAvailable:'))
         require(available > minimum_kib, 'MemAvailable is %d KiB' % available)
-    return 'print=%s queue empty, ACE idle' % state + ('' if retirement else ', printer heaters off')
+    return 'print=%s queue empty, ACE idle' % state + ('' if retirement else ', heaters off and cool')
