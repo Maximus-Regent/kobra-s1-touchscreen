@@ -78,6 +78,17 @@ changes are reported for review. Add `--max-diff-percent 0` to require pixel-ide
 `--max-rss-mib N` to enforce a host RSS budget. Render and setup failures exit 2. Host RSS does not measure
 printer memory or scanout performance.
 
+## Documentation media
+
+Run `python3 tools/publish-renders.py --masters /path/to/4k-stills` to publish native Cycles PNGs and the JPEG hero.
+Supply `--hero-still` or `--ace` to use a separate master. The publisher requires Pillow and strips PNG metadata
+without changing the encoded pixels. For a loop, use `--turntable --masters /path/to/4k-frames` with 36 numbered
+`turntable-000.png` through `turntable-035.png` at 3840 × 2160. FFmpeg must provide `libwebp_anim`. Use
+`--ffmpeg` for an executable outside PATH.
+
+Run `python3 tools/image-privacy.py docs/media` to audit PNG, JPEG and WebP metadata. Add `--strip-png` to
+remove PNG text, EXIF and XMP chunks in place. The same audit runs in `scripts/verify.sh` using standard Python.
+
 ## Archived sprint tooling
 
 `perf/`, `retirement/`, `design/`, `design3d/`, `integ/`, `review/`, `ux/` and `dev/` hold the scripts the tracks

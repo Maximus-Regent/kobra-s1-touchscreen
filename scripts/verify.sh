@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Host-side checks for the app tree.
-#   scripts/verify.sh            verify app/SHA256SUMS and native/SHA256SUMS, byte-compile every Python file
+# Host-side checks for the repository.
+#   scripts/verify.sh            check manifests, Python syntax, and documentation image metadata
 #   scripts/verify.sh --update   regenerate app/SHA256SUMS after an intentional change under app/
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -49,3 +49,6 @@ for path in files:
 print(f'ok ({len(files)} files)' if not bad else f'{bad} file(s) failed')
 sys.exit(1 if bad else 0)
 PY
+
+echo "== documentation image privacy"
+(cd "$root" && "$py" tools/image-privacy.py docs/media)

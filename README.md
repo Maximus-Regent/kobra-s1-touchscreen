@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/renders/hero.jpg" alt="Photoreal render of the Kobra S1 used as the Home screen hero" width="440">
+  <a href="docs/media/renders/hero.jpg?raw=true"><img src="docs/media/renders/hero.jpg" alt="Photoreal render of the Kobra S1 used as the Home screen hero" width="440"></a>
 </p>
 
 <h1 align="center">Kobra S1 Touchscreen</h1>
@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/screens/home.png" alt="Home screen" width="49%">
-  <img src="docs/media/screens/filament.png" alt="Filament screen with the ACE Pro" width="49%">
+  <a href="docs/media/screens/home.png?raw=true"><img src="docs/media/screens/home.png" alt="Home screen" width="49%"></a>
+  <a href="docs/media/screens/filament.png?raw=true"><img src="docs/media/screens/filament.png" alt="Filament screen with the ACE Pro" width="49%"></a>
 </p>
 
 ---
@@ -44,21 +44,57 @@ printers, next to the stock Klipper/Moonraker stack. The stock firmware stays un
   is busy.
 
 <p align="center">
-  <img src="docs/media/renders/turntable.webp" alt="Home hero turntable loop" width="430">
+  <a href="docs/media/renders/turntable.webp?raw=true"><img src="docs/media/renders/turntable.webp" alt="Home hero turntable loop" width="430"></a>
   &nbsp;&nbsp;
-  <img src="docs/media/renders/ace.png" alt="ACE Pro render used on the Filament screen" width="368">
+  <a href="docs/media/renders/ace.png?raw=true"><img src="docs/media/renders/ace.png" alt="ACE Pro render used on the Filament screen" width="368"></a>
 </p>
+
+Click any image to open its full-resolution file.
+
+<details>
+<summary>4K printer gallery</summary>
+
+| | | |
+|---|---|---|
+| <a href="docs/media/renders/front_right.png?raw=true"><img src="docs/media/renders/front_right.png" alt="Front right, white filament" width="260"></a> | <a href="docs/media/renders/front_left.png?raw=true"><img src="docs/media/renders/front_left.png" alt="Front left" width="260"></a> | <a href="docs/media/renders/rear_right.png?raw=true"><img src="docs/media/renders/rear_right.png" alt="Rear right, filament hub" width="260"></a> |
+| Front right | Front left | Rear and filament hub |
+| <a href="docs/media/renders/front_right_light_off.png?raw=true"><img src="docs/media/renders/front_right_light_off.png" alt="Chamber lamp off" width="260"></a> | <a href="docs/media/renders/front_right_red.png?raw=true"><img src="docs/media/renders/front_right_red.png" alt="Red filament loaded" width="260"></a> | |
+| Chamber light off | Red filament | |
+
+</details>
 
 ## Screens
 
 | | | |
 |---|---|---|
-| <img src="docs/media/screens/files.png" alt="Files" width="260"> | <img src="docs/media/screens/print.png" alt="Printing" width="260"> | <img src="docs/media/screens/controls.png" alt="Controls" width="260"> |
+| <a href="docs/media/screens/files.png?raw=true"><img src="docs/media/screens/files.png" alt="Files" width="260"></a> | <a href="docs/media/screens/print.png?raw=true"><img src="docs/media/screens/print.png" alt="Printing" width="260"></a> | <a href="docs/media/screens/controls.png?raw=true"><img src="docs/media/screens/controls.png" alt="Controls" width="260"></a> |
 | **Files**: six-tile grid, native thumbnail scaler | **Print**: live progress, filament and Tune | **Controls**: temperature and motion |
-| <img src="docs/media/screens/slot-picker.png" alt="Slot picker" width="260"> | <img src="docs/media/screens/paused-runout.png" alt="Paused, filament runout" width="260"> | <img src="docs/media/screens/settings.png" alt="Settings" width="260"> |
+| <a href="docs/media/screens/slot-picker.png?raw=true"><img src="docs/media/screens/slot-picker.png" alt="Slot picker" width="260"></a> | <a href="docs/media/screens/paused-runout.png?raw=true"><img src="docs/media/screens/paused-runout.png" alt="Paused, filament runout" width="260"></a> | <a href="docs/media/screens/settings.png?raw=true"><img src="docs/media/screens/settings.png" alt="Settings" width="260"></a> |
 | **Start**: slot picker with material checks | **Paused**: runout guidance | **Settings**: one long-press back to stock |
-| <img src="docs/media/screens/boot-wifi.png" alt="Boot and Wi-Fi wait" width="260"> | <img src="docs/media/screens/offline.png" alt="Offline" width="260"> | <img src="docs/media/screens/error-card.png" alt="Error card" width="260"> |
+| <a href="docs/media/screens/boot-wifi.png?raw=true"><img src="docs/media/screens/boot-wifi.png" alt="Boot and Wi-Fi wait" width="260"></a> | <a href="docs/media/screens/offline.png?raw=true"><img src="docs/media/screens/offline.png" alt="Offline" width="260"></a> | <a href="docs/media/screens/error-card.png?raw=true"><img src="docs/media/screens/error-card.png" alt="Error card" width="260"></a> |
 | **Boot**: native Wi-Fi wait | **Offline**: recovery actions | **Errors**: plain-language cards |
+
+<details>
+<summary>Before and after</summary>
+
+<p align="center">
+  <a href="docs/media/before-after/home-hero-compare.png?raw=true"><img src="docs/media/before-after/home-hero-compare.png" alt="Home hero before and after" width="760"></a><br>
+  <a href="docs/media/before-after/ace-spool-row-compare.png?raw=true"><img src="docs/media/before-after/ace-spool-row-compare.png" alt="ACE spool row before and after" width="760"></a><br>
+  <a href="docs/media/before-after/files-thumbnail-compare.png?raw=true"><img src="docs/media/before-after/files-thumbnail-compare.png" alt="Files thumbnails before and after" width="760"></a><br>
+  <a href="docs/media/before-after/icon-row-compare.png?raw=true"><img src="docs/media/before-after/icon-row-compare.png" alt="Panel icons before and after" width="760"></a><br>
+</p>
+
+</details>
+
+<details>
+<summary>Status faces</summary>
+
+<p align="center">
+  <a href="docs/media/renders/status-faces-r41-states.png?raw=true"><img src="docs/media/renders/status-faces-r41-states.png" alt="Seven status faces on the printer display" width="760"></a><br>
+  <a href="docs/media/renders/status-faces-r42-progress.png?raw=true"><img src="docs/media/renders/status-faces-r42-progress.png" alt="Printing and Heating progress faces before and after" width="760"></a><br>
+</p>
+
+</details>
 
 More renders and the full design system are in [docs/DESIGN.md](docs/DESIGN.md).
 
