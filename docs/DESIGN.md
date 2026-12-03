@@ -30,6 +30,7 @@ it has to be cheap enough to draw at the panel's 76 Hz on one Cortex-A7.
 |---|---|
 | Surfaces | Pure black base plus a small ladder of flat greys (`S`, `S2`, `S3`) for cards, pressed states and tracks |
 | Text | `TX` (primary), `TX2`, `TX3` (secondary and tertiary) |
+| Disabled action text | Use `TX3` for a disabled title with a reason and `TX_DISABLED_SUB` (`#7e848d`) for the reason. The reason has 4.76:1 contrast on `DIM`. |
 | Status | Reserved good / warn / bad hues, never reused for filament |
 | Type | Inter (Medium, SemiBold, Bold, ExtraBold) through `tiny_ttf`, 8 instances in total, with tabular numerals for live values |
 | Spacing | 4 px base grid, concentric radii (inner = outer − padding) |

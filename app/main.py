@@ -103,6 +103,7 @@ CIRCLE = 0x7FFF
 BG, WELL, S, S2, S3 = 0x000000, 0x111316, 0x1c1f24, 0x2a2e35, 0x363b43
 # colour: text
 TX, TX2, TX3, TXOFF = 0xffffff, 0xb9bec6, 0x8a9099, 0x5c626b
+TX_DISABLED_SUB = 0x7e848d
 # colour: actions
 PRI, PRI_P, ONPRI, ONPRI2, DIM = 0xf2f3f5, 0xc8cbd0, 0x000000, 0x4a4f57, 0x15171b
 # colour: status (reserved hues) + the light pill's sun + neutral accent
@@ -130,7 +131,7 @@ IC_L, IC_S = 28, 24              # icon sizes (pixel-fitted bitmaps, recoloured)
 # ================================================================
 
 SCRIM_OPA = 204
-SLICER_HINT = 'Slice in OrcaSlicer or Anycubic Slicer Next\nand send it to the printer.'
+SLICER_HINT = 'Slice in OrcaSlicer or Anycubic Slicer Next.\nSend the file to the printer.'
 DIM_AFTER, DIM_LEVEL = int(os.environ.get('KOBRA_DIM_AFTER', '180')), 70
 ACTIVE = ('printing', 'paused')
 OFFLINE_GRACE_S = 3.0
@@ -1025,7 +1026,7 @@ KIND = {'pri': (PRI, ONPRI, ONPRI2, PRI_P),     # the one primary action
         'dng': (S, BAD, TX2, S2),               # destructive (hold)
         'busy': (S, TX, TX2, None),             # command or read in progress
         'tr': (None, TX2, TX3, S2),
-        'dim': (DIM, TXOFF, TXOFF, None)}       # disabled: dimmed fill, no outline
+        'dim': (DIM, TXOFF, TX_DISABLED_SUB, None)}  # disabled: keep the reason readable
 
 
 def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=None, t='body_s',
@@ -1062,7 +1063,8 @@ def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=N
         lt.set_style_text_font(font(size, wt), 0)
         if track:
             lt.set_style_text_letter_space(track, 0)
-        lt.set_style_text_color(lv.color_hex(fg), 0)
+        title_color = TX3 if kind == 'dim' and sub and sub_color is None else fg
+        lt.set_style_text_color(lv.color_hex(title_color), 0)
     if sub:
         t2 = o.subtitle = lv.label(col)
         t2.set_text(sub)
@@ -3129,11 +3131,11 @@ class App:
 
     def scr_fallback(self, name):
         self.topbar(FX, full=True, overline='SCREEN ERROR', overline_color=WARN)
-        title = wrap(self.scr, 'The screen app restarted after an error', FX, BODY_Y, 'headline', TX, FW, 2)
+        title = wrap(self.scr, 'This screen couldn’t load', FX, BODY_Y, 'headline', TX, FW, 2)
         y = BODY_Y + title.get_height() + M
         card = box(self.scr, FX, y, FW, 1, r=R_CARD, border=S2, bw=HAIR)
         inset = PAD - HAIR
-        body = wrap(card, 'The printer is fine and any print continues.', inset, inset, 'body', TX2, FW - 2 * PAD, 2)
+        body = wrap(card, 'Your printer and any print keep running.', inset, inset, 'body', TX2, FW - 2 * PAD, 2)
         log_path = '…/' + '/'.join(APP_LOG.split('/')[-2:])
         detail_y = body.get_y() + body.get_height() + G
         log_label = text(card, log_path, inset, detail_y, 'caption', TX3)
@@ -3477,10 +3479,13 @@ class App:
                 if self.view == BROWSE_VIEWS['filament'] and paused_runout(self.st())[0]:
                     x = 352  # Leave Back to print available after the replacement spool loads.
                 w = 656 - x
-                holder = box(lv.layer_top(), x, 8, w, 48)
-                t = box(holder, 0, 0, w, 48, bg=S3, r=R_CTL)
-                icon(t, IC['info'], 12, 12, 24, TX2)
-                l = text(t, msg, 44, 0, 18, 's', TX, width=w - 56)
+                holder = box(lv.layer_top(), x, TOP_Y, w, TOP_H)
+                t = box(holder, 0, 0, w, TOP_H, bg=S3, r=R_CTL)
+                l = wrap(t, msg, 44, 0, 'label', TX, w - 56, 2)
+                height = 60 if l.get_height() > lh('label') else TOP_H
+                holder.set_height(height)
+                t.set_height(height)
+                icon(t, IC['info'], 12, (height - IC_S) // 2, IC_S, TX2)
                 l.align(lv.ALIGN.LEFT_MID, 44, 0)
                 tap(t, self.dismiss_toast, mix(S3, TX, .12))
                 self.toast_obj = holder
@@ -3875,11 +3880,12 @@ class App:
             progress_label = progress_bar = None
             if not fn and not printing:
                 o = box(parent, 0, 0, rw, 160, r=R_CARD, border=S2, bw=HAIR)
-                icon(o, 'empty', 16, 16, 48, TXOFF)
-                label = 'No print files yet' if self.moon.files_ready else 'Loading files\u2026'
-                text(o, label, 80, 26, 'title')
+                inset = PAD - HAIR
+                icon(o, 'empty', inset, inset, 48, TXOFF)
+                label = 'No print files yet' if self.moon.files_ready else 'Loading files…'
+                text(o, label, inset + 48 + G, ty(inset + 24, 'title'), 'title')
                 if self.moon.files_ready:
-                    wrap(o, SLICER_HINT, 16, 80, 'caption', TX2, rw - 32, 3)
+                    wrap(o, SLICER_HINT, inset, 72 - HAIR, 'caption', TX2, rw - 2 * PAD, 3)
                 return
             o = box(parent, 0, 0, rw, 160, bg=S, r=R_CARD)
             thumb_box(o, 16, 16, 128, 128, m)
@@ -4092,9 +4098,8 @@ class App:
         empty = box(self.scr, 120, 184, 664, 170)
         mark = icon(empty, IC['folder'], 0, 0, 48, TX3)
         mark.align(lv.ALIGN.TOP_MID, 0, 0)
-        text(empty, 'No print files yet', 0, 64, 26, 'b', width=664, align='center')
-        text(empty, 'Slice in OrcaSlicer or Anycubic Slicer Next\nand send it to the printer.',
-             0, 102, 18, 'm', TX2, width=664, align='center', lines=2)
+        heading = text(empty, '', 0, 64, 'title', width=CW, align='center')
+        hint = text(empty, SLICER_HINT, 0, 100, 'caption', TX2, width=CW, align='center', lines=2)
         width = 664
         pitch = width + G
         viewport = scroll_clip(self.scr, 120, 128, width, 336)
@@ -4122,13 +4127,19 @@ class App:
             rows, visible = self.request_files_window(shown=self.view == view.key)
             total = len(self.moon.files)
             pages = max(1, (total + FILES_PAGE_SIZE - 1) // FILES_PAGE_SIZE)
-            toolbar = total, self.sort, self.files_page, pages
+            loading = not total and not self.moon.files_ready
+            toolbar = total, self.sort, self.files_page, pages, loading
             changed = toolbar != previous
             if changed:
                 self.setx('files_count', count, '%d file%s' % (total, '' if total == 1 else 's'))
                 self.setx('files_sort', sort_label, 'Newest' if self.sort == 'new' else 'A to Z')
                 self.setx('files_number', number, '%d / %d' % (self.files_page + 1, pages))
+                if not total:
+                    self.setx('files_empty_heading', heading, 'Loading files…' if loading else 'No print files yet')
+                    files_hidden(hint, loading)
                 files_hidden(empty, total != 0)
+                files_hidden(count, not total)
+                files_hidden(sort, not total)
                 files_hidden(pager, pages == 1)
                 self.set_files_arrows(view, arrows, pages)
                 previous = toolbar
@@ -4162,7 +4173,7 @@ class App:
                 PRESS_RELEASES.pop(arrow._pointer, None)
                 arrow.remove_state(lv.STATE.USER_1)
             set_fill(arrow, S if enabled else DIM)
-            mark.set_style_text_color(lv.color_hex(TX if enabled else TX3), 0)
+            recolor(mark, TX if enabled else TX3)
 
     def make_file_tile(self, grid, index):
         tile = box(grid, index % 3 * 224, index // 3 * 172, 216, 164, bg=S, r=16)
@@ -4536,8 +4547,9 @@ class App:
         title = text(pnl, '', 24, 18, 'title', width=592)
         title_text = None
         width = 598
-        viewport = scroll_clip(pnl, 21, 65, width, 138)
-        choices = Region(viewport, 0, 0, width, 138)
+        height = 150
+        viewport = scroll_clip(pnl, 21, 65, width, height)
+        choices = Region(viewport, 0, 0, width, height)
         scroll = self.overlay_scroll = ScrollSurface(viewport, choices.obj, 'x', width)
         first_choices = True
 
@@ -4551,7 +4563,7 @@ class App:
                 scroll.shift(scroll.clamp(-(selected - columns + 1) * pitch))
             first_choices = False
             for i, g in enumerate(gates):
-                o = box(parent, 3 + i * pitch, 3, bw, 132, bg=S2 if g['ok'] else DIM, r=R_CARD,
+                o = box(parent, 3 + i * pitch, 3, bw, height - 6, bg=S2 if g['ok'] else DIM, r=R_CARD,
                         outline=TX if i == selected else None)
                 spool(o, (bw - 56) // 2, 12, 56, g['c'] if g['ok'] else None, empty=not g['ok'],
                       surface=S2, pressed=S3 if g['ok'] else None)
@@ -4678,7 +4690,8 @@ class App:
             tap(row.obj, lambda i=i: select_slot(i), S2, accept=lambda: selectable)
             rows.append(row)
         detail = Region(root, 120, 358, 400, 24)
-        dryer_status = Region(root, 528, 357, 256, 26)
+        dryer_width = 264
+        dryer_status = Region(root, x0 + w - dryer_width, 357, dryer_width, 26)
         return_to_print = Region(root, 232, TOP_Y, 112, TOP_H)
         bw = (w - 2 * G) // 3
         feed = Region(root, x0, ACT_Y, 2 * bw + G, ACT_H)
@@ -4780,7 +4793,7 @@ class App:
                     status += ' · %s left' % dur(d['left'] * 60)
                 elif ds and (left := ds[1] * 60 - (time.time() - ds[0])) > 0:
                     status += ' · %s left' % dur(left)
-            return dryer_status.update((status, d['on']), self.filament_dryer_status, status, d['on'])
+            return dryer_status.update((status, d['on']), self.filament_dryer_status, status, d['on'], dryer_width)
 
         view.parts.append(refresh)
         view.upd.append(live)
@@ -4845,10 +4858,11 @@ class App:
     def filament_detail(self, parent, line):
         text(parent, line, 0, 0, 'caption', TX2, width=400)
 
-    def filament_dryer_status(self, parent, status, drying):
-        x = 256 - measure(status, 'caption')
-        icon(parent, 'dry', x - G - IC_S, 0, IC_S, TX if drying else TX3)
-        text(parent, status, x, 1, 'caption', TX if drying else TX2)
+    def filament_dryer_status(self, parent, status, drying, width):
+        x = max(G + IC_S, width - measure(status, 'caption'))
+        color = HEAT if drying else TX3
+        icon(parent, 'dry', x - G - IC_S, 1, IC_S, color)
+        text(parent, status, x, 1, 'caption', color, width=width - x, align='right')
 
     def filament_buttons(self, parent, bw, locked, busy, can_load, can_unload, loaded, active, slot, recovered):
         if locked:
@@ -4895,7 +4909,7 @@ class App:
         if on:
             self.dry_started = (time.time(), 240)
             self.moon.send('dryer', on=True, script='MMU_DRYER_START UNIT=0 DURATION=240 TEMP=%d' % temp, tag='dryer',
-                           what='Starting the dryer', done='Dryer on: %d° for 4 h' % temp)
+                           what='Starting the dryer', done='Dryer on · %d° for 4 h' % temp)
         else:
             self.dry_started = None
             self.moon.send('dryer', on=False, script='MMU_DRYER_STOP UNIT=0', tag='dryer', what='Stopping the dryer',
@@ -5026,7 +5040,7 @@ class App:
             self.upd.append(live)
             self.current.rail_labels.append(live)
 
-        box(parent, 0, 163, w, HAIR, bg=S2)
+        box(parent, 0, 164, w, HAIR, bg=S2)
         last_printing = None
 
         def refresh():
@@ -5071,13 +5085,12 @@ class App:
 
     def controls_move(self, parent, w, printing, busy, homed):
         if printing:
-            text(parent, 'Moving is off during a print.', 2, 28, 22, 'b')
-            text(parent, 'Jogging a paused print would ruin it. Moves come back when the print ends.', 2, 60, 18,
-                 'm', TX2, width=w)
+            text(parent, 'Move controls are locked', 0, 28, 'title')
+            text(parent, 'You can move the printer after the print ends.', 0, 60, 'caption', TX2, width=w)
             return
         if busy:
-            text(parent, 'Homing…', 2, 28, 22, 'b')
-            text(parent, 'The moves come back when it finishes.', 2, 60, 18, 'm', TX2, width=w)
+            text(parent, 'Homing…', 0, 28, 'title')
+            text(parent, 'Wait for homing to finish before moving the printer.', 0, 60, 'caption', TX2, width=w)
             return
         bw = (w - 16) // 3
         home = button(parent, 0, 4, bw, 72, 'Home all', 'n' if homed else 'pri', IC['home'], sub='X Y Z',
@@ -5087,11 +5100,11 @@ class App:
                cb=lambda: self.move_command(script='M84', what='Motors off', done='Motors off'))
         text(parent, ('Homed: %s' % homed.upper()) if homed else 'Not homed', 2 * (bw + 8) + 6, 18, 20, 's',
              TX if homed else WARN, width=bw)
-        text(parent, 'home first to move' if not homed else 'steps in mm', 2 * (bw + 8) + 6, 44, 18, 'm', TX3, width=bw)
-        for i, (ax, lab, feed) in enumerate((('X', 'X', 6000), ('Y', 'Y', 6000), ('Z', 'Z  bed', 600))):
-            y = 92 + i * 86
+        text(parent, 'Home first to move' if not homed else 'Steps in mm', 2 * (bw + 8) + 6, 44, 'caption', TX3, width=bw)
+        for i, (ax, lab, feed) in enumerate((('X', 'X', 6000), ('Y', 'Y', 6000), ('Z', 'Z · Bed', 600))):
+            y = 88 + i * 84
             enabled = ax.lower() in homed
-            text(parent, lab, 2, y + 20, 22, 'b', TX if enabled else TX3, width=96)
+            text(parent, lab, 0, y + ty(36, 'title'), 'title', TX if enabled else TX3, width=96)
             sw = (w - 108 - 24) // 4
             for j, s in enumerate((-10, -1, 1, 10)):
                 label = ('%+d' % s).replace('-', '\u2212')
@@ -5129,7 +5142,7 @@ class App:
         self.settings_row(content, 0, 84, cw, 'storage', 'Storage', storage)
         self.settings_row(content, cw + G, 84, cw, 'stock', 'Screen', 'Dims after ' + dim_after)
         about = Region(content, 0, 168, CW, 76)
-        text(self.scr, 'Stock screen restarts the printer into the Anycubic interface.',
+        text(self.scr, 'Stock screen opens the Anycubic interface for Wi-Fi setup.',
              X0, 352, 'caption', TX3, width=CW)
         bw = (CW - 2 * G) // 3
         button(self.scr, X0, ACT_Y, bw, ACT_H, 'Restart screen', 'n', 'restart', cb=lambda: self.hard_exit(3))
@@ -5169,6 +5182,9 @@ class App:
         text(o, detail, 16 + IC_S + 12, top + lh('body_s'), 'caption', TX2, width=w - 68)
 
     def settings_wifi(self, parent, width, ssid, ip, signal):
+        if not (ssid or ip):
+            self.settings_row(parent, 0, 0, width, 'wifi', 'Wi-Fi', 'Not connected')
+            return
         o = box(parent, 0, 0, width, 76, r=R_CARD, border=S2, bw=HAIR)
         icon(o, 'wifi', 16, (76 - IC_S) // 2, IC_S, TX3)
         x, w = 52, width - 68
@@ -5176,23 +5192,23 @@ class App:
         if signal is not None and ssid:
             strength = 'Strong' if signal > -60 else 'Fair' if signal > -72 else 'Weak'
             text(o, strength, x + 80, 3, 'caption', TX3, width=w - 80, align='right')
-        title = ssid or ('Connected' if ip else 'Not connected')
+        title = ssid or 'Connected'
         face = text_font(title, 'caption')
         if measure(title, 'caption', face) > w:
             while measure(title + '…', 'caption', face) > w:
                 title = title[:-1]
             title += '…'
         text(o, title, x, 26, 'caption', TX2, width=w, face=face)
-        text(o, ip or ('Getting an IP address…' if ssid else 'See printer guide for setup'), x, 48,
+        text(o, ip or 'Getting an IP address…', x, 48,
              'caption', TX2 if ip else TX3, width=w)
 
     def settings_actions(self, parent, bw, printing):
         stock_width = bw + 48
         if printing:
-            button(parent, 0, 0, stock_width, ACT_H, 'Stock screen (Wi-Fi setup)', 'dim', sub='Wait for print to end')
+            button(parent, 0, 0, stock_width, ACT_H, 'Stock screen', 'dim', sub='Wait for print to end')
             button(parent, stock_width + G, 0, bw - 48, ACT_H, 'Reboot', 'dim', 'power', sub='after the print')
         else:
-            button(parent, 0, 0, stock_width, ACT_H, 'Stock screen (Wi-Fi setup)', 'dng', sub='Hold · restarts printer',
+            button(parent, 0, 0, stock_width, ACT_H, 'Stock screen', 'dng', sub='Hold · restarts printer',
                    on_hold=self.to_stock)
             button(parent, stock_width + G, 0, bw - 48, ACT_H, 'Reboot', 'dng', 'power', sub='Hold 1 s',
                    on_hold=self.reboot)
@@ -5479,7 +5495,7 @@ class App:
                     done_at = time.time() + left
                     minute = int(done_at) // 60
                     if minute != eta_minute:
-                        eta_minute, eta = minute, 'left · done ' + clock(done_at)
+                        eta_minute, eta = minute, 'Time left · Ends around ' + clock(done_at)
                     sub = eta
             if not paused:
                 warm = bool(starting and heating)
@@ -5603,10 +5619,10 @@ class App:
                    on_hold=lambda: self.act('cancel', what='Stop'))
 
     def tune(self):
-        pnl, close = self.open_overlay(100, 110, 600, 260, kind='sheet')
-        text(pnl, 'Print speed', 24, 20, 22, 'b')
+        pnl, close = self.open_overlay(100, 112, 600, 256, kind='sheet')
+        text(pnl, 'Print speed', 24, 20, 'title')
         ring = 3  # Leave room for the outline outside the button's hit area.
-        presets = [(v, Region(pnl, 24 + i * 112 - ring, 70 - ring, 104 + 2 * ring, 72 + 2 * ring))
+        presets = [(v, Region(pnl, 24 + i * 112 - ring, 72 - ring, 104 + 2 * ring, 72 + 2 * ring))
                    for i, v in enumerate((50, 75, 100, 125, 150))]
 
         def draw(parent, v, selected):
@@ -5624,7 +5640,7 @@ class App:
 
         self.overlay_update = refresh
         refresh()
-        button(pnl, 24, 166, 552, 66, 'Close', 's2', cb=close)
+        button(pnl, 24, 168, 552, 64, 'Close', 's2', cb=close)
         self.overlay.update_layout()
 
     def scr_done(self):
@@ -5665,18 +5681,18 @@ class App:
             changed = again.update(fn, draw_again, fn) or changed
             elapsed(dur(lp.get('duration') or 0))
             if ok:
-                value = 'Took %s · Finished at %s' % (dur(lp.get('duration') or 0), clock(lp.get('end')))
+                value = 'Finished at %s' % clock(lp.get('end'))
                 if metadata and metadata.get('weight'):
                     value += ' · %d g' % round(num(metadata['weight']))
             else:
-                value = 'printed · stopped at %d%%' % (num(lp.get('progress')) * 100)
+                value = 'Stopped at %d%%' % (num(lp.get('progress')) * 100)
             self.setx('done_detail', detail, value)
             return changed
 
         def live():
             temp = num((self.st().get('heater_bed') or {}).get('temperature'))
             cool = temp < 36
-            line = 'Bed %d° · ready to remove' if cool else 'Bed %d° · cooling to 35° for removal'
+            line = 'Bed %d° · Ready to remove' if cool else 'Bed %d° · Cooling to 35° for removal'
             self.setx('bed', bed, line % temp)
             if self.cache.get('bed_cool') != cool:
                 self.cache['bed_cool'] = cool
@@ -5724,7 +5740,7 @@ class App:
             changed = body.update((phase, was), draw_body, phase, was)
             net = self.moon.net
             wifi = ' · '.join(value for value in (net.get('ip'), net.get('ssid')) if value) or 'Not connected'
-            self.setx('offline_wifi', ip, 'Wi-Fi  ' + wifi if long else '')
+            self.setx('offline_wifi', ip, 'Wi-Fi · ' + wifi if long else '')
             return actions.update(long, self.offline_actions, long) or changed
 
         self.current.parts.append(refresh)
@@ -5743,7 +5759,7 @@ class App:
 
     def offline_actions(self, parent, show):
         if show:
-            button(parent, 0, 0, STATUS_W, ACT_H, 'Retry connection', cb=self.moon.retry_connection)
+            button(parent, 0, 0, STATUS_W, ACT_H, 'Retry connection', 'pri', cb=self.moon.retry_connection)
             button(parent, 0, ACT_H + G, STATUS_W, ACT_H, 'Stock screen at next power-on',
                    sub='Hold to schedule', on_hold=self.schedule_stock_screen)
 
@@ -5791,15 +5807,17 @@ class App:
         qr_content = 96 + G + 2 * lh('caption') if ip else 0
         card.set_height(inset + max(plain.get_height(), qr_content) + PAD + HAIR)
         if ip:
-            white = box(card, FW - PAD - 96 - HAIR, inset, 96, 96, bg=QR_LIGHT)
+            label_width = 128
+            label_x = FW - PAD - HAIR - label_width
+            white = box(card, label_x + (label_width - 96) // 2, inset, 96, 96, bg=QR_LIGHT)
             qr = lv.qrcode(white)
             qr.set_size(80)
             qr.set_light_color(lv_color(QR_LIGHT))
             qr.set_pos(8, 8)
             qr.remove_flag(lv.OBJ_FLAG.CLICKABLE)
             qr.update('http://%s:7125/server/files/klippy.log' % ip)
-            text(card, 'Scan for the\ntechnical log', FW - PAD - 112, inset + 96 + G, 'caption', TX2,
-                 width=128, align='center', lines=2)
+            text(card, 'Scan for the\ntechnical log', label_x, inset + 96 + G, 'caption', TX2,
+                 width=label_width, align='center', lines=2)
 
     def error_actions(self, parent, firmware):
         if firmware:
