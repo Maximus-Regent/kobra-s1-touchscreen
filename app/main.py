@@ -63,7 +63,7 @@ from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_image_source, thumbnail_source
 from ui_events import GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, WakePipe
 from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
-from ui_motion import (Motion, LinearFill, FRAME_MS, PRESS_OUT, HOLD_SECONDS,
+from ui_motion import (Motion, LinearFill, FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
                        PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK, PAGE_TRAVEL_PX)
 from touch_gesture import Contact
@@ -478,8 +478,11 @@ CONTACT_PRESS = None
 def _tap_down(e):
     global CONTACT_PRESS
     if not GUARD[0](True):
-        CONTACT_PRESS = e.get_current_target_obj()
-        show_press(CONTACT_PRESS)
+        o = e.get_current_target_obj()
+        _, accept = TAPS.get(o._pointer, (None, None))
+        if accept is None or accept():
+            CONTACT_PRESS = o
+            show_press(o)
 
 
 def set_spool_press(o, pressed):
@@ -494,17 +497,19 @@ def show_press(o):
     PRESS_RELEASES.pop(key, None)
     state = lv.STATE.USER_1
     _, opa = getattr(o, '_base_fill', (0, 0))
-    opa = opa or 255
+    opa = o._press_opa or opa or 255
     PRESSED_FILLS[key] = opa
     o.set_style_bg_color(lv_color(pressed), state)
     o.set_style_bg_opa(opa, state)
     o.add_state(state)
     set_spool_press(o, True)
-    MOTION.request_frame()
+    MOTION.request_press_frame()
 
 
 def _tap_up(e):
-    release_press(e.get_current_target_obj())
+    o = e.get_current_target_obj()
+    o._tap_released = CONTACT_PRESS is o and e.get_code() == lv.EVENT_CODE.RELEASED.value
+    release_press(o)
 
 
 def release_press(o):
@@ -561,10 +566,12 @@ def settle_presses():
 
 
 def _tap_click(e):
-    if GUARD[0](True):
+    o = e.get_current_target_obj()
+    if not getattr(o, '_tap_released', False):
         return
-    cb, accept = TAPS[e.get_current_target_obj()._pointer]
-    if accept is None or accept():
+    o._tap_released = False
+    cb, accept = TAPS[o._pointer]
+    if not GUARD[0](True) and (accept is None or accept()):
         cb()
 
 
@@ -580,10 +587,11 @@ def _tap_delete(e):
     PRESS_RELEASES.pop(key, None)
 
 
-def press_feedback(o, pressed):
+def press_feedback(o, pressed, opacity=None):
     if o._pointer in PRESS_COLORS:
         return
     PRESS_COLORS[o._pointer] = pressed
+    o._press_opa = opacity
     widget_event(o, _tap_down, lv.EVENT_CODE.PRESSED)
     for event in (lv.EVENT_CODE.RELEASED, lv.EVENT_CODE.PRESS_LOST, lv.EVENT_CODE.INDEV_RESET):
         widget_event(o, _tap_up, event)
@@ -882,16 +890,13 @@ def recolor(o, c):
 
 
 
-def tap(o, cb, pressed=None, ext=0, accept=None):
+def tap(o, cb, pressed=S2, ext=0, accept=None, *, press_opa=None):
     o.add_flag(lv.OBJ_FLAG.CLICKABLE)
     o.remove_flag(lv.OBJ_FLAG.PRESS_LOCK)
     if ext:
         o.set_ext_click_area(ext)
     TAPS[o._pointer] = (safe(cb), accept)
-    if pressed is not None:
-        press_feedback(o, pressed)
-    else:
-        widget_event(o, _tap_delete, lv.EVENT_CODE.DELETE)
+    press_feedback(o, pressed, press_opa)
     widget_event(o, _tap_click, lv.EVENT_CODE.CLICKED)
     return o
 
@@ -938,7 +943,7 @@ def hold(o, cb, w, h, secs=HOLD_SECONDS, color=BAD, pad_left=0, hint=None):
     width = w - 2 * HOLD_INSET_PX
     underline = lv.bar(o)
     underline.remove_style_all()
-    underline.add_flag(lv.OBJ_FLAG.IGNORE_LAYOUT)
+    underline.add_flag(lv.OBJ_FLAG.IGNORE_LAYOUT | lv.OBJ_FLAG.HIDDEN)
     underline.remove_flag(lv.OBJ_FLAG.CLICKABLE | lv.OBJ_FLAG.SCROLLABLE)
     underline.set_pos(HOLD_INSET_PX - pad_left, h - HOLD_BOTTOM_PX)
     underline.set_size(width, HOLD_HEIGHT_PX)
@@ -969,7 +974,7 @@ def hold(o, cb, w, h, secs=HOLD_SECONDS, color=BAD, pad_left=0, hint=None):
         armed = False
         displayed = 0
         MOTION.stop(underline)
-        underline.set_value(0, 0)
+        underline.add_flag(lv.OBJ_FLAG.HIDDEN)
         MOTION.request_frame()
 
     def complete():
@@ -983,7 +988,8 @@ def hold(o, cb, w, h, secs=HOLD_SECONDS, color=BAD, pad_left=0, hint=None):
         nonlocal armed
         if not GUARD[0](True):
             armed = True
-            MOTION.start(underline, draw, (secs, None), done=complete)
+            underline.remove_flag(lv.OBJ_FLAG.HIDDEN)
+            MOTION.start(underline, draw, (secs, None), done=complete, after_paint=True)
 
     def released(e):
         if armed and hint is not None and not GUARD[0](True):
@@ -1361,8 +1367,13 @@ class App:
         if self.ui_priority.enabled and self.ui_priority.boost_enabled:
             widget_event(self.disp, lambda _: self.ui_priority.extend(), lv.EVENT_CODE.RENDER_READY)
         self._wake_pending = False
+        self.press_flip = None
+        self.press_fbdev_until = 0.0
+        # Record scanout before Motion clears its press flag on REFR_READY.
+        widget_event(self.disp, self.note_press_paint, lv.EVENT_CODE.REFR_READY)
         MOTION = Motion(lv, self.disp, widget_event)
-        self.contact_timer = lv.timer_create(safe(self.finish_contact), FRAME_MS, None)
+        self.finish_contact_safe = safe(self.finish_contact)
+        self.contact_timer = lv.timer_create(self.finish_contact_safe, FRAME_MS, None)
         self.contact_timer.pause()
         self.last_touch = time.monotonic()
         self.last_flush_at = self.last_touch
@@ -1384,6 +1395,7 @@ class App:
         self.observes_reports = hasattr(self.pointer, 'on_report')
         if self.observes_reports:
             self.pointer.on_report = safe(self.observe_report)
+            self.pointer.defer_read = self.press_frame_pending
         self.reset_touch_axes()
         _thumb_cache = ThumbnailCache(
             lv, touching=lambda: self.touching() or self.modal_open() or self.dimmed or self._wake_pending,
@@ -1681,6 +1693,49 @@ class App:
     def touch_pressed(self):
         return self.touch.get_state() == lv.INDEV_STATE.PRESSED.value
 
+    def note_press_paint(self, _):
+        if not MOTION.press_pending:
+            return
+        display = self.display_pipeline
+        scanout = display.scanout if display is not None else None
+        if scanout is not None:
+            self.press_flip = scanout, scanout.submitted_flips
+        else:
+            # Fbdev gives no completion event. Keep the pixels valid for a
+            # complete sweep of the panel before dispatching another report.
+            self.press_fbdev_until = time.monotonic() + PANEL_PERIOD_S
+
+    def press_frame_pending(self):
+        if MOTION.press_pending:
+            return True
+        if self.press_flip is not None:
+            scanout, flip = self.press_flip
+            if scanout.completed_flips >= flip:
+                self.press_flip = None
+            elif self.display_pipeline.scanout is scanout:
+                return True
+            else:
+                # DisplayPipeline invalidates the screen when KMS falls back.
+                self.press_flip = None
+                MOTION.request_press_frame()
+                return True
+        if self.press_fbdev_until:
+            if time.monotonic() < self.press_fbdev_until:
+                return True
+            self.press_fbdev_until = 0.0
+        return False
+
+    def read_touch(self):
+        self.touch.read()
+        if MOTION.press_pending:
+            # Paint after LVGL has dispatched PRESSED to both the fill and hold
+            # indicator, before timers or any buffered up event can replace it.
+            lv._lvgl.lv_refr_now(self.disp._pointer)
+        if self.rail_target is not None and self.contact is not None and self.contact_released:
+            # LVGL has finished RELEASED and CLICKED. Start navigation before
+            # unrelated timers can enqueue another frame ahead of the slide.
+            self.finish_contact_safe(self.contact_timer)
+
     def touching(self):
         # Keep the dispatch in flight until LVGL delivers the release or the timer observes it.
         return self.finger or self.touch_pressed()
@@ -1717,6 +1772,7 @@ class App:
     def observe_report(self, report):
         if report is None:
             self.rail_press = None
+            cancel_contact_press()
             contact, self.contact = self.contact, None
             if contact is not None and contact.files_view is not None and self.shift_files(contact.files_view, 0):
                 MOTION.request_frame()
@@ -2024,8 +2080,7 @@ class App:
 
     def service_rail_press(self):
         press = getattr(self, 'rail_press', None)
-        if (press is None or press[4] or self.contact_released
-                or not self.touching() or self.pointer.reports.queue):
+        if press is None or press[4] or self.contact_released or not self.touching():
             return
         contact, source, key, pressed_at, phases = press
         if contact is not self.contact or contact.dragged or source is not self.current:
@@ -2033,7 +2088,8 @@ class App:
             return
         rail = self.snapshots
         if (rail is None or (backend := rail.backend) is None or backend.busy
-                or not pressed_at < self.last_flush_at <= backend.last_scanout_at):
+                or not pressed_at < self.last_flush_at <= backend.last_scanout_at
+                or self.idle_input_pending()):
             return
         phases['total'] = 0.0  # Try once, after the pressed fill reaches scanout.
         screen = self.screens.get(key)
@@ -3154,7 +3210,7 @@ class App:
         c.set_height(ch)
         c.set_y((H - ch) // 2)
         c.add_flag(lv.OBJ_FLAG.CLICKABLE)
-        tap(t, self.dismiss_toast)
+        tap(t, self.dismiss_toast, mix(BG, TX, .10))
         return t
 
     def modal_open(self):
@@ -3346,7 +3402,7 @@ class App:
             box(o, 12, (ch - 40) // 2, 40, 40, r=CIRCLE, border=WARN, bw=3)
             title, detail, fg = 'Slot %d' % (i + 1), 'ran out', WARN
         elif present:
-            spool(o, 12, (ch - 40) // 2, 40, gate['c'], surface=S)
+            spool(o, 12, (ch - 40) // 2, 40, gate['c'], surface=S, pressed=S2)
             name = color_name(gate['c']) if not gate.get('color_missing') else 'Unknown'
             # Keep the colour name and a readable label even on narrow tiles.
             title = name if on else gate['mat']
@@ -3834,7 +3890,8 @@ class App:
         tile.name = text(tile, '', 12, 116, 'label', width=192, lines=2)
         tile.name.set_long_mode(lv.LABEL_LONG_MODE.CLIP)
         tile.chip = Region(tile, 16, 80, 192, 24)
-        tap(tile, lambda: self.open_start(tile.file_path) if tile.file_path else None, S2, accept=self.files_tap)
+        tap(tile, lambda: self.open_start(tile.file_path), S2,
+            accept=lambda: tile.file_path and self.files_tap())
         return tile
 
     def refresh_file_tile(self, tile, key, metadata, pixels, gates, mapping):
@@ -4060,7 +4117,7 @@ class App:
         o = box(parent, 3, 3, cw, 64, bg=S, r=R_CARD, outline=severity if bad else None)
         top = (64 - lh('label') - lh('caption')) // 2
         if match == 'different_color' and row['status'] in ('ok', 'shared'):
-            spool(o, 12, (64 - 28) // 2, 28, gate['c'], surface=S)
+            spool(o, 12, (64 - 28) // 2, 28, gate['c'], surface=S, pressed=S2)
             text(o, 'Slot %d · %s %s' % (row['g'] + 1, color_name(gate['c']), gate['mat']),
                  48, top, 'label', width=cw - 88)
             name = color_name(row['color'])
@@ -4071,7 +4128,7 @@ class App:
             c = gate['c'] if show_loaded else row['color']
             material = gate['mat'] if show_loaded else row['want'] or 'Any'
             name = color_name(c) if not (show_loaded and gate.get('color_missing')) else ''
-            spool(o, 16, 16, 32, c if c is not None else SILVER, surface=S)
+            spool(o, 16, 16, 32, c if c is not None else SILVER, surface=S, pressed=S2)
             text(o, material, 60, top, 'label', width=cw - 232)
             text(o, name or 'Unknown', 60, top + lh('label'), 'caption', TX2, width=cw - 232)
             tx = cw - 164
@@ -4136,7 +4193,7 @@ class App:
                 self.close_overlay()
                 self.render_pending = True
 
-        tap(ov, close)                # tap outside closes
+        tap(ov, close, mix(BG, TX, .10))
         MOTION.request_frame()
         return pnl, close
 
@@ -4282,9 +4339,14 @@ class App:
             if not active() and self.current is not view:
                 view.snapshot_revision += 1
 
+        def bind_bay(target, cb):
+            target.set_style_radius(R_CTL, 0)
+            tap(target, cb, TX, press_opa=46)
+
         ace_dir = os.environ.get('KOBRA_ACE_DIR') or os.path.join(HERE, 'assets', 'ace')
         ace = AceWidget(root, 104, 72, ace_dir, safe(lambda slot: select_slot(slot - 1)),
-                        widget_event=widget_event, delete_widgets=delete_widgets, on_present=presented)
+                        widget_event=widget_event, delete_widgets=delete_widgets, on_present=presented,
+                        bind_target=bind_bay)
         view.snapshot_busy = lambda: ace.pending
         rows = []
         for i in range(4):
@@ -5438,18 +5500,22 @@ class App:
                         self.home_scanned_out = False
                 if self.idle_input_ready:
                     self.idle_input_ready = False
-                    self.touch.read()
-                    continue
+                    if not self.press_frame_pending():
+                        self.read_touch()
+                        continue
                 if self._wake_pending or (display is not None and display.service()):
                     continue
-                if self.pointer.reports.queue:
-                    self.touch.read()
+                input_deferred = self.press_frame_pending()
+                if not input_deferred and self.pointer.reports.queue:
+                    self.read_touch()
                     continue
                 drm_fd = display.drm_fd if display is not None else None
                 flip_deadline = display.flip_deadline if display is not None else None
                 if flip_deadline is not None:
                     delay_ms = min(delay_ms, max(0, 1000 * (flip_deadline - time.monotonic())))
-                ready = self.ui_wake.wait(self.pointer.fd, drm_fd, delay_ms)
+                if input_deferred and self.press_fbdev_until:
+                    delay_ms = min(delay_ms, max(0, 1000 * (self.press_fbdev_until - time.monotonic())))
+                ready = self.ui_wake.wait(None if input_deferred else self.pointer.fd, drm_fd, delay_ms)
                 if _stop_requested:
                     break
                 if drm_fd in ready and drm_fd == display.drm_fd:
@@ -5458,7 +5524,7 @@ class App:
                         if self.rail_slide_active():
                             display.service()
                 if self.pointer.fd in ready:
-                    self.touch.read()
+                    self.read_touch()
                 if self.ui_wake.fd in ready:
                     if self.rail_slide_active():
                         events = self.ui_wake.drain()

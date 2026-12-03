@@ -14,6 +14,7 @@ def spring_out(t):
 
 # Motion tokens. Durations are seconds unless marked MS.
 FRAME_MS = 13  # Panel period at 76.22 Hz is 13.12 ms.
+PANEL_PERIOD_S = 1 / 76.22
 TOUCH_MS = 8
 PRESS_OUT = .13, spring_out
 TAB_IN = 0.0
@@ -89,12 +90,17 @@ class Motion:
         self.tracks = {}
         self.bound = set()
         self.waiting_for_paint = False
+        self.press_pending = False
         self.timer = lv.timer_create(self.step, FRAME_MS, None)
         self.timer.pause()
         widget_event(display, self.painted, lv.EVENT_CODE.REFR_READY)
 
     def request_frame(self):
         self.refresh.ready()
+
+    def request_press_frame(self):
+        self.press_pending = True
+        self.request_frame()
 
     def start(self, owner, update, spec, done=None, after_paint=False):
         key = owner._pointer
@@ -112,6 +118,7 @@ class Motion:
             self.request_frame()
 
     def painted(self, _):
+        self.press_pending = False
         if self.waiting_for_paint:
             now = time.monotonic()
             for track in self.tracks.values():

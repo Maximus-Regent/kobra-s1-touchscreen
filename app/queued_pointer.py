@@ -89,6 +89,7 @@ class QueuedPointer:
         self.error = None
         self.on_report = None
         self.reject_press = None
+        self.defer_read = None
         self.physical_down = self.swallow = False
         self.sample = (0, 0, False)
         self.timer_running = False
@@ -100,9 +101,9 @@ class QueuedPointer:
             notify = False
             us = None
             try:
-                # Read one bounded chunk at a time. LVGL's timer mode immediately
-                # calls back for each queued report when continue_reading is set.
-                if not self.reports.queue:
+                # Keep buffered moves and release behind the first visible press.
+                deferred = self.defer_read is not None and self.defer_read()
+                if not deferred and not self.reports.queue:
                     try:
                         raw = os.read(self.fd, INPUT_EVENT.size * 64)
                     except BlockingIOError:
@@ -112,7 +113,7 @@ class QueuedPointer:
                     if raw:
                         self.reports.feed(raw)
                     data.continue_reading = bool(raw)
-                if self.reports.queue:
+                if not deferred and self.reports.queue:
                     sample = self.reports.queue.popleft()
                     if sample is None:
                         # The kernel overflow invalidates the active contact. Reset
@@ -124,7 +125,8 @@ class QueuedPointer:
                         notify = True
                     else:
                         x, y, down, us = sample
-                        if down and not self.physical_down:
+                        was_down = self.physical_down
+                        if down and not was_down:
                             self.swallow = wake_on_press()
                             if self.reject_press is not None:
                                 self.swallow |= self.reject_press(us)
@@ -133,9 +135,9 @@ class QueuedPointer:
                         self.physical_down = down
                         if not down:
                             self.swallow = False
-                        # Finish one contact before dispatching the next one, so a
-                        # release-time navigation can change the next hit target.
-                        data.continue_reading = down
+                        # Yield at both edges. Down must paint before draining more
+                        # reports. Up can change the next contact's hit target.
+                        data.continue_reading = down and was_down
             except OSError as error:
                 self.error = error
                 data.continue_reading = False
