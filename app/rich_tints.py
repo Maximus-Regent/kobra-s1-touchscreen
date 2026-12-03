@@ -7,13 +7,12 @@ import shutil
 import subprocess
 import tempfile
 
-from memory_budget import GROW_KIB, TINT_ABORT_KIB, TINT_CANCEL_KIB, TINT_START_KIB, available_kib
+from memory_budget import GROW_KIB, GROW_MARGIN_KIB, TINT_ABORT_KIB, TINT_CANCEL_KIB, TINT_RESERVE_KIB, available_kib
 
 
 log = logging.getLogger('ui')
 SIGNATURE = re.compile(r'[0-9a-f]{6}\Z')
 WORKER = Path(__file__).with_name('hero_tint_worker')
-RESERVE_AT_START_KIB = TINT_START_KIB - GROW_KIB
 
 
 def loaded_colours(mmu):
@@ -75,7 +74,7 @@ class RichTints:
             elif not hero.worker_stopping:
                 self.defer_until = now + 10
             hero.cache_worker = None
-        if self.ready() or now < self.defer_until or not self.can_grow(RESERVE_AT_START_KIB):
+        if self.ready() or now < self.defer_until or not self.can_grow(TINT_RESERVE_KIB):
             return
         signature = next(item for item in wanted if item not in self.complete)
         try:
@@ -93,12 +92,13 @@ class RichTints:
             cache.mkdir(exist_ok=True)
             with tempfile.TemporaryFile(dir=cache) as plan:
                 worker_plan(hero.assets, plan)
-                if not self.can_grow(RESERVE_AT_START_KIB):
+                if not self.can_grow(TINT_RESERVE_KIB):
                     return
                 hero.cache_worker = subprocess.Popen(
                     worker_command(WORKER, hero.assets, cache, signature, os.getpid()),
                     stdin=plan, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    env={**os.environ, 'KOBRA_TINT_MIN_KIB': str(TINT_ABORT_KIB)})
+                    env={**os.environ, 'KOBRA_TINT_MIN_KIB': str(TINT_ABORT_KIB),
+                         'KOBRA_TINT_GROW_KIB': str(GROW_KIB + GROW_MARGIN_KIB)})
             hero.worker_sig = signature
             hero.worker_stopping = False
         except (ImportError, OSError, ValueError) as error:

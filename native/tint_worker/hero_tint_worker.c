@@ -22,6 +22,7 @@
 
 enum { RUN_MEMORY_KIB = 63 * 1024, MAX_FRAMES = 360 };
 static int run_memory_kib = RUN_MEMORY_KIB;
+static int grow_memory_kib = 0;
 
 struct asset {
     unsigned bytes, x, y, w, h;
@@ -67,8 +68,26 @@ static void check_budget(pid_t parent)
 {
     if (getppid() != parent)
         fail("parent app exited", "");
-    if (available_kib() < run_memory_kib)
+    int floor = grow_memory_kib ? grow_memory_kib : run_memory_kib;
+    if (available_kib() < floor)
         fail("insufficient available memory", "");
+}
+
+static uint8_t *allocate_frame(size_t size, size_t remaining)
+{
+    /* Reserve the unfaulted banks and zlib workspace before each allocation. */
+    if (grow_memory_kib && available_kib() < grow_memory_kib + (int)((remaining + 1023) / 1024))
+        fail("insufficient frame headroom", "");
+    uint8_t *frame = malloc(size);
+    if (!frame)
+        fail("out of memory", "");
+    if (grow_memory_kib) {
+        /* Charge RSS now, so later checks count only the remaining banks. */
+        volatile uint8_t *resident = frame;
+        for (size_t offset = 0; offset < size; offset += 4096)
+            resident[offset] = 0;
+    }
+    return frame;
 }
 
 static unsigned read_u32(void)
@@ -215,14 +234,18 @@ int main(int argc, char **argv)
     unsigned width = number(argv[4], 336), height = number(argv[5], 428), count = number(argv[6], MAX_FRAMES);
     pid_t parent = (pid_t)number(argv[7], INT_MAX);
     const char *adaptive = getenv("KOBRA_TINT_MIN_KIB");
-    if (adaptive && !strcmp(adaptive, "45056"))
+    if (adaptive && !strcmp(adaptive, "45056")) {
         run_memory_kib = 44 * 1024;
+        const char *grow = getenv("KOBRA_TINT_GROW_KIB");
+        if (grow && !strcmp(grow, "50176"))
+            grow_memory_kib = 49 * 1024 + 512; /* Include bounded zlib workspace per frame. */
+    }
     check_budget(parent);
 
     size_t size = width * height * 4, capacity = size + 4096;
-    uint8_t *base = malloc(size), *layer = malloc(size), *encoded = malloc(capacity);
-    if (!base || !layer || !encoded)
-        fail("out of memory", "");
+    uint8_t *base = allocate_frame(size, 2 * size + capacity);
+    uint8_t *layer = allocate_frame(size, size + capacity);
+    uint8_t *encoded = allocate_frame(capacity, capacity);
 
     make_dir(cache);
     char dest[PATH_MAX], path[PATH_MAX], variants[2][PATH_MAX], marker[66];
@@ -269,6 +292,8 @@ int main(int argc, char **argv)
             composite(base, width, &assets[j], layer, colour, bpp);
         }
         uLong length = capacity;
+        if (grow_memory_kib)
+            check_budget(parent);
         if (compress2(encoded, &length, base, size, 3) != Z_OK)
             fail("cannot compress tint frame", path);
         atomic_write(path, encoded, length);

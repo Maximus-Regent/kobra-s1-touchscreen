@@ -3,21 +3,26 @@ import os
 import select
 
 
+GROWTH_READY = b'\x80'
+GROWTH_INVALIDATED = b'\x81'
+MEMORY_CHANGED = b'\x82'
+
+
 class WakePipe:
     def __init__(self):
         self.fd, self.write_fd = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
 
-    def notify(self):
+    def notify(self, event=b'\0'):
         try:
-            os.write(self.write_fd, b'\0')
+            os.write(self.write_fd, event)
         except BlockingIOError:
             pass  # The full pipe already guarantees a wakeup.
 
     def drain(self):
         try:
-            os.read(self.fd, 65536)
+            return os.read(self.fd, 65536)
         except BlockingIOError:
-            pass
+            return b''
 
     def wait(self, pointer_fd, drm_fd, delay_ms):
         fds = [self.fd]

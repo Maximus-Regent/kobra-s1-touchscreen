@@ -19,6 +19,8 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Grow RICH caches from memory events, use releasable pixel mappings, and shed the optional buffers when entering LEAN.
+
 - Update deploy and rollback with sequence journal recovery, two verified backups outside the app list,
   a 20-second same-PID health trial, and shared ACE/MMU idle checks. Allow fully idle terminal print states
   and package instant-navigation libraries when present. Include the owner guide and host rehearsal.
