@@ -32,11 +32,13 @@ COMMON_FIELDS = {'print_stats': ['state', 'filename'], 'webhooks': ['state', 'st
                  'mmu': HOME_FILAMENT_FIELDS}
 TEMPERATURES = {'extruder': ['temperature'], 'heater_bed': ['temperature']}
 SLOTS = HOME_FILAMENT_FIELDS + ['gate_material', 'num_gates']
+PAUSE_STATS = ['state', 'filename', 'message']
 VIEW_FIELDS = {
     'home': {'mmu': SLOTS},
     'files': {'mmu': SLOTS + ['ttg_map']},
     'start': {'mmu': SLOTS + ['ttg_map']},
-    'filament': {'mmu': SLOTS, 'mmu_machine': ['unit_0'], 'extruder': ['temperature', 'target']},
+    'filament': {'print_stats': PAUSE_STATS, 'mmu': SLOTS + ['reason_for_pause'],
+                 'mmu_machine': ['unit_0'], 'extruder': ['temperature', 'target']},
     'settings': {'mmu': SLOTS},
     'controls': {obj: ['temperature', 'target'] for obj in TEMPERATURES},
     'move': {'toolhead': ['homed_axes']},
@@ -107,6 +109,32 @@ def _lower_worker_priority():
 
 class MoonError(Exception):
     pass
+
+
+def paused_runout(status):
+    stats, mmu = status.get('print_stats') or {}, status.get('mmu') or {}
+    if stats.get('state') != 'paused':
+        return False, None
+    reason = (mmu.get('reason_for_pause') or '').strip() or (stats.get('message') or '').strip()
+    if not re.search(r'\b(?:run[ -]?out|ran out|out of filament|filament depleted)\b', reason, re.I):
+        return False, None
+    named = re.search(r'\bslot\s+(\d+)\b', reason, re.I)
+    slot = int(named[1]) - 1 if named else mmu.get('gate')
+    return True, slot if isinstance(slot, int) and 0 <= slot < 4 else None
+
+
+def filament_allowed(status, gate):
+    state = (status.get('print_stats') or {}).get('state')
+    if state != 'paused':
+        return state in ('standby', 'complete', 'cancelled', 'error')
+    _, slot = paused_runout(status)
+    if slot is None:
+        return False
+    mmu = status.get('mmu') or {}
+    if gate is None:
+        return mmu.get('gate') == slot
+    slots = mmu.get('gate_status') or ()
+    return gate == slot and slot < len(slots) and slots[slot] not in (0, None, -1)
 
 
 def _req(path, method='GET', params=None, timeout=6):
@@ -855,9 +883,13 @@ class Moon:
         if cur[:len(want)] != want:
             raise MoonError('the ACE didn\'t take the slot choice, so the print wasn\'t started')
 
-    def _filament(self, gate, cool):
+    def _filament(self, gate, cool, recovering=False):
         """MMU_LOAD / MMU_UNLOAD heat the nozzle themselves and report success even when they fail,
         so check the result from the ACE state, and cool the nozzle afterwards if it was off."""
+        status = self._query({'print_stats': PAUSE_STATS, 'mmu': ['gate', 'gate_status', 'reason_for_pause']})
+        if (not filament_allowed(status, gate) or
+                recovering != (status['print_stats']['state'] == 'paused')):
+            raise MoonError('Filament controls are locked for this print state')
         try:
             self._gcode(('MMU_LOAD GATE=%d' % gate) if gate is not None else 'MMU_UNLOAD', timeout=420)
         finally:
@@ -894,7 +926,7 @@ class Moon:
                     # Rinkhals hands the start to the firmware over MQTT and waits up to 30 s for the verdict
                     _req('/printer/print/start', 'POST', {'filename': kw['filename']}, timeout=75)
                 elif kind == 'filament':
-                    self._filament(kw.get('gate'), kw.get('cool'))
+                    self._filament(kw.get('gate'), kw.get('cool'), kw.get('recovering', False))
                 elif kind == 'versions':
                     self._read_versions()
                 elif kind == 'dryer':

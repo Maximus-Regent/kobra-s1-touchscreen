@@ -8,6 +8,8 @@ Every PR updates the `Unreleased` section.
 
 ### Fixed
 
+- Fix runout recovery, colour-aware Matches, offline messages, error mapping, and the Settings network view.
+
 - Update to the frozen `L17.1-touch-grab` layer. The app logs its PID after successfully grabbing the
   touchscreen, supplying the marker that `deploy.sh` requires for staging and the health check.
 
