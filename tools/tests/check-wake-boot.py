@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Exercise warm start and dim/wake using the host LVGL and simulated KMS."""
+"""Exercise warm start and dim/wake using the host LVGL and simulated KMS.
+
+Use an app copy on WSL's Linux filesystem with --app. Slow reads from /mnt/c
+can stall the host loop long enough to skip the timed ramp's intermediate levels.
+"""
 
 import argparse
 import os
 from pathlib import Path
 import runpy
+from select import select
 import subprocess
 import sys
 import tempfile
@@ -17,11 +22,11 @@ READY = FIXTURE['READY']
 CASES = ('warm', 'touch', 'done', 'error', 'runout', 'fallback')
 
 
-def until(condition, lv, timeout=2):
+def until(condition, step, timeout=2):
     deadline = time.monotonic() + timeout
     while not condition():
         assert time.monotonic() < deadline, 'timed out'
-        lv.timer_handler()
+        step()
         time.sleep(.002)
 
 
@@ -76,6 +81,15 @@ def run(base, case, work, status_delay):
     assert brightness[-1][0] == 255
     app.tick()
 
+    def input_queued():
+        return app.pointer.reports.queue or select([rx], [], [], 0)[0]
+
+    def input_step():
+        lv.timer_handler()
+        app.display_pipeline.present(wait_all=True)
+        if not app.press_frame_pending() and input_queued():
+            app.read_touch()
+
     def input_report(down, tracking, timestamp=None):
         us = time.monotonic_ns() // 1000 if timestamp is None else timestamp
         sec, micros = divmod(us, 1_000_000)
@@ -85,10 +99,10 @@ def run(base, case, work, status_delay):
         events += [(1, 0x14a, int(down)), (0, 0, 0)]
         packet = b''.join(INPUT_EVENT.pack(sec, micros, *event) for event in events)
         assert os.write(tx, packet) == len(packet)
-        app.touch.read()
+        until(lambda: not input_queued() and not app.press_frame_pending(), input_step)
 
     if case == 'warm':
-        until(lambda: app.moon.state.get('online'), lv)
+        until(lambda: app.moon.state.get('online'), input_step)
         if hasattr(app, 'service_display_wake'):
             app.update_priority()
             assert app.ui_priority.mode == 'idle' and app.ui_priority.level == 0
@@ -117,7 +131,7 @@ def run(base, case, work, status_delay):
         app.last_touch -= main.DIM_AFTER
         app.tick()
         assert app.dimmed
-        until(lambda: brightness and brightness[-1][0] == main.DIM_LEVEL, lv)
+        until(lambda: brightness and brightness[-1][0] == main.DIM_LEVEL, input_step)
         down_levels = [level for level, _ in brightness]
         assert down_levels == sorted(set(down_levels), reverse=True)
         if case == 'fallback':
@@ -129,8 +143,8 @@ def run(base, case, work, status_delay):
         brightness.clear()
         original, presented = app.present_current_frame, []
 
-        def present():
-            outcome = original()
+        def present(**kwargs):
+            outcome = original(**kwargs)
             presented.append((app.view[0], app.display_pipeline.drm_fd))
             return outcome
 
@@ -153,29 +167,43 @@ def run(base, case, work, status_delay):
             app.service_display_wake()
             assert cancelled and app._wake_pending and not presented and not brightness
             app.snapshots = None
-        app.service_display_wake()
+        def wake_step():
+            app.display_pipeline.present(wait_all=True)
+            app.service_display_wake()
+
+        until(lambda: not app._wake_pending, wake_step)
         assert not app._wake_pending and presented
         expected = {'done': 'done', 'error': 'error', 'runout': 'print'}.get(case, 'browse')
         assert presented[0][0] == expected, presented
 
         if case in ('touch', 'fallback'):
-            app.touch.read()    # Continued LVGL read while the original contact is held.
             input_report(False, 1)
             input_report(True, 2, queued_before_frame)
             input_report(False, 2)
             assert app.view == main.BROWSE_VIEWS['home'], 'wake or pre-frame contact activated a button'
             input_report(True, 3)
             assert app.touch_pressed(), 'fresh press was blocked during the light ramp'
-            until(lambda: brightness and brightness[-1][0] == 255, lv)
+            until(lambda: brightness and brightness[-1][0] == 255, input_step)
             input_report(False, 3)
             assert app.view == main.BROWSE_VIEWS['filament'], 'first fresh contact missed'
 
-        until(lambda: brightness and brightness[-1][0] == 255, lv)
+        until(lambda: brightness and brightness[-1][0] == 255, input_step)
         up_levels = [level for level, _ in brightness]
         assert up_levels == sorted(set(up_levels))
         assert (len(up_levels) >= 4 if case != 'fallback' else up_levels == [255]), up_levels
         assert all(main.DIM_LEVEL <= level <= 255 for level in down_levels + up_levels)
         print(f'{case}: dim {down_levels}; wake {up_levels}', flush=True)
+        if case == 'touch':
+            app.dim()
+            until(lambda: brightness[-1][0] == main.DIM_LEVEL, input_step)
+            before = len(presented)
+            app.wake()
+            app.snapshots = SimpleNamespace(transition=object(), cancel=lambda: None)
+            app.wake_deadline = time.monotonic() - 1
+            app.service_display_wake()
+            assert not app._wake_pending and len(presented) == before
+            app.snapshots = None
+            until(lambda: brightness[-1][0] == 255, input_step)
 
     app.display_pipeline.close()
     app.pointer.close()

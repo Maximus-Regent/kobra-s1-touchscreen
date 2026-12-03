@@ -66,7 +66,7 @@ from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDT
 from ui_motion import (Motion, LinearFill, ScrollSurface, FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
                        PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK,
-                       BrightnessRamp, BACKLIGHT_DIM_S, BACKLIGHT_WAKE_S)
+                       BrightnessRamp, BACKLIGHT_DIM_S, BACKLIGHT_WAKE_S, WAKE_FRAME_TIMEOUT_S)
 from ui_type import GlyphWarmup, create_font
 from touch_gesture import Contact
 if PROFILE_STARTUP:
@@ -1379,6 +1379,8 @@ class App:
         if self.ui_priority.enabled and self.ui_priority.boost_enabled:
             widget_event(self.disp, lambda _: self.ui_priority.extend(), lv.EVENT_CODE.RENDER_READY)
         self._wake_pending = False
+        self.wake_deadline = 0.
+        self.wake_paint = None
         self.press_flip = None
         self.press_fbdev_until = 0.0
         # Record scanout before Motion clears its press flag on REFR_READY.
@@ -1687,7 +1689,7 @@ class App:
         return self.snapshots is not None and self.snapshots.reject_press(timestamp_us)
 
     def guard(self, for_press=False):
-        if self.dimmed or self._wake_pending:
+        if self.dimmed or getattr(self, '_wake_pending', False):
             return True
         if not self.moon.state.get('online') and self.view != VIEWS['offline']:
             return True
@@ -2028,9 +2030,11 @@ class App:
         self._wake_pending = True
         self.dimmed = False
         self.last_touch = time.monotonic()
+        self.wake_deadline = self.last_touch + WAKE_FRAME_TIMEOUT_S
+        self.wake_paint = None
         self.request_update()
 
-    def present_current_frame(self):
+    def present_current_frame(self, *, wait=True):
         display = self.display_pipeline
         if display is not None:
             display.service()
@@ -2038,7 +2042,8 @@ class App:
         lv.refr_now(self.disp)
         if display is None:
             return False
-        display.present(wait_all=True)
+        if wait:
+            display.present(wait_all=True)
         if kms and display.drm_fd is None:
             # A failed flip switches the display to fbdev and requests a redraw.
             display.service()
@@ -2051,21 +2056,33 @@ class App:
         self.request_update()
 
     def service_display_wake(self):
-        if self.snapshots is not None and self.snapshots.transition is not None:
+        transitioning = self.snapshots is not None and self.snapshots.transition is not None
+        if transitioning:
             self.snapshots.cancel()
-            return
-        # Resolve queued printer state, including an attention overlay, while
-        # the old frame is still dim. Keep speculative work blocked until paint.
-        self.update_due(self.update_timer)
-        if not self.present_current_frame():
-            # A complete fbdev write has no flip event. Allow the panel to scan it.
-            time.sleep((FRAME_MS + 1) / 1000)
+        expired = time.monotonic() >= self.wake_deadline
+        if not expired:
+            display = self.display_pipeline
+            scanout = display.scanout if display is not None else None
+            if transitioning or (scanout is not None and scanout.busy):
+                return
+            if self.wake_paint is None or self.wake_paint[0] is not scanout:
+                # Resolve printer attention while the old frame is still dim.
+                safe(self.update_due)(self.update_timer)
+                kms = self.present_current_frame(wait=False)
+                scanout = display.scanout if display is not None else None
+                self.wake_paint = scanout, 0. if kms else time.monotonic() + PANEL_PERIOD_S
+            if (scanout is not None and scanout.busy) or time.monotonic() < self.wake_paint[1]:
+                return
+        else:
+            log.warning('Wake frame deadline expired; restoring brightness on the current scanout')
         available_ns = time.monotonic_ns()
         self.wake_ready_us = available_ns // 1000
         self._wake_pending = False
+        self.wake_paint = None
         if self.wake_trace is not None:
             source, started_ns = self.wake_trace
-            log.info('[wake] %s first interactive frame %.1fms', source, (available_ns - started_ns) / 1e6)
+            event = 'frame deadline expired' if expired else 'first interactive frame'
+            log.info('[wake] %s %s %.1fms', source, event, (available_ns - started_ns) / 1e6)
         self.brightness.fade_to(255, BACKLIGHT_WAKE_S)
         if self.memory_budget is not None:
             self.schedule_growth()
@@ -5699,6 +5716,9 @@ class App:
                 startup_event('input dispatch ready')
             # The Rinkhals fbdev driver installs LVGL's monotonic clock.
             while not _stop_requested:
+                wake_was_pending = self._wake_pending
+                if wake_was_pending and time.monotonic() >= self.wake_deadline:
+                    self.service_display_wake()
                 self.ui_priority.service()
                 if display is not None:
                     if self.rail_slide_active():
@@ -5760,7 +5780,7 @@ class App:
                     if not self.press_frame_pending():
                         self.read_touch()
                         continue
-                if (self._wake_pending and (self.snapshots is None or self.snapshots.transition is None)
+                if (self._wake_pending and not wake_was_pending
                         or (display is not None and display.service())):
                     continue
                 input_deferred = self.press_frame_pending()
@@ -5771,6 +5791,11 @@ class App:
                 flip_deadline = display.flip_deadline if display is not None else None
                 if flip_deadline is not None:
                     delay_ms = min(delay_ms, max(0, 1000 * (flip_deadline - time.monotonic())))
+                if self._wake_pending:
+                    wake_at = self.wake_deadline
+                    if self.wake_paint is not None and self.wake_paint[1]:
+                        wake_at = min(wake_at, self.wake_paint[1])
+                    delay_ms = min(delay_ms, max(0, 1000 * (wake_at - time.monotonic())))
                 if input_deferred and self.press_fbdev_until:
                     delay_ms = min(delay_ms, max(0, 1000 * (self.press_fbdev_until - time.monotonic())))
                 ready = self.ui_wake.wait(None if input_deferred else self.pointer.fd, drm_fd, delay_ms)
