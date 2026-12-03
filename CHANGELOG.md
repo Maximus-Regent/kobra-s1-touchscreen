@@ -8,6 +8,11 @@ Every PR updates the `Unreleased` section.
 
 ### Fixed
 
+- Ship the pinned ARM `fx_snapshot.so` (`b0cab191175b…`) in the app, with its LVGL source and build script.
+  Stock LVGL lacks `lv_snapshot_take_to_draw_buf`, so without it the app fell back to normal rail navigation,
+  with no slides or fades. Panel runs had staged the library separately. The deploy packager now requires
+  the pinned binary, and the health trial rolls back a build that logs `Using normal rail navigation`.
+
 - Fix the walkthrough-2 findings:
   - Home shows a status word beside the dot, even when the model faces away. Heating shows the current and
     target temperatures. The loaded spool is named by colour and "Loaded", and a runout slot gets an amber ring.

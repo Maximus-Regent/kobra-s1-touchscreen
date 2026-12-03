@@ -24,7 +24,7 @@ test -n "$run" && printf 'Run folder: %s\n' "$run" || echo 'Deploy did not start
 test -n "$run" && ssh "$P" "cat '$run/run.log'; if [ -f '$run/result.json' ]; then cat '$run/result.json'; fi"
 ~~~
 
-Repeat the check while the result is pending. The trial continues if SSH disconnects. Success shows `Healthy main.py PID … (Home, touch grabbed, KMS; 20s stable)`, `Deploy complete. Active build …`, and `{"status": "ok"}`. `Automatic rollback verified` followed by a failed result means the previous app restarted.
+Repeat the check while the result is pending. The trial continues if SSH disconnects. Success shows `Healthy main.py PID … (Home, touch grabbed, KMS; 20s stable)`, `Deploy complete. Active build …`, and `{"status": "ok"}`. A fresh `Using normal rail navigation` line fails the trial and triggers automatic rollback. `Automatic rollback verified` followed by a failed result means the previous app restarted.
 
 **Optional owner-attended cold-boot check.** Once the trial passes, stay at the printer, confirm it is still idle, and restart it normally. This is the first test of cold startup and the boot animation. Watch the startup animation, wait for Home, and confirm touch works on a read-only screen such as Settings. Once SSH reconnects, check the current boot's app logs.
 
@@ -79,7 +79,7 @@ If SSH is unreachable, wait until the printer is idle and boot with an empty `.d
 
 ## Package and backup details
 
-Build from the integrated app with the ARM transition library, tint worker and PID-tagged touch-grab marker. The instant-navigation libraries are optional. When bundled, the archive verifies their checksums. Use CPython 3.11 with SSL and CFFI.
+Build from the integrated app with the ARM transition library, tint worker and PID-tagged touch-grab marker. The app root must hold the [pinned ARM `fx_snapshot.so`](../native/fx_snapshot/README.md). The packager rejects a missing file or any SHA-256 other than `b0cab191175b3bdb39dfaafbcb27fb680cf95830a22f84d0b856883d3922a76d`. Stock LVGL relies on this companion for snapshot capture. The legacy `libinstant_fx.so` composer remains optional and is checksummed when bundled. Use CPython 3.11 with SSL and CFFI.
 
 ~~~sh
 export KOBRA_PYTHON311=/path/to/python3.11
