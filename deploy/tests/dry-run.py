@@ -101,6 +101,8 @@ if __name__ == '__main__':
                       'Traceback (most recent call last):\\n'
                       '  File "/fixture/main.py", line 51, in refresh\\n'
                       'OSError: thumbnail unavailable\\n')
+        if fault == 'rail-fallback':
+            log.write('Using normal rail navigation: fx_snapshot.so missing\\n')
         if fault != 'no-ready':
             screen = 'files' if fault == 'wrong-screen' else 'home'
             log.write(f'first LVGL frame rendered: {screen}\\n')
@@ -196,8 +198,10 @@ def make_new(root):
     header = bytearray(52)
     header[:7] = b'\x7fELF\x01\x01\x01'
     header[16:20] = b'\x03\x00\x28\x00'
-    for binary in ('ui_transition.so', 'fx_snapshot.so', 'libinstant_fx.so', 'hero_tint_worker'):
+    for binary in ('ui_transition.so', 'libinstant_fx.so', 'hero_tint_worker'):
         (root / binary).write_bytes(header)
+    snapshot = DEPLOY.parent / 'app/fx_snapshot.so'
+    shutil.copyfile(os.environ.get('KOBRA_FX_SNAPSHOT', snapshot), root / snapshot.name)
     for host_only in ('check-fail.py', 'tests/test_fail.py', 'fixtures/fail.py', 'pack_turntable.py',
                       'artifacts/tuned/lvgl/__init__.py'):
         path = root / host_only
@@ -277,8 +281,7 @@ def rehearsal(parent):
         assert int.from_bytes(data[8:12], 'little') == int(source.stat().st_mtime)
     print('PASS package manifest, modes, exclusions and 3.11 bytecode', flush=True)
 
-    optional = ('fx_snapshot.so', 'libinstant_fx.so')
-    for name in optional:
+    for name in ('fx_snapshot.so', 'libinstant_fx.so'):
         assert expected_new[name][1] == digest(src / name) == digest(dest / name)
         tampered = parent / f'tampered-{name}.tar'
         shutil.copyfile(package, tampered)
@@ -295,22 +298,27 @@ def rehearsal(parent):
             assert name in str(error) and 'Inventory mismatch' in str(error)
         else:
             raise AssertionError(f'Archive accepted corrupt {name}')
-    print('PASS both optional instant-navigation binaries are checksummed when present', flush=True)
+    print('PASS snapshot and legacy composer archive checksums', flush=True)
 
     absent = parent / 'absent-src'
     shutil.copytree(src, absent)
-    for name in optional:
-        (absent / name).unlink()
+    (absent / 'libinstant_fx.so').unlink()
     absent_out = parent / 'absent-pkg'
     result = call('build-package.sh', absent, '--output-dir', absent_out)
     absent_tar, = absent_out.glob('*.tar')
     absent_dest = parent / 'absent-extract'
     absent_dest.mkdir()
     absent_entries = extract(absent_tar, absent_dest)
-    for name in optional:
-        assert name not in absent_entries and f'optional {name} is absent' in result.stdout
-    assert 'ui_transition.so' in absent_entries
-    print('PASS both optional instant-navigation binaries may be absent', flush=True)
+    assert 'libinstant_fx.so' not in absent_entries and 'optional libinstant_fx.so is absent' in result.stdout
+    assert {'ui_transition.so', 'fx_snapshot.so'} <= absent_entries.keys()
+    wrong = absent / 'fx_snapshot.so'
+    wrong.unlink()
+    for diagnostic in ('missing: fx_snapshot.so', 'Wrong fx_snapshot.so SHA-256'):
+        result = call('build-package.sh', absent, '--output-dir', absent_out, ok=False)
+        assert result.returncode and diagnostic in result.stderr, result
+        assert list(absent_out.glob('*.tar')) == [absent_tar]
+        wrong.write_bytes(b'wrong')
+    print('PASS missing or wrong ARM snapshot is rejected; legacy composer is optional', flush=True)
 
     # A lazy dependency caught by the app would escape a plain top-level import.
     (src / 'moon.py').write_text('def lazy():\n    import missing_kobra_dependency\n')
@@ -321,6 +329,8 @@ def rehearsal(parent):
 
     with fixture(parent, 'success') as (root, live, env, _):
         expected_old = inventory(live)
+        with (root / 'tmp/kobra-ui.log').open('a') as old_log:
+            old_log.write('Using normal rail navigation: stale warning from previous build\n')
         expected_new['.enabled'] = expected_old['.enabled']
         installed = call('deploy.sh', package, env=env)
         assert 'Healthy main.py' in installed.stdout
@@ -402,11 +412,14 @@ def rehearsal(parent):
             print(f'PASS SIGKILL after {step}: complete {"new" if after_exchange else "old"} live tree',
                   flush=True)
 
-    for fault in ('traceback', 'no-ready', 'no-kms', 'low-memory', 'wrong-screen', 'no-grab', 'wrong-grab-pid'):
+    for fault in ('traceback', 'no-ready', 'no-kms', 'low-memory', 'wrong-screen', 'no-grab', 'wrong-grab-pid',
+                  'rail-fallback'):
         with fixture(parent, 'health-' + fault) as (root, live, env, _):
             expected_old = inventory(live)
             result = call('deploy.sh', package, env={**env, 'KOBRA_FIXTURE_HEALTH': fault}, ok=False)
             assert result.returncode == 1 and 'Automatic rollback verified' in result.stdout, result
+            if fault == 'rail-fallback':
+                assert 'snapshot navigation unavailable' in result.stderr, result
             verify_live(live, expected_old)
             assert not (root / 'tmp/panel.lock').exists()
             print(f'PASS fresh health rejection: {fault}', flush=True)

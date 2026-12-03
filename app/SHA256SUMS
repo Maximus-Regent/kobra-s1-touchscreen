@@ -51,6 +51,7 @@ e6756ad5690b77606aa62249a7b420d9902d45cae4b0048a24911fd4324b0a22  ./fonts/Inter-
 97ad806f526e41546d46365bb3a393145f75b7b1568913db74549ad8b8dba872  ./fonts/Inter-Medium.ttf
 78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3  ./fonts/Inter-SemiBold.ttf
 262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a  ./fonts/OFL-LICENSE.txt
+b0cab191175b3bdb39dfaafbcb27fb680cf95830a22f84d0b856883d3922a76d  ./fx_snapshot.so
 751a4b4f7c5209e94af5eac0f871bf38aaaf9182feaea909e36d6c355b51d7f1  ./heap_trim.py
 e8209a43fc10967155929be5d85fe65fd0ff4aa4944cc4e1e33ce1e281b81e2b  ./hero/kobra_printer/display/light_off_gain_f000.a8.z
 6197ed7e4169bb2a5ac4ae98119d35db000b0cdc2c06c67c6845456899069121  ./hero/kobra_printer/display/light_off_gain_f001.a8.z

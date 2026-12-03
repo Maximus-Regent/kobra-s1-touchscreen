@@ -35,7 +35,10 @@ bits on `boot-player` and `hero_tint_worker`, checks the ARM ELF headers of the 
 CPython 3.11 bytecode and import-checks the exact extracted payload. The output is
 `dist/kobra-ui-<stamp>.tar` with an adjacent `.sha256`.
 
-`fx_snapshot.so` and `libinstant_fx.so` are optional. When present, the builder includes and verifies them.
+`fx_snapshot.so` is required at the app root and must match the pinned SHA-256 `b0cab191175b…` (see
+[`native/fx_snapshot/`](../native/fx_snapshot/README.md)). Without it, stock LVGL can't take snapshots and the app
+falls back to normal rail navigation, with no slides or fades. `libinstant_fx.so` is optional. When present, the
+builder includes and verifies it.
 
 The stock Rinkhals LVGL is the default and recommended choice. To opt into a tuned LVGL build, stage
 `artifacts/tuned/lvgl/` in the app tree and pass `--with-tuned-lvgl --host-lvgl-so <host .so>`.
@@ -65,7 +68,8 @@ these steps:
    trees together on ext4, so the live path always holds a complete tree.
 5. **Health trial.** This is a warm start. The same deployed `main.py` PID must stay healthy for at least 20 s,
    with Home drawn, a touch-grab marker for that PID, KMS active, and median `MemAvailable` above 60 MiB. The
-   trial rejects startup crashes. `--health-seconds 30` extends the window. A failure restores and verifies
+   trial rejects startup crashes and a fresh `Using normal rail navigation` log line, which means snapshot
+   navigation is unavailable. `--health-seconds 30` extends the window. A failure restores and verifies
    the previous build automatically.
 
 Check the result. Repeat while it's pending:

@@ -106,7 +106,7 @@ input path, PrintMode, memory policy, thumbnails and the boot player.
 | SoC | Rockchip RV1106: one Cortex-A7 core with NEON, ~218 MB RAM, no GPU |
 | Panel | 800×480, mounted rotated 180°, capacitive touch on `/dev/input/event0` |
 | Base | [Rinkhals](https://github.com/rinkhals-community/Rinkhals) `20261123_01_test`, Klipper (`gklib`), [Moonraker](https://github.com/Arksine/moonraker) |
-| UI | Python 3.11 and the Rinkhals [LVGL 9](https://github.com/lvgl/lvgl) binding, plus five small native helpers in C |
+| UI | Python 3.11 and the Rinkhals [LVGL 9](https://github.com/lvgl/lvgl) binding, plus six small native helpers in C |
 | 3D | Blender 5.3 Cycles, procedural scene built from code ([model3d/](model3d/)) |
 
 ## Repository layout
@@ -114,7 +114,7 @@ input path, PrintMode, memory policy, thumbnails and the boot player.
 | Path | Contents |
 |---|---|
 | [`app/`](app/) | The deployable Rinkhals app (`90-kobra-ui`): Python sources, supervisor, fonts, render packs, ARM binaries |
-| [`native/`](native/) | C sources and build scripts for `ui_transition.so`, `snapshot_repair.so`, `libhero_display.so`, `hero_tint_worker` and `boot-player` |
+| [`native/`](native/) | C sources and build scripts for `ui_transition.so`, `snapshot_repair.so`, `fx_snapshot.so`, `libhero_display.so`, `hero_tint_worker` and `boot-player` |
 | [`deploy/`](deploy/) | Packaging, atomic deploy and rollback tooling (release candidate) |
 | [`tools/`](tools/) | Fake-Moonraker test harness, touch injector, icon pipeline, asset packers |
 | [`model3d/`](model3d/) | Procedural Blender scene and render scripts for the hero and ACE assets |

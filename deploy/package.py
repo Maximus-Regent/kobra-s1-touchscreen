@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tree import MAGIC, MANIFEST, digest, extract, inventory, require
 
 TUNED = Path('artifacts/tuned')
-OPTIONAL_NATIVES = ('fx_snapshot.so', 'libinstant_fx.so')
+FX_SNAPSHOT_SHA256 = 'b0cab191175b3bdb39dfaafbcb27fb680cf95830a22f84d0b856883d3922a76d'
 EXECUTABLES = {'boot-player', 'hero_tint_worker'}
 HOST_FILES = {'pack_turntable.py', 'setup.py', 'conftest.py', 'SHA256SUMS'}
 HOST_DIRS = {'__pycache__', 'cache', 'check', 'checks', 'test', 'tests', 'fixtures', 'testdata'}
@@ -64,6 +64,13 @@ def check_arm(path, executable):
             f'Expected a 32-bit little-endian ARM ELF: {path}')
 
 
+def check_snapshot(root):
+    path = root / 'fx_snapshot.so'
+    require(path.is_file() and not path.is_symlink(), 'Required package file missing: fx_snapshot.so')
+    require(digest(path) == FX_SNAPSHOT_SHA256,
+            f'Wrong fx_snapshot.so SHA-256; expected {FX_SNAPSHOT_SHA256}')
+
+
 def check_payload(root, tuned):
     for name in ('main.py', 'moon.py', 'app.sh', 'app.json', 'kobra-ui.sh',
                  'hero_tint_worker', 'kms_display.py', 'hero/kobra_printer/manifest.json',
@@ -73,11 +80,13 @@ def check_payload(root, tuned):
                 f'Required package file missing or empty: {name}')
     required = list(root.rglob('ui_transition.so'))
     require(len(required) == 1, f'Expected one bundled ui_transition.so, got {len(required)}')
-    for name in OPTIONAL_NATIVES:
-        matches = list(root.rglob(name))
-        require(len(matches) <= 1, f'Expected at most one bundled {name}, got {len(matches)}')
-        if not matches:
-            print(f'Note: optional {name} is absent; instant navigation uses its fallback.', flush=True)
+    check_snapshot(root)
+    require(list(root.rglob('fx_snapshot.so')) == [root / 'fx_snapshot.so'],
+            'Expected exactly one fx_snapshot.so at the app root')
+    legacy = list(root.rglob('libinstant_fx.so'))
+    require(len(legacy) <= 1, f'Expected at most one bundled libinstant_fx.so, got {len(legacy)}')
+    if not legacy:
+        print('Note: optional libinstant_fx.so is absent; the legacy composer is unavailable.', flush=True)
     for path in root.rglob('*.so'):
         check_arm(path, executable=False)
     for name in EXECUTABLES:

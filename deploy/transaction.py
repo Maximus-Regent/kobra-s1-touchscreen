@@ -23,6 +23,7 @@ APP_PATH = 'useremain/home/rinkhals/apps'
 EXCHANGE, NOREPLACE = 2, 1
 HOME = re.compile(rb'(?:first LVGL frame rendered: home|home rendered)\r?$', re.MULTILINE)
 KMS = b'Using KMS page flips'
+RAIL_FALLBACK = b'Using normal rail navigation'
 MEMORY_KIB = 60 * 1024
 LOGS = ('kobra-ui.log', 'kobra-ui.out')
 
@@ -428,6 +429,7 @@ class Deployment:
 
     def start_and_health(self, *, allow_legacy, checkpoint=False, adopt=False):
         legacy = allow_legacy and not (self.live / 'kms_display.py').exists()
+        expect_snapshots = not allow_legacy or (self.live / 'fx_snapshot.so').is_file()
         readiness_deadline = time.monotonic() + (2 if self.fake else 60 if legacy else 30)
         logs = Logs(self.tmp)
         if adopt:
@@ -453,6 +455,8 @@ class Deployment:
                 # Discard previous startups recorded ahead of this PID's grab.
                 proof = adoption_proof.search(data)
                 data = data[proof.start():] if proof else b''
+            require(not expect_snapshots or RAIL_FALLBACK not in data,
+                    'Startup logged "Using normal rail navigation"; snapshot navigation unavailable')
             require(not (TOP_LEVEL_TRACEBACK.search(data) or any(token in data for token in FATAL_LOGS)),
                     'Startup logs reported an unhandled error or restart')
             mains, supervisors = self.processes()
