@@ -91,7 +91,9 @@ minimal-alpha patch, so every filament colour, including black and white, stays 
 
 The base frames render the display off. On the 36 frames where it faces the camera, the pack carries a per-frame
 gain and uv layer, and `libhero_display.so` composites a 200×120 status face onto it: Ready, Printing, Paused,
-Heating, Error, Runout or Offline. When the screen faces away, Home shows a compact status in the top bar instead.
+Heating, Error, Runout or Offline. The face becomes visible again when the model returns to its front pose.
+Home's active job card and filament runout ring still show job and slot details while the model faces away.
+The Print, error and offline screens show their own status and recovery information.
 During a print only the display tile is re-composited. The angle, lamp pose and base frames stay fixed.
 
 ![Status faces on the hero's screen](media/renders/status-faces-r41-states.jpg)
