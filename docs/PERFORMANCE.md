@@ -50,18 +50,18 @@ separate post-reboot run, listed here for context only.
 ## Transitions (FX60)
 
 The NEON compositor renders into KMS pages at the panel cadence (76.22 Hz). These are 20 trials per arm with the
-camera on.
+camera on. They predate the seven-slot rail slide and the native fade loop.
 
 | Transition | Release → first flip (median / p95) | Cached endpoints → flip | Median FPS | Missed vblanks |
 |---|---:|---:|---:|---:|
 | Slide, pipelined (before) | 57.5 / 124.1 ms | n/a | 74.5 | 96 |
-| **Slide, primed (shipping)** | **29.4 / 63.7 ms** | 23.3 / 33.4 ms | **71.2** | 74 |
+| **Slide, primed** | **29.4 / 63.7 ms** | 23.3 / 33.4 ms | **71.2** | 74 |
 | Fade, pipelined (before) | 57.3 / 101.4 ms | n/a | 76.2 | 41 |
-| **Fade, primed (shipping)** | **30.4 / 57.4 ms** | 24.1 / 49.2 ms | **66.7** | 67 |
+| **Fade, primed** | **30.4 / 57.4 ms** | 24.1 / 49.2 ms | **66.7** | 67 |
 
 Priming halves the time to first motion. The goal of zero dropped vblanks at 76.22 Hz isn't met yet. Standalone
 VOP pan and RGA experiments reached a 76.22 FPS median but dropped frames under load, so the NEON path ships.
-`KOBRA_FADE=cut` swaps fades for cuts.
+`KOBRA_FADE=cut` swaps fades for cuts. `KOBRA_NATIVE_RAIL=0` uses the Python flip loop for both effects.
 
 ## Memory
 
@@ -98,3 +98,6 @@ first Home frame matched the player's last frame on all 384,000 pixels. Physical
 - For interactive measurements, run the app against the fake Moonraker ([tools/fakemoon](../tools/fakemoon/))
   and inject touches with `ktouch.py`. Measure idle CPU over 60 s windows using only the app's own PIDs and TIDs.
   Keep `MemAvailable` above 60 MiB throughout.
+- For a separate diagnostic arm, set `KOBRA_RAIL_SCHED_TRACE=1`. Each transition records DRM sequence and
+  timestamps, CPU and wall time for frame composition, and the available UI scheduler counters. Match slots
+  to DRM sequences to distinguish skipped animation positions from missed physical vblanks.

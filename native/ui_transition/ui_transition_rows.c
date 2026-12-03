@@ -15,29 +15,51 @@
 enum { HEIGHT = 480, STRIDE = 800 * 4 };
 
 /* Row kernels from the fx60-neon benchmark. */
+#ifdef __ARM_NEON
+static void copy_tail(uint8_t *dst, const uint8_t *src, size_t size)
+{
+    for (; size >= 16; dst += 16, src += 16, size -= 16)
+        vst1q_u8(dst, vld1q_u8(src));
+    if (size >= 8) {
+        vst1_u8(dst, vld1_u8(src));
+        dst += 8;
+        src += 8;
+        size -= 8;
+    }
+    if (size)
+        memcpy(dst, src, size);
+}
+#endif
+
 static void copy_span(uint8_t *dst, const uint8_t *src, size_t size)
 {
 #ifdef __ARM_NEON
     if (size >= 128) {
         size_t lead = (-(uintptr_t)dst) & 63;
-        if (lead) {
-            memcpy(dst, src, lead);
-            dst += lead;
-            src += lead;
-            size -= lead;
-        }
-        for (; size >= 64; dst += 64, src += 64, size -= 64) {
+        copy_tail(dst, src, lead);
+        dst += lead;
+        src += lead;
+        size -= lead;
+        for (; size >= 64; size -= 64) {
             if (size >= 320)
                 __builtin_prefetch(src + 256);
-            vst1q_u8(dst, vld1q_u8(src));
-            vst1q_u8(dst + 16, vld1q_u8(src + 16));
-            vst1q_u8(dst + 32, vld1q_u8(src + 32));
-            vst1q_u8(dst + 48, vld1q_u8(src + 48));
+            /* Load the whole burst before the dependent WC stores. Only the
+             * destination is aligned. Each post-increment advances 32 bytes. */
+            __asm__ volatile(
+                "vld1.8 {d16-d19}, [%[src]]!\n\t"
+                "vld1.8 {d20-d23}, [%[src]]!\n\t"
+                "vst1.8 {d16-d19}, [%[dst]:256]!\n\t"
+                "vst1.8 {d20-d23}, [%[dst]:256]!"
+                : [dst] "+&r"(dst), [src] "+&r"(src)
+                :
+                : "d16", "d17", "d18", "d19", "d20", "d21", "d22", "d23", "memory");
         }
     }
-#endif
+    copy_tail(dst, src, size);
+#else
     if (size)
         memcpy(dst, src, size);
+#endif
 }
 
 static void slide_row(uint8_t *out, const uint8_t *old, const uint8_t *next,
@@ -97,11 +119,27 @@ static void fade_row(uint8_t *out, const uint8_t *old, const uint8_t *next,
         out[i] = (old[i] * (256 - alpha) + next[i] * alpha + 128) >> 8;
 }
 
+static int row_differs(const uint8_t *old, const uint8_t *next, unsigned bytes)
+{
+#ifdef __ARM_NEON
+    for (; bytes >= 64; old += 64, next += 64, bytes -= 64) {
+        uint8x16_t diff0 = veorq_u8(vld1q_u8(old), vld1q_u8(next));
+        uint8x16_t diff1 = veorq_u8(vld1q_u8(old + 16), vld1q_u8(next + 16));
+        uint8x16_t diff2 = veorq_u8(vld1q_u8(old + 32), vld1q_u8(next + 32));
+        uint8x16_t diff3 = veorq_u8(vld1q_u8(old + 48), vld1q_u8(next + 48));
+        uint64x2_t diff = vreinterpretq_u64_u8(vorrq_u8(vorrq_u8(diff0, diff1), vorrq_u8(diff2, diff3)));
+        if (vgetq_lane_u64(diff, 0) | vgetq_lane_u64(diff, 1))
+            return 1;
+    }
+#endif
+    return bytes && memcmp(old, next, bytes) != 0;
+}
+
 unsigned fx_dirty_rows(const uint8_t *old, const uint8_t *next, unsigned width, uint8_t *dirty)
 {
     unsigned count = 0;
     for (unsigned row = 0; row < HEIGHT; ++row, old += STRIDE, next += STRIDE) {
-        dirty[row] = memcmp(old, next, width * 4) != 0;
+        dirty[row] = row_differs(old, next, width * 4);
         count += dirty[row];
     }
     return count;
@@ -127,36 +165,51 @@ void fx_paint(uint8_t *out, const uint8_t *old, const uint8_t *next, unsigned wi
 #endif
 }
 
-enum { RAIL_PAGES = 3, RAIL_SLOTS = 7 };
+enum { RAIL_PAGES = 3, ENDPOINT_PAGE = RAIL_PAGES, MAX_SLOTS = 17 };
 
-struct fx_slide_frame {
+struct fx_transition_frame {
     uint64_t confirmed_ns, seen_ns, queued_ns, returned_ns;
     uint64_t poll_begin_ns, poll_return_ns, cpu_ns, run_delay_ns;
     uint32_t sequence, fb, slot;
     unsigned schedstat_ok;
 };
 
-struct fx_slide_state {
+struct fx_transition_paint {
+    uint64_t begin_ns, end_ns, cpu_ns;
+    unsigned slot;
+};
+
+struct fx_transition_state {
     uint8_t *pixels[RAIL_PAGES];
-    uint32_t fb[RAIL_PAGES];
+    uint32_t fb[RAIL_PAGES + 1];
     int front, pending, prepared;
     unsigned pending_slot, prepared_slot, next_slot, filled;
     uint64_t queued_ns, returned_ns, deadline_ns;
-    uint64_t first_deadline_ns;
-    struct fx_slide_frame frames[RAIL_SLOTS];
+    uint64_t first_deadline_ns, first_frame_ns;
+    uint32_t period_ns;
+    uint8_t *dirty;
+    unsigned slots, fade, classified;
+    struct fx_transition_frame frames[MAX_SLOTS];
     unsigned count;
     int schedstat_fd;
-    unsigned first_timed_out;
+    unsigned first_timed_out, trace_paint, paint_count;
+    struct fx_transition_paint paints[MAX_SLOTS];
 };
 
-static uint64_t monotonic_ns(void)
+static uint64_t clock_ns(clockid_t clock)
 {
     struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (clock_gettime(clock, &now))
+        return 0;
     return (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
 }
 
-static int consume_flip(int fd, struct fx_slide_frame *frame)
+static uint64_t monotonic_ns(void)
+{
+    return clock_ns(CLOCK_MONOTONIC);
+}
+
+static int consume_flip(int fd, struct fx_transition_frame *frame)
 {
     uint32_t data[1024];
     ssize_t size = read(fd, data, sizeof(data));
@@ -200,25 +253,62 @@ static int queue_flip(int fd, uint32_t crtc, uint32_t fb)
 #endif
 }
 
-static void prepare_slide(struct fx_slide_state *state, const uint8_t *old, const uint8_t *next,
-                          unsigned width, unsigned reverse, const unsigned shifts[RAIL_SLOTS])
+static unsigned next_presentable_slot(const struct fx_transition_state *state)
 {
-    if (state->prepared >= 0 || state->next_slot > RAIL_SLOTS)
-        return;
-    for (int page = 0; page < RAIL_PAGES; ++page) {
-        if (page == state->front || page == state->pending)
-            continue;
-        unsigned slot = state->next_slot++;
-        unsigned initial = !(state->filled & (1u << page));
-        fx_paint(state->pixels[page], old, next, width, 0, shifts[slot - 1], reverse, initial, NULL);
-        state->filled |= 1u << page;
-        state->prepared = page;
-        state->prepared_slot = slot;
-        return;
-    }
+    if (!state->fade || !state->first_frame_ns)
+        return 1;
+    uint64_t now = monotonic_ns();
+    uint64_t elapsed = now > state->first_frame_ns ? now - state->first_frame_ns : 0;
+    if (elapsed > UINT32_MAX || elapsed >= (uint64_t)state->slots * state->period_ns)
+        return state->slots;
+    unsigned slot = 2 + (uint32_t)elapsed / state->period_ns + (state->pending >= 0);
+    return slot < state->slots ? slot : state->slots;
 }
 
-static void sample_schedstat(int fd, struct fx_slide_frame *frame)
+static void prepare_transition(struct fx_transition_state *state, const uint8_t *old,
+                               const uint8_t *next, unsigned width, unsigned reverse,
+                               const unsigned *progress)
+{
+    if (state->prepared >= 0 || state->next_slot > state->slots)
+        return;
+    unsigned late_slot = next_presentable_slot(state);
+    unsigned slot = state->next_slot > late_slot ? state->next_slot : late_slot;
+    if (slot == state->slots && state->fb[ENDPOINT_PAGE]) {
+        /* The imported destination was rendered and synchronized before navigation. */
+        state->prepared = ENDPOINT_PAGE;
+    } else {
+        int page;
+        for (page = 0; page < RAIL_PAGES; ++page)
+            if (page != state->front && page != state->pending)
+                break;
+        unsigned initial = !(state->filled & (1u << page));
+        struct fx_transition_paint *timing = NULL;
+        uint64_t cpu_start = 0;
+        if (state->trace_paint && state->paint_count < MAX_SLOTS) {
+            timing = &state->paints[state->paint_count++];
+            timing->slot = slot;
+            timing->begin_ns = monotonic_ns();
+            cpu_start = clock_ns(CLOCK_THREAD_CPUTIME_ID);
+        }
+        if (state->fade && slot > 1 && slot < state->slots && !state->classified) {
+            fx_dirty_rows(old, next, width, state->dirty);
+            state->classified = 1;
+        }
+        fx_paint(state->pixels[page], old, next, width, state->fade, progress[slot - 1],
+                 reverse, initial, state->classified ? state->dirty : NULL);
+        if (timing) {
+            uint64_t cpu_end = clock_ns(CLOCK_THREAD_CPUTIME_ID);
+            timing->cpu_ns = cpu_start && cpu_end ? cpu_end - cpu_start : 0;
+            timing->end_ns = monotonic_ns();
+        }
+        state->filled |= 1u << page;
+        state->prepared = page;
+    }
+    state->prepared_slot = slot;
+    state->next_slot = slot + 1;
+}
+
+static void sample_schedstat(int fd, struct fx_transition_frame *frame)
 {
     if (fd < 0)
         return;
@@ -235,7 +325,7 @@ static void sample_schedstat(int fd, struct fx_slide_frame *frame)
     }
 }
 
-static int submit_prepared(int fd, uint32_t crtc, struct fx_slide_state *state)
+static int submit_prepared(int fd, uint32_t crtc, struct fx_transition_state *state)
 {
     if (state->prepared < 0)
         return -EINVAL;
@@ -252,12 +342,15 @@ static int submit_prepared(int fd, uint32_t crtc, struct fx_slide_state *state)
     return 0;
 }
 
-/* Start or continue a slide with at most one flip in flight. Python owns all pages
+/* Start or continue a transition with at most one flip in flight. Python owns all pages
  * before and after this call. The two other fds are watched, never consumed. */
-int fx_slide(int fd, uint32_t crtc, int input_fd, int wake_fd, struct fx_slide_state *state,
-             const uint8_t *old, const uint8_t *next, unsigned width, unsigned reverse,
-             const unsigned shifts[RAIL_SLOTS])
+int fx_transition(int fd, uint32_t crtc, int input_fd, int wake_fd,
+                  struct fx_transition_state *state, const uint8_t *old,
+                  const uint8_t *next, unsigned width, unsigned reverse,
+                  const unsigned *progress)
 {
+    if (!state->slots || state->slots > MAX_SLOTS || !state->period_ns)
+        return -EINVAL;
     struct pollfd fds[] = {{fd, POLLIN, 0}, {input_fd, POLLIN, 0}, {wake_fd, POLLIN, 0}};
     if (state->pending < 0) {
         /* Leave an already-readable safety or touch wake with the UI loop.
@@ -267,26 +360,26 @@ int fx_slide(int fd, uint32_t crtc, int input_fd, int wake_fd, struct fx_slide_s
             return errno == EINTR ? 4 : -errno;
         if (ready)
             return !!fds[1].revents + 2 * !!fds[2].revents;
-        if (state->next_slot < RAIL_SLOTS && state->first_deadline_ns
+        if (state->next_slot < state->slots && state->first_deadline_ns
             && monotonic_ns() >= state->first_deadline_ns) {
-            state->next_slot = RAIL_SLOTS;
+            state->next_slot = state->slots;
             state->first_timed_out = 1;
         }
-        prepare_slide(state, old, next, width, reverse, shifts);
-        if (state->prepared_slot != RAIL_SLOTS && state->first_deadline_ns
+        prepare_transition(state, old, next, width, reverse, progress);
+        if (state->prepared_slot != state->slots && state->first_deadline_ns
             && monotonic_ns() >= state->first_deadline_ns) {
             /* Neither the front nor a submitted page has been changed. */
-            state->next_slot = RAIL_SLOTS;
+            state->next_slot = state->slots;
             state->prepared = -1;
             state->first_timed_out = 1;
-            prepare_slide(state, old, next, width, reverse, shifts);
+            prepare_transition(state, old, next, width, reverse, progress);
         }
         int status = submit_prepared(fd, crtc, state);
         if (status)
             return status;
     }
     while (state->pending >= 0) {
-        prepare_slide(state, old, next, width, reverse, shifts);
+        prepare_transition(state, old, next, width, reverse, progress);
         uint64_t now = monotonic_ns();
         unsigned left_ns = now >= state->deadline_ns ? 0 : state->deadline_ns - now;
         int timeout = (left_ns + 999999) / 1000000;
@@ -296,7 +389,7 @@ int fx_slide(int fd, uint32_t crtc, int input_fd, int wake_fd, struct fx_slide_s
         if (!ready)
             return -ETIMEDOUT;
         if (fds[0].revents & POLLIN) {
-            struct fx_slide_frame *frame = &state->frames[state->count];
+            struct fx_transition_frame *frame = &state->frames[state->count];
             frame->poll_begin_ns = now;
             frame->poll_return_ns = monotonic_ns();
             int status = consume_flip(fd, frame);
@@ -310,6 +403,12 @@ int fx_slide(int fd, uint32_t crtc, int input_fd, int wake_fd, struct fx_slide_s
                 ++state->count;
                 state->front = state->pending;
                 state->pending = -1;
+                if (!state->first_frame_ns)
+                    state->first_frame_ns = frame->confirmed_ns;
+                if (state->prepared >= 0 && state->prepared_slot < next_presentable_slot(state)) {
+                    state->prepared = -1;
+                    prepare_transition(state, old, next, width, reverse, progress);
+                }
                 if (state->prepared >= 0) {
                     status = submit_prepared(fd, crtc, state);
                     if (status)

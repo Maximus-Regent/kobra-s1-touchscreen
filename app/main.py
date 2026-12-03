@@ -2443,10 +2443,10 @@ class App:
                 if entry is not None:
                     if snapshots.transition is not None:
                         rail_effect = snapshots.effect
-                        if (rail_effect == 'slide' and self.kms_loop_running
+                        if (getattr(self.display_pipeline, 'native_transition', False) and self.kms_loop_running
                                 and not self.pointer.reports.queue):
-                            self.display_pipeline.service_rail_slide(self.pointer.fd, self.ui_wake.fd,
-                                                                     during_commit=True)
+                            self.display_pipeline.service_rail_transition(self.pointer.fd, self.ui_wake.fd,
+                                                                          during_commit=True)
                             if snapshots.transition is None:
                                 entry, rail_effect, rail_reason = None, 'cut', 'display-unavailable'
                     elif snapshots.effect != 'cut':
@@ -5835,10 +5835,13 @@ class App:
         return (self.snapshots is not None and getattr(self.snapshots, 'pipelined_active', False)
                 and self.snapshots.effect == 'slide')
 
+    def rail_transition_active(self):
+        return self.rail_slide_active() or getattr(self.display_pipeline, 'native_transition', False)
+
     def run(self):
         display = self.display_pipeline
         deferred_wakes = set()
-        was_sliding = False
+        was_transitioning = False
         recovery = os.environ.get('KOBRA_UI_RECOVERY_NOTICE')
         if recovery:
             try:
@@ -5859,10 +5862,10 @@ class App:
                     self.service_display_wake()
                 self.ui_priority.service()
                 if display is not None:
-                    if self.rail_slide_active():
-                        was_sliding = True
+                    if self.rail_transition_active():
+                        was_transitioning = True
                         if not self.pointer.reports.queue:
-                            display.service_rail_slide(self.pointer.fd, self.ui_wake.fd)
+                            display.service_rail_transition(self.pointer.fd, self.ui_wake.fd)
                     display.service()
                 if (snapshots := self.snapshots) is not None:
                     snapshots.advance()
@@ -5880,8 +5883,8 @@ class App:
                             self.request_update()
                 if self._wake_pending:
                     self.service_display_wake()
-                sliding = self.rail_slide_active()
-                if not sliding and self.rail_target is None:
+                transitioning = self.rail_transition_active()
+                if not transitioning and self.rail_target is None:
                     if (release_work := getattr(self, 'rail_release_work', None)) is not None and not self.touching():
                         self.finish_release_work(*release_work)
                     if (moon_view := getattr(self, 'rail_moon_view', None)) is not None:
@@ -5893,13 +5896,13 @@ class App:
                     if getattr(self, 'rail_files_pending', False):
                         self.rail_files_pending = False
                         self.request_files_window(shown=self.view == BROWSE_VIEWS['files'])
-                    if was_sliding:
+                    if was_transitioning:
                         self.request_update()
-                was_sliding = sliding
-                delay_ms = FRAME_MS if sliding else lv.timer_handler()
+                was_transitioning = transitioning
+                delay_ms = FRAME_MS if transitioning else lv.timer_handler()
                 if _stop_requested:
                     break
-                if not sliding and self.rail_slide_active():
+                if not transitioning and self.rail_transition_active():
                     continue  # The release callback handed presentation back from native code.
                 if self.pointer.error is not None:
                     raise self.pointer.error
@@ -5942,12 +5945,12 @@ class App:
                 if drm_fd in ready and drm_fd == display.drm_fd:
                     if display.present(ready=True):
                         self.ui_priority.extend()
-                        if self.rail_slide_active():
+                        if self.rail_transition_active():
                             display.service()
                 if self.pointer.fd in ready:
                     self.read_touch()
                 if self.ui_wake.fd in ready:
-                    if self.rail_slide_active():
+                    if self.rail_transition_active():
                         events = self.ui_wake.drain()
                         deferred_wakes.update(events)
                         if (MEMORY_CHANGED in events or STOCK_PAUSED in events or not self.moon.state.get('online')

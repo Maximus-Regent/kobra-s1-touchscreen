@@ -170,10 +170,14 @@ class DisplayPipeline:
             return True
         return False
 
-    def service_rail_slide(self, input_fd, wake_fd, *, during_commit=False):
+    @property
+    def native_transition(self):
+        return self.scanout is not None and self.scanout.native_transition
+
+    def service_rail_transition(self, input_fd, wake_fd, *, during_commit=False):
         if self.scanout is not None:
             try:
-                self.scanout.service_rail_slide(input_fd, wake_fd, during_commit=during_commit)
+                self.scanout.service_rail_transition(input_fd, wake_fd, during_commit=during_commit)
             except TransitionRenderError as error:
                 log.warning('Finishing without a transition: %s', error)
             except DRM_ERRORS as error:

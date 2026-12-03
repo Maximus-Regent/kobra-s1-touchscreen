@@ -36,6 +36,12 @@ kms.available_kib = lambda: 90000
 kms.cma_released_kib = lambda: 32768
 
 
+def native_service(scanout):
+    # The archived runner also prepares older app trees from before native fades.
+    service = getattr(scanout, 'service_rail_transition', None)
+    return service if service is not None else scanout.service_rail_slide
+
+
 def exercise(case):
     ffi, engine = FFI(), Neon()
     scanout = kms.Scanout(ffi, bytearray(kms.SIZE))
@@ -63,7 +69,7 @@ def exercise(case):
         if case == 'interrupt':
             worker = threading.Timer(.030, os.write, (notify, b'x'))
             worker.start()
-            scanout.service_rail_slide(input_fd, -1)
+            native_service(scanout)(input_fd, -1)
             assert not completed and slots and slots[-1] < 7
             assert os.read(input_fd, 1) == b'x', 'The native loop consumed an input report'
             assert scanout._device.selected == scanout._front.fb_id or scanout._pending is not None
@@ -72,12 +78,12 @@ def exercise(case):
             scanout._transition.first_deadline = time.monotonic() - 1
         else:
             os.write(notify, b'x')
-            scanout.service_rail_slide(input_fd, -1, during_commit=True)
+            native_service(scanout)(input_fd, -1, during_commit=True)
             assert not slots and scanout._pending is None
             assert os.read(input_fd, 1) == b'x'
-            scanout.service_rail_slide(input_fd, -1, during_commit=True)
+            native_service(scanout)(input_fd, -1, during_commit=True)
             assert not slots and not completed and scanout._front is producer.final_page
-        scanout.service_rail_slide(-1, -1)
+        native_service(scanout)(-1, -1)
         assert completed == [True] and not scanout.busy
         assert slots[-1] == 7
         if case == 'interrupt':
@@ -113,7 +119,7 @@ def missing_event():
         os.write(driver.stop_write, b'x')
         driver.driver.join(1)
         try:
-            scanout.service_rail_slide(-1, -1)
+            native_service(scanout)(-1, -1)
         except OSError as error:
             assert error.errno == errno.ETIMEDOUT
         else:

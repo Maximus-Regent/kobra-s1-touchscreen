@@ -114,6 +114,10 @@ Every PR updates the `Unreleased` section.
   on release. The decoded cache sheds under memory pressure, and the runtime accepts higher-resolution
   turntable packs with a different frame count and optional LZ4 base frames.
 
+- Run rail fades in the native DRM loop and flip to the existing destination snapshot for the final
+  frame of native slides and fades. Compare fade rows with NEON and mirror confirmed shadow damage to fb0
+  after 500 ms of quiet or after 2 s of unmirrored updates when scanout is available.
+
 - Keep scheduler sampling off the tab submit path. Opt-in slide tracing now reads the UI thread's own clocks and
   one scheduler counter, instead of scanning every thread in `/proc`. A thermal-only release reuses the label-only
   projection from the press. The screen load, hero idle rearm and metadata wake run after the slide endpoint.

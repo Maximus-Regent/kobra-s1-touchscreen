@@ -57,7 +57,7 @@ The motion tokens live in `app/ui_motion.py`.
 | Dialogs and error cards | `MODAL_IN`, up to 75 ms | Slide up 10 px and fade to full opacity. Close in one redraw. |
 | Info banners | `BANNER_IN` / `BANNER_OUT`, 180 / 100 ms | Slide in and out at the top edge. |
 | Small state changes | `SWAP`, 180 ms | Cross-fade Print pause/resume regions, file chips, and Wi-Fi network changes. Files paging and Start use cuts. |
-| Rail transition | slide, 22 frames (~289 ms) / fade, 17 frames (~223 ms) | Primed NEON composite at 76.22 Hz. LEAN mode uses cuts. |
+| Rail transition | slide, 7 slots (~92 ms) / fade, 17 slots (~223 ms) | Primed NEON composite at 76.22 Hz. LEAN mode uses cuts. |
 | Modal scrim | black at opacity 204 | Reaches its resting shade on the first frame and freezes live widgets underneath. |
 | Hold | `HOLD_SECONDS = 1.0` | A 4 px underline appears in the first pressed frame and grows across the button. `BAD` for destructive actions. |
 | Dim / wake | 280 ms down, 180 ms up | Wake reveals a completed frame. The wake contact is consumed through lift. |
