@@ -1,8 +1,11 @@
 """Background PNG decoding with a bounded cache of display-size LVGL sources."""
-from collections import OrderedDict
+import atexit
+from collections import OrderedDict, deque
 import ctypes as ct
+from dataclasses import dataclass
 from functools import cached_property
 import hashlib
+import json
 import logging
 import mmap
 import os
@@ -18,35 +21,92 @@ from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, available_kib
 
 MIN_AVAILABLE_KIB = 40 * 1024
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
-RICH_PREVIEW_BYTES = 32 * 1024 * 1024
+RICH_PREVIEW_BYTES = 4 * 1024 * 1024
 PREVIEW_RENDER_KIB = 256
-VISIBLE_WORK_KIB = 6 * 1024
+VISIBLE_WORK_KIB = 10 * 1024
 log = logging.getLogger('ui')
 
 
-def thumbnail_source(metadata, width, height):
-    """Return the small source if it covers the box, else the full source."""
-    def rank(source):
-        _, w, h = source
-        return (0, w * h) if w >= width and h >= height else (1, -w * h)
+def thumbnail_paths(metadata):
+    variants = metadata.get('thumbnail_variants') or [
+        (metadata.get(key), metadata.get(f'{key}_w') or 0, metadata.get(f'{key}_h') or 0)
+        for key in ('thumb', 'thumb_small')
+    ]
+    ordered = sorted(variants, key=lambda item: item[1] * item[2], reverse=True)
+    return tuple(dict.fromkeys(path for path, w, h in ordered
+                               if path and 0 <= w * h * 4 <= MAX_SOURCE_BYTES))
 
-    variants = metadata.get('thumbnail_variants')
-    if variants:
-        variants = sorted(variants, key=rank)
-    else:
-        sw, sh = metadata.get('thumb_small_w') or 0, metadata.get('thumb_small_h') or 0
-        small = metadata.get('thumb_small'), sw, sh
-        full = metadata.get('thumb'), metadata.get('thumb_w') or 0, metadata.get('thumb_h') or 0
-        variants = (small, full) if sw >= width and sh >= height else (full, small)
 
-    for path, w, h in variants:
-        if not path or w * h * 4 > MAX_SOURCE_BYTES:
-            continue
+def thumbnail_source(metadata):
+    for path in thumbnail_paths(metadata):
         try:
             return path, os.stat(path)
         except (OSError, ValueError):
             continue
     return None
+
+
+@dataclass(frozen=True)
+class PreviewKey:
+    path: str
+    identity: tuple
+    width: int
+    height: int
+    radius: int
+    background: int
+    outside: int
+    band: int
+
+    @property
+    def size(self):
+        return self.width * self.height * 4
+
+
+class ThumbnailTrace:
+    """Bounded, opt-in timestamps. Write only after the UI exits."""
+    def __init__(self, path):
+        self.events = deque(maxlen=4096)
+        self.unflushed = deque(maxlen=32)
+        self.flips = {}
+        self.scanout = None
+        self.path = path
+        atexit.register(self.dump)
+
+    def dump(self):
+        with open(self.path, 'w', encoding='utf-8') as output:
+            output.writelines(json.dumps(event) + '\n' for event in self.events.copy())
+
+    def note(self, stage, key, start=None, *, route=None):
+        ns = time.monotonic_ns()
+        self.events.append(dict(ns=ns, stage=stage, key=key, start=start, route=route))
+
+    def publish(self, key, start):
+        self.note('publication', key, start)
+        self.unflushed.append(key)
+
+    def flush(self, scanout):
+        if self.scanout is not scanout:
+            self.flips.clear()
+            self.scanout = scanout
+        if not self.unflushed:
+            return
+        if scanout is None:
+            for key in self.unflushed:
+                self.note('framebuffer', key)
+        else:
+            page = scanout._prepared or scanout._pending
+            if page is None:
+                return
+            self.flips.setdefault(page, []).extend(self.unflushed)
+            for key in self.unflushed:
+                self.note('flush', key)
+            scanout.frame_observer = self.complete
+        self.unflushed.clear()
+
+    def complete(self, page, timestamp):
+        for key in self.flips.pop(page, ()):
+            self.events.append(dict(ns=timestamp, stage='scanout', key=key))
+
 
 
 class PngImage(ct.Structure):
@@ -70,14 +130,13 @@ class PngDecoder:
     def decode(self, key, *, admit=None, overhead_kib=0):
         if available_kib() < MIN_AVAILABLE_KIB:
             return None
-        path, *identity, _, _ = key
-        return self.decode_path(path, identity, admit=admit, overhead_kib=overhead_kib)
+        return self.decode_path(key.path, key.identity, admit=admit, overhead_kib=overhead_kib)
 
     def decode_path(self, path, identity=None, *, admit=None, overhead_kib=None):
         png = PngImage(version=1)
         with open(path, 'rb') as source:
             file_stat = os.fstat(source.fileno())
-            if identity is not None and identity != [file_stat.st_dev, file_stat.st_ino, file_stat.st_size, file_stat.st_mtime_ns]:
+            if identity is not None and identity != (file_stat.st_dev, file_stat.st_ino, file_stat.st_size, file_stat.st_mtime_ns):
                 raise ValueError('Thumbnail file changed before decode')
             try:
                 filename = os.fsencode(f'/proc/self/fd/{source.fileno()}')
@@ -88,7 +147,7 @@ class PngDecoder:
                     raise ValueError(f'Thumbnail dimensions exceed decode budget: {png.width}×{png.height}')
                 # Files can hold the PNG, an equally large crop and its
                 # alpha plane before the small output tile is ready.
-                workspace = ((size * 9 // 4 + 96 * 1024 + 1023) // 1024 if overhead_kib is None
+                workspace = ((size * 9 // 4 + 512 * 1024 + 1023) // 1024 if overhead_kib is None
                              else (size + 1023) // 1024 + overhead_kib)
                 if admit is not None and not admit(workspace):
                     return None
@@ -119,10 +178,12 @@ def image_descriptor(lv, pixels, width, height, color_format):
 
 
 class ThumbnailCache:
-    def __init__(self, lv, byte_budget=2 * 1024 * 1024, *, touching=lambda: False, widget_event=None, notify=None):
+    def __init__(self, lv, byte_budget=2 * 1024 * 1024, *, touching=lambda: False, widget_event=None, notify=None,
+                 before_publish=lambda _widget: False):
         self.lv = lv
         self.touching = touching
         self.widget_event = widget_event
+        self.before_publish = before_publish
         self.notify = notify
         self.notify_growth = None
         self.notify_eviction = None
@@ -139,8 +200,9 @@ class ThumbnailCache:
         self.waiting = OrderedDict()
         self.failed = OrderedDict()
         self.pending = None
-        self.canvas = None
-        self._canvas_pixels = None
+        trace_path = os.environ.get('KOBRA_THUMB_TRACE')
+        self.trace = ThumbnailTrace(trace_path) if trace_path else None
+        self.flash = None
         self._reserve_warned = False
         self._memory_warned = False
         self._publish_warned = False
@@ -165,12 +227,17 @@ class ThumbnailCache:
                         type(error).__name__, error, exc_info=True)
             return None
 
-    def apply(self, image, path, stat, width, height):
+    @staticmethod
+    def _key(path, stat, width, height, radius, background, outside, band):
+        identity = stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+        return PreviewKey(path, identity, width, height, radius, background, outside, band)
+
+    def apply(self, image, path, stat, width, height, *, radius, background, outside, band,
+              placeholder, before_publish):
         lv = self.lv
-        key = (path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, width, height)
-        if (self.decoder is None or key in self.failed or min(width, height) <= 0
-                or width * height * 4 > self.byte_budget
-                or lv._lvgl.lv_draw_buf_width_to_stride(width, lv.COLOR_FORMAT.ARGB8888.value) != width * 4):
+        key = self._key(path, stat, width, height, radius, background, outside, band)
+        if (self.decoder is None or key in self.failed or key.size > self.byte_budget
+                or lv._lvgl.lv_draw_buf_width_to_stride(width, lv.COLOR_FORMAT.XRGB8888.value) != width * 4):
             return False
         target = image._pointer
         if target in self.live:
@@ -181,26 +248,26 @@ class ThumbnailCache:
         entry = self.entries.get(key)
         if entry is not None:
             self.entries.move_to_end(key)
-            self._attach(target, entry)
+            self._attach(target, entry, placeholder)
         else:
-            self.waiting.setdefault(key, set()).add(target)
+            self.waiting.setdefault(key, {})[target] = placeholder, before_publish
             self.timer.resume()
+            self.timer.ready()
         return True
 
-    def prewarm(self, source, width, height):
+    def prewarm(self, source, width, height, *, radius, background, outside):
         """Queue at most one preview that has no live LVGL user."""
         if self.decoder is None or self.pending is not None or self.waiting:
             return False
-        path, stat = source
-        key = (path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, width, height)
+        key = self._key(*source, width, height, radius, background, outside, 0)
         if key in self.entries or key in self.failed:
             return False
-        size = width * height * 4
-        if self.bytes + size > RICH_PREVIEW_BYTES or not self.can_grow(self.preview_reserve(key)):
+        if self.bytes + key.size > RICH_PREVIEW_BYTES or not self.can_grow(self.preview_reserve(key)):
             return False
         self.byte_budget = RICH_PREVIEW_BYTES
-        self.waiting[key] = set()
+        self.waiting[key] = {}
         self.timer.resume()
+        self.timer.ready()
         return True
 
     def preview_full(self, width, height):
@@ -218,8 +285,9 @@ class ThumbnailCache:
             return image.add_event_cb(self._release, code, None)
         return self.widget_event(image, self._release, code)
 
-    def _attach(self, target, entry):
+    def _attach(self, target, entry, placeholder):
         self.lv._lvgl.lv_image_set_src(target, entry.source)
+        placeholder.add_flag(self.lv.OBJ_FLAG.HIDDEN)
         entry.users += 1
 
     def _detach(self, target):
@@ -228,7 +296,7 @@ class ThumbnailCache:
             self.entries[key].users -= 1
         if key in self.waiting:
             targets = self.waiting[key]
-            targets.discard(target)
+            targets.pop(target, None)
             if not targets:
                 del self.waiting[key]
 
@@ -241,22 +309,38 @@ class ThumbnailCache:
 
     @staticmethod
     def preview_reserve(key):
-        return (key[-2] * key[-1] * 4 + 1023) // 1024 + PREVIEW_RENDER_KIB
+        return (key.size + 1023) // 1024 + PREVIEW_RENDER_KIB
 
     def _decode(self, key, speculative=False):
-        if speculative:
-            def admit(kib):
-                return self.growth_idle() and self.can_grow(kib)
+        trace = self.trace
+        name = files_cache_name(key)
+        if self.flash is not None:
+            try:
+                cached = self.flash.load(name, key.size)
+            except OSError as error:
+                log.warning('Could not map thumbnail %s: %s', name, error)
+                cached = None
+            if cached is not None:
+                return cached, False
 
-            reserve = self.preview_reserve(key)
-            decoded = self.decoder.decode(key, admit=admit, overhead_kib=reserve)
-            if decoded is None or not admit(reserve):
-                return None
-        else:
-            decoded = self.decoder.decode(key)
+        def admit(kib):
+            return self.growth_idle() and self.can_grow(kib)
+
+        start = time.monotonic_ns() if trace else None
+        decoded = self.decoder.decode(key, admit=admit if speculative else None)
         if decoded is None:
             return None
-        return decoded, pixel_buffer(key[-2] * key[-1] * 4)
+        if trace:
+            trace.note('decode', name, start)
+            start = time.monotonic_ns()
+        if speculative and not admit(self.preview_reserve(key)):
+            return None
+        pixels = convert(*decoded, width=key.width, height=key.height, radius=key.radius,
+                         background=key.background, outside=key.outside, band=key.band, mapped=True,
+                         visible=None if speculative else lambda: bool(self.waiting.get(key)))
+        if trace and pixels is not None:
+            trace.note('scale', name, start)
+        return (pixels, True) if pixels is not None else None
 
     def _pump(self, _):
         if self.touching():
@@ -280,10 +364,12 @@ class ThumbnailCache:
                         self._publish(key, *decoded)
                     elif not self.waiting[key]:
                         del self.waiting[key]
+            except FallbackPaused:
+                pass  # The requesting widget was deleted before the fallback completed.
             except Exception as error:
                 if not self._publish_warned:
                     self._publish_warned = True
-                    log.warning('Cannot cache thumbnail %s at %s (%s %r)', key[0],
+                    log.warning('Cannot cache thumbnail %s at %s (%s %r)', key.path,
                                 getattr(error, 'name', None) or 'decode/publish',
                                 type(error).__name__, error, exc_info=True)
                 self.waiting.pop(key, None)
@@ -291,7 +377,6 @@ class ThumbnailCache:
                 if len(self.failed) > 32:
                     self.failed.popitem(last=False)
             finally:
-                # A finished Pipeline decode can still own its 4 MiB scratch.
                 del decoded, future
                 self.pending = None
                 if self.notify_growth is not None:
@@ -306,8 +391,7 @@ class ThumbnailCache:
             self.timer.set_period(1000)
             return
         self.timer.set_period(80)
-        for key in tuple(self.waiting):
-            width, height = key[-2:]
+        for key in sorted(self.waiting, key=lambda key: not self.waiting[key]):
             speculative = not self.waiting[key]
             if speculative:
                 if not self.growth_idle():
@@ -317,7 +401,7 @@ class ThumbnailCache:
                     if self.adaptive_growth:
                         self.waiting.pop(key, None)
                     continue
-            if self._reserve(width * height * 4, evict=False):
+            if self._reserve(key.size, evict=False):
                 submit = self.submit_growth if speculative else self.submit
                 if speculative:
                     future = submit(self._decode, key, True)
@@ -354,6 +438,7 @@ class ThumbnailCache:
         return future
 
     def enable_files(self, directory, idle):
+        self.flash = FlashThumbnails(directory, self.trace)
         self.files = FilesThumbnailWindow(directory, idle, self)
 
     def decode_active(self):
@@ -378,9 +463,6 @@ class ThumbnailCache:
             entry = self.entries[key]
             if entry.users:
                 continue
-            if entry.pixels == self._canvas_pixels:
-                self.canvas.delete()
-                self.canvas = self._canvas_pixels = None
             needed -= entry.source.data_size
             self._evict(key)
             del entry
@@ -395,10 +477,6 @@ class ThumbnailCache:
         for key, entry in tuple(self.entries.items()):
             if not entry.users:
                 self._evict(key)
-        if (self.adaptive_growth and self.canvas is not None and
-                all(entry.pixels != self._canvas_pixels for entry in self.entries.values())):
-            self.canvas.delete()
-            self.canvas = self._canvas_pixels = None
 
     def _reserve(self, size, *, evict=True):
         needed = self.bytes + size - self.byte_budget
@@ -419,51 +497,27 @@ class ThumbnailCache:
             self._reserve_warned = True
         return False
 
-    def _publish(self, key, decoded, backing=None):
-        lv = self.lv
-        raw, source_width, source_height = decoded
-        width, height = key[-2:]
-        size = width * height * 4
-        if not self._reserve(size):
+    def _publish(self, key, backing, generated):
+        if not self._reserve(key.size):
             return
-        ffi = self.lv.ffi
-        raw_source = image_descriptor(lv, ct.addressof(raw), source_width, source_height, lv.COLOR_FORMAT.ARGB8888)
-        pixels = ffi.from_buffer('uint32_t[]', backing if backing is not None else pixel_buffer(width * height * 4))
-        scale = max(1, int(256 * min(width / source_width, height / source_height, 1.0)))
-        try:
-            self._render(pixels, width, height, raw_source, scale)
-        finally:
-            self.lv._lvgl.lv_image_cache_drop(raw_source)
-        source = image_descriptor(lv, pixels, width, height, lv.COLOR_FORMAT.ARGB8888)
+        lv = self.lv
+        pixels = lv.ffi.from_buffer('const uint8_t[]', backing)
+        source = image_descriptor(lv, pixels, key.width, key.height, lv.COLOR_FORMAT.XRGB8888)
         entry = SimpleNamespace(pixels=pixels, source=source, users=0)
         self.entries[key] = entry
-        self.bytes += size
-        for target in self.waiting.pop(key):
-            self._attach(target, entry)
+        self.bytes += key.size
+        for target, (placeholder, before_publish) in self.waiting.pop(key).items():
+            start = time.monotonic_ns() if self.trace else None
+            visible = before_publish()
+            self._attach(target, entry, placeholder)
+            if self.trace and visible:
+                self.trace.publish(files_cache_name(key), start)
+        if generated and self.flash is not None and self.files.allow_page_prefetch and self.adaptive_growth:
+            self.submit_growth(self._persist_preview, key, backing)
 
-    def _render(self, pixels, width, height, source, scale):
-        lv = self.lv
-        ffi, native = lv.ffi, lv._lvgl
-        if self.canvas is None:
-            self.canvas = lv.canvas(lv.layer_top())
-            self.canvas.add_flag(lv.OBJ_FLAG.HIDDEN)
-        self.canvas.set_buffer(pixels, width, height, lv.COLOR_FORMAT.ARGB8888)
-        layer = ffi.new('lv_layer_t *')
-        dsc = ffi.new('lv_draw_image_dsc_t *')
-        native.lv_draw_image_dsc_init(dsc)
-        dsc.src = source
-        dsc.scale_x = dsc.scale_y = scale
-        sw, sh = source.header.w, source.header.h
-        dsc.pivot.x, dsc.pivot.y = sw // 2, sh // 2
-        dsc.antialias = True
-        x, y = width // 2 - sw // 2, height // 2 - sh // 2
-        area = ffi.new('lv_area_t *', (x, y, x + sw - 1, y + sh - 1))
-        native.lv_canvas_init_layer(self.canvas._pointer, layer)
-        try:
-            native.lv_draw_image(layer, dsc, area)
-        finally:
-            native.lv_canvas_finish_layer(self.canvas._pointer, layer)
-            self._canvas_pixels = pixels
+    def _persist_preview(self, key, backing):
+        if self.files.allow_page_prefetch and self.can_grow(0):
+            self.flash.store(files_cache_name(key), backing)
 
 
 FILES_PAGE_SIZE = 6
@@ -477,37 +531,114 @@ files_log = logging.getLogger('ui.files')
 
 
 def files_cache_name(key):
-    digest = hashlib.blake2s(repr(key).encode('utf-8', 'surrogatepass'), digest_size=20).hexdigest()
+    digest = hashlib.blake2s(repr((2, key)).encode('utf-8', 'surrogatepass'), digest_size=20).hexdigest()
     return digest + '.xrgb'
 
 
-def map_pixels(path):
+def map_pixels(path, size=PIXEL_BYTES):
     with open(path, 'rb') as cache:
-        if os.fstat(cache.fileno()).st_size == PIXEL_BYTES:
-            try:
-                return mmap.mmap(cache.fileno(), PIXEL_BYTES, access=mmap.ACCESS_READ)
-            except OSError:
-                pixels = pixel_buffer(PIXEL_BYTES)
-                return pixels if cache.readinto(pixels) == PIXEL_BYTES else None
-    return None
+        if os.fstat(cache.fileno()).st_size != size:
+            return None
+        try:
+            pixels = mmap.mmap(cache.fileno(), size, access=mmap.ACCESS_READ)
+        except OSError:
+            pixels = pixel_buffer(size)
+            return pixels if cache.readinto(pixels) == size else None
+        # mmap alone is lazy: fault pages on the worker instead of in LVGL.
+        for offset in range(0, size, mmap.PAGESIZE):
+            pixels[offset]
+        return pixels
 
 
-class PipelineScratchPending(Exception):
-    """The previous Pipeline decode still owns scratch until the UI collects it."""
+class FlashThumbnails:
+    """Shared flash LRU. Only the serial thumbnail worker accesses the index."""
+    def __init__(self, directory, trace):
+        self.directory = directory
+        self.trace = trace
+        self._disk = None
+
+    def load(self, name, size):
+        start = time.monotonic_ns() if self.trace else None
+        try:
+            pixels = map_pixels(os.path.join(self.directory, name), size)
+        except FileNotFoundError:
+            pixels = None
+        if self.trace:
+            self.trace.note('flash-map', name, start, route='hit' if pixels is not None else 'miss')
+        if pixels is not None and self._disk is not None:
+            self._disk.pop(name, None)
+            self._disk[name] = size
+        return pixels
+
+    def _index_disk(self):
+        if self._disk is not None:
+            return
+        existing = []
+        try:
+            with os.scandir(self.directory) as entries:
+                for entry in entries:
+                    if entry.name.startswith('.files-write-') and entry.is_file(follow_symlinks=False):
+                        os.unlink(entry.path)
+                    if entry.name.endswith('.xrgb') and entry.is_file(follow_symlinks=False):
+                        stat = entry.stat(follow_symlinks=False)
+                        existing.append((stat.st_mtime_ns, entry.name, stat.st_size))
+        except FileNotFoundError:
+            pass
+        self._disk = {name: size for _, name, size in sorted(existing)}
+
+    def _remove(self, name):
+        try:
+            os.unlink(os.path.join(self.directory, name))
+        except FileNotFoundError:
+            pass
+        return self._disk.pop(name)
+
+    def trim(self, keep, current):
+        self._index_disk()
+        for name in self._disk.keys() - keep:
+            if not current():
+                return
+            self._remove(name)
+
+    def store(self, name, pixels):
+        start = time.monotonic_ns() if self.trace else None
+        temporary = None
+        try:
+            os.makedirs(self.directory, exist_ok=True)
+            self._index_disk()
+            self._disk.pop(name, None)
+            total = sum(self._disk.values())
+            while total + len(pixels) > FILES_DISK_LIMIT:
+                total -= self._remove(next(iter(self._disk)))
+            with tempfile.NamedTemporaryFile(dir=self.directory, prefix='.files-write-', delete=False) as output:
+                temporary = output.name
+                output.write(pixels)
+            os.replace(temporary, os.path.join(self.directory, name))
+            temporary = None
+            self._disk[name] = len(pixels)
+        except OSError as error:
+            files_log.warning('Could not persist thumbnail %s: %s', name, error)
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except FileNotFoundError:
+                    pass
+            if self.trace:
+                self.trace.note('flash-store', name, start)
 
 
 class FilesThumbnailWindow:
     """Flash-backed page window served by the shared thumbnail executor."""
 
     def __init__(self, directory, idle, cache):
-        self.directory = directory
+        self.flash = cache.flash or FlashThumbnails(directory, cache.trace)
         self.idle = idle
         self.cache = cache
         self.ready = {}
         self.ready_revision = 0
         self._window = (), 0
         self._window_lock = Lock()
-        self._disk = None
         self._attempts = {}
         self._retry_at = float('inf')
         self._memory_check_at = 0.0
@@ -519,12 +650,22 @@ class FilesThumbnailWindow:
         self._pending = None
         self._paused = False
         self._reported_errors = set()
+        self.trace = cache.trace
 
     @property
     def allow_read_ahead(self):
         if self.profile_growth is not None:
             return not self._lean and self.profile_growth()
         return not self._lean and self._memory_gate == 'admitted'
+
+    @property
+    def allow_page_prefetch(self):
+        return not self._lean and not self._memory_pressure
+
+    def _can_prefetch(self):
+        if self._window[1]:
+            return self.allow_page_prefetch and self._memory_gate == 'admitted' and self.idle()
+        return self.allow_read_ahead and self.idle()
 
     def rich_window_ready(self):
         return all(key in self.ready or source is None or self._attempts.get(key, (None,))[0] == source
@@ -555,7 +696,12 @@ class FilesThumbnailWindow:
         window = tuple(sources.items()), visible
         with self._window_lock:
             if window != self._window:
+                old = self._window
                 self._window = window
+                if self.trace is not None and visible and (
+                        window[0][:visible] and tuple(sources)[:visible] !=
+                        tuple(key for key, _ in old[0][:old[1]])):
+                    self.trace.note('page-request', [files_cache_name(key) for key in tuple(sources)[:visible]])
                 if self._lean:
                     self._retain_ready({key for key, _ in window[0][:visible]})
                 self._retry_at = float('inf') if self.ready.keys() == sources.keys() else 0.0
@@ -592,7 +738,7 @@ class FilesThumbnailWindow:
         now = time.monotonic()
         if self.profile_growth is not None and not (growth or self._lean or self._window[1]):
             return
-        monitor = self._window[0] or (not self._lean and self._disk)
+        monitor = self._window[0] or (not self._lean and self.flash._disk)
         needs_growth = growth and self._retry_at == float('inf') and not self.rich_window_ready()
         if needs_growth or now >= self._retry_at or (monitor and now >= self._memory_check_at and
                                      (self.profile_growth is None or growth)):
@@ -620,7 +766,7 @@ class FilesThumbnailWindow:
             files_log.info('Files memory gate %s at %d KiB MemAvailable', gate, available)
         # LVGL can still hold a visible image. Drop cache references without closing its mapping.
         with self._window_lock:
-            if self._window is window and (self._lean or (self.profile_growth is None and self._memory_pressure)):
+            if self._window is window and (self._lean or self._memory_pressure):
                 self._retain_ready(visible_keys)
 
     def _run(self):
@@ -652,159 +798,122 @@ class FilesThumbnailWindow:
             self._retain_ready(wanted.keys())
         self._attempts = {key: attempt for key, attempt in self._attempts.items() if key in wanted}
         delay = float('inf')
-        for index, (key, source) in enumerate(entries):
-            if self._window is not window:
-                return
-            if self.profile_growth is None and not visible and not self.allow_read_ahead:
-                break
-            if self._paused:
-                delay = .15
-                break
-            if key in self.ready:
-                continue
-            shown = index < visible
-            attempted_source, retry, attempted_visible = self._attempts.get(key, (None, 0.0, False))
-            now = time.monotonic()
-            if attempted_source == source and now < retry and (attempted_visible or not shown):
-                delay = min(delay, retry - now)
-                continue
-            self._check_memory(visible_keys, window)
-            if index >= visible and not self.allow_read_ahead:
-                break
-            if index >= visible and (not self.idle() or self.cache.pending is not None):
-                delay = min(delay, .15)
-                break
-            if index >= visible and source is not None and self.admit_speculative is not None:
-                if not self.admit_speculative((PIXEL_BYTES + 1023) // 1024):
+
+        def current():
+            return self._window is window and not self._paused
+
+        def publish(batch):
+            with self._window_lock:
+                active, count = self._window
+                accepted = dict(active[:count] if self._lean or self._memory_pressure else active)
+                ready = {key: pixels for key, (source, pixels) in batch.items()
+                         if key in accepted and accepted[key] == source}
+                if not ready:
+                    return
+                self._set_ready(self.ready | ready)
+                on_screen = any(key in ready for key, _ in active[:count])
+            if on_screen and self.cache.notify is not None:
+                self.cache.notify()
+
+        def load(group, foreground):
+            nonlocal delay
+            batch = {}
+            writes = {}
+            misses = []
+            # A PNG miss must not delay the flash lookup for the rest of the page.
+            for key, source in group:
+                if not current() or not foreground and not self._can_prefetch():
+                    delay = min(delay, .15)
                     break
-            try:
-                # Visible misses still decode on the shared nice-19 worker. Under pressure
-                # they skip flash writes and release PNG scratch before the next tile.
-                visible_now = (lambda: self._window is window and not self._paused) if shown else None
-                pixels = self._load(key, source, persist=self.allow_read_ahead, visible=visible_now)
-            except PipelineScratchPending:
-                delay = min(delay, .05)
-                continue
-            except FallbackPaused:
-                delay = min(delay, .15)
-                break
-            except Exception as error:
-                self._report_error('tile', error, key[0])
-                pixels = None
-            if pixels is None:
-                wait = 30 if source else float('inf')
-                self._attempts[key] = source, time.monotonic() + wait, shown
-                delay = min(delay, wait)
-            else:
-                with self._window_lock:
-                    current, count = self._window
-                    if self._window is not window and not any(
-                            item == (key, source) for item in (current[:count] if self._lean else current)):
-                        continue
-                    self._set_ready(self.ready | {key: pixels})
-                if self.cache.notify is not None and index < visible:
-                    self.cache.notify()
+                if key in self.ready:
+                    continue
+                previous_source, retry, was_visible = self._attempts.get(key, (None, 0.0, False))
+                now = time.monotonic()
+                if previous_source == source and now < retry and (was_visible or not foreground):
+                    delay = min(delay, retry - now)
+                    continue
+                try:
+                    pixels = self.flash.load(files_cache_name(key), PIXEL_BYTES)
+                except OSError as error:
+                    self._report_error('flash-map', error, key[0])
+                    pixels = None
+                if pixels is not None:
+                    batch[key] = source, pixels
+                else:
+                    misses.append((key, source))
+            for key, source in misses:
+                if not current() or not foreground and (not self._can_prefetch() or self.cache.waiting):
+                    delay = min(delay, .15)
+                    break
+                try:
+                    pixels = self._decode_tile(source, current if foreground else None, files_cache_name(key))
+                except FallbackPaused:
+                    delay = min(delay, .15)
+                    break
+                except Exception as error:
+                    self._report_error('tile', error, key[0])
+                    pixels = None
+                if pixels is None:
+                    wait = 30 if source else float('inf')
+                    self._attempts[key] = source, time.monotonic() + wait, foreground
+                    delay = min(delay, wait)
+                else:
+                    batch[key] = source, pixels
+                    writes[key] = pixels
+            publish(batch)
+            # Once pixels are ready, a first flash write or directory scan no longer
+            # sits between the worker and the first usable frame.
+            if self._memory_gate == 'admitted' and not self._lean:
+                for key, pixels in writes.items():
+                    if not current() or self._lean or self.cache.waiting:
+                        break
+                    if self.admit_speculative is not None and not self.admit_speculative(0):
+                        break
+                    self.flash.store(files_cache_name(key), pixels)
+
+        load(entries[:visible], True)
+        if entries[visible:] and self.allow_page_prefetch:
+            load(entries[visible:], False)
         if self._window is window:
             self._check_memory(visible_keys, window)
             if self._memory_gate == 'critical':
                 try:
-                    self._trim_flash(window, visible_keys)
+                    self.flash.trim({files_cache_name(key) for key in visible_keys}, current)
                 except OSError as error:
                     files_log.warning('Could not trim Files thumbnail cache: %s', error)
             self._retry_window(window, delay)
 
-    def _load(self, key, source, *, persist, visible):
-        filename = files_cache_name(key)
-        path = os.path.join(self.directory, filename)
-        try:
-            pixels = map_pixels(path)
-            if pixels is not None:
-                if self._disk is not None:
-                    self._disk.pop(filename, None)
-                    self._disk[filename] = len(pixels)
-                return pixels
-        except FileNotFoundError:
-            pass
-        if source is None or self.cache.decoder is None:
+    def _decode_tile(self, sources, visible, name):
+        if not sources or self.cache.decoder is None:
             return None
-        # A mapped thumbnail needs no PNG scratch. Keep the existing guard at
-        # decode admission so the worker cannot retain two PNG scratch buffers.
-        pending = self.cache.pending
-        if pending is not None and pending[1].done():
-            raise PipelineScratchPending
+        if isinstance(sources, str):
+            sources = (sources,)
         if visible is None and native_scaler().scale is None:
             return None
-        if visible is None and self.admit_speculative is not None:
-            decoded = self.cache.decoder.decode_path(source, admit=self.admit_speculative)
-            if decoded is None:
-                raise FallbackPaused
-            _, width, height = decoded
-            # The source mapping is resident now. Check the remaining
-            # crop, alpha plane, padding and output before conversion.
-            remaining = (width * height * 5 + 96 * 1024 + 1023) // 1024
-            if not self.admit_speculative(remaining):
-                raise FallbackPaused
+
+        def admit(kib):
+            if visible is not None:
+                return visible() and available_kib() >= FILES_EVICT_KIB + kib
+            return self._can_prefetch() and (self.admit_speculative is None or self.admit_speculative(kib))
+
+        start = time.monotonic_ns() if self.trace else None
+        for source in sources:
+            try:
+                decoded = self.cache.decoder.decode_path(source, admit=admit)
+                break
+            except (OSError, ValueError) as error:
+                self._report_error('decode', error, source)
         else:
-            decoded = self.cache.decoder.decode_path(source)
+            return None
+        if decoded is None:
+            raise FallbackPaused
+        if self.trace:
+            self.trace.note('decode', name, start)
+            start = time.monotonic_ns()
         pixels = convert(*decoded, visible=visible, mapped=True)
-        if pixels is None or not persist or not self.allow_read_ahead:
-            return pixels
-        try:
-            self._store(path, filename, pixels)
-            return map_pixels(path) or pixels
-        except OSError as exc:
-            files_log.warning('Could not persist Files thumbnail %s: %s', key[0], exc)
+        if self.trace and pixels is not None:
+            self.trace.note('scale', name, start)
         return pixels
-
-    def _index_disk(self):
-        if self._disk is not None:
-            return
-        existing = []
-        try:
-            with os.scandir(self.directory) as entries:
-                for entry in entries:
-                    if entry.name.startswith('.files-write-') and entry.is_file(follow_symlinks=False):
-                        os.unlink(entry.path)
-                    if entry.name.endswith('.xrgb') and entry.is_file(follow_symlinks=False):
-                        stat = entry.stat(follow_symlinks=False)
-                        existing.append((stat.st_mtime_ns, entry.name, stat.st_size))
-        except FileNotFoundError:
-            pass
-        self._disk = {name: size for _, name, size in sorted(existing)}
-
-    def _remove_disk_entry(self, name):
-        try:
-            os.unlink(os.path.join(self.directory, name))
-        except FileNotFoundError:
-            pass
-        return self._disk.pop(name)
-
-    def _trim_flash(self, window, visible_keys):
-        self._index_disk()
-        keep = set(map(files_cache_name, visible_keys))
-        for name in self._disk.keys() - keep:
-            if self._window is not window:
-                return
-            self._remove_disk_entry(name)
-
-    def _store(self, path, filename, pixels):
-        os.makedirs(self.directory, exist_ok=True)
-        self._index_disk()
-        self._disk.pop(filename, None)
-        total = sum(self._disk.values())
-        while total + len(pixels) > FILES_DISK_LIMIT:
-            total -= self._remove_disk_entry(next(iter(self._disk)))
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=self.directory, prefix='.files-write-', delete=False) as output:
-                temporary = output.name
-                output.write(pixels)
-            os.replace(temporary, path)
-            temporary = None
-            self._disk[filename] = len(pixels)
-        finally:
-            if temporary is not None:
-                os.unlink(temporary)
 
 
 def files_image_source(lv, pixels):

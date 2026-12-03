@@ -86,7 +86,7 @@ class LanczosScaler:
         return area_downscale(pixels, sw, sh, w, h, checkpoint=checkpoint)
 
     def _downscale_native(self, pixels, sw, sh, w, h):
-        context = self.create(sw, sh, self.bgra, w, h, self.bgra, 0x200, None, None, None)
+        context = self.create(sw, sh, self.bgra, w, h, self.bgra, 0x200 | 0x40000, None, None, None)
         if not context:
             raise ValueError('sws_getContext could not allocate a Lanczos scaler')
         try:
@@ -181,36 +181,40 @@ def native_scaler():
     return _converter
 
 
-def convert(raw, sw, sh, *, visible=None, mapped=False):
+def convert(raw, sw, sh, *, width=WIDTH, height=HEIGHT, band=BAND, radius=RADIUS,
+            background=WELL, outside=OUTSIDE, visible=None, mapped=False):
     pixels = memoryview(raw).cast('B')
-    well, outside = _bgrx(WELL), _bgrx(OUTSIDE)
-    w, h = WIDTH, HEIGHT - BAND
-    # Copy the interleaved alpha plane in bounded slices. Regex needs a
-    # contiguous buffer, and large images can have a 1 MiB alpha plane.
-    alpha = pixel_buffer(sw * sh)
-    copy_alpha(memoryview(alpha), pixels)
-    bounds = _alpha_box(memoryview(alpha), sw)
-    alpha.close()
-    result = pixel_buffer(w * HEIGHT * 4)
+    well, outside = _bgrx(background), _bgrx(outside)
+    content_height = height - band
+    # Scan only alpha for the crop. Compositing onto the final background
+    # before resampling gives hidden RGB zero weight, including at soft edges.
+    with pixel_buffer(sw * sh) as alpha:
+        alpha_view = memoryview(alpha)
+        try:
+            copy_alpha(alpha_view, pixels)
+            bounds = _alpha_box(alpha_view, sw)
+        finally:
+            alpha_view.release()
+    result = pixel_buffer(width * height * 4)
     fill(result, well)
     if bounds is not None:
-        crop = _crop_box(bounds, sw, sh, w, h)
+        crop = _crop_box(bounds, sw, sh, width, content_height)
         flat = _flatten(pixels, sw, crop, well)
         cw, ch = crop[2] - crop[0], crop[3] - crop[1]
         nw, nh = cw, ch
-        if cw > w or ch > h:
-            if cw * h >= ch * w:
-                nw, nh = w, max(1, (ch * w + cw // 2) // cw)
+        if cw > width or ch > content_height:
+            if cw * content_height >= ch * width:
+                nw, nh = width, max(1, (ch * width + cw // 2) // cw)
             else:
-                nw, nh = max(1, (cw * h + ch // 2) // ch), h
+                nw, nh = max(1, (cw * content_height + ch // 2) // ch), content_height
             flat = native_scaler().downscale(flat, cw, ch, nw, nh, visible=visible)
             if flat is None:
                 return None
-        _canvas(result, flat, nw, nh, w, h)
-    _corners(result, w, HEIGHT, RADIUS, outside)
-    fill(memoryview(result)[3::4], b'\xff')
+        _canvas(result, flat, nw, nh, width, content_height)
+    _corners(result, width, height, radius, outside)
     return result if mapped else bytes(result)
-# Pixel routines from the design prototype.
+
+
 def _bgrx(value):
     return (_rgb(value) | 0xFF000000).to_bytes(4, "little")
 
@@ -276,27 +280,6 @@ def _flatten(pixels, source_width, box, well):
         view[row * row_bytes:(row + 1) * row_bytes] = pixels[yy + x0 * 4:yy + x1 * 4]
     alpha = pixel_buffer(size // 4)
     copy_alpha(memoryview(alpha), view[:size])
-    # Estimate the object's luma before flattening, with transparent pixels excluded.
-    samples = range(0, size, 64)
-    weight = sum(crop[i + 3] for i in samples)
-    if weight:
-        luma = sum(crop[i + 3] * (19 * crop[i] + 183 * crop[i + 1] + 54 * crop[i + 2]) for i in samples)
-        if luma < .2 * 255 * 256 * weight:
-            gamma = bytes(round(255 * (channel / 255) ** .7) for channel in range(256))
-            for start in range(0, size, 4096):
-                end = min(start + 4096, size)
-                view[start:end] = crop[start:end].translate(gamma)
-            view[3:size:4] = alpha
-            for index, opacity in enumerate(memoryview(alpha)):
-                if opacity == 0:
-                    continue
-                i = index * 4
-                luma = 19 * crop[i] + 183 * crop[i + 1] + 54 * crop[i + 2]
-                deficit = 46 * 256 - luma
-                if deficit > 0:
-                    span = 255 * 256 - luma
-                    for c in range(i, i + 3):
-                        crop[c] += ((255 - crop[c]) * deficit + span - 1) // span
     for run in TRANSPARENT.finditer(alpha):
         a, b = run.span()
         fill(view[a * 4:b * 4], well)

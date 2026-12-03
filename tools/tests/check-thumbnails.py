@@ -1,0 +1,323 @@
+
+#!/usr/bin/env python3
+"""Exercise Files paging, Start and active Print in the real LVGL app.
+
+Run under the host LVGL Python environment. APP_DIR can point at a baseline
+to collect a paired sample. KOBRA_HOST_SWSCALE points at the host vendor ABI shim.
+"""
+import argparse
+from collections import defaultdict
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import statistics
+import tempfile
+import time
+from types import SimpleNamespace
+from zipfile import ZipFile
+
+from PIL import Image, ImageDraw
+
+
+def fixture(path, index):
+    image = Image.new('RGBA', (512, 512), (11, 242, 255, 0))
+    draw = ImageDraw.Draw(image)
+    color = ((91 + 27 * index) % 256, (159 + 13 * index) % 256, 234)
+    draw.polygon([(74, 203), (285, 62), (445, 183), (232, 332)], fill=color)
+    draw.polygon([(74, 203), (232, 332), (232, 469), (74, 342)], fill=(36, 54, 83))
+    draw.polygon([(232, 332), (445, 183), (445, 310), (232, 469)], fill=(79, 127, 186))
+    for line in range(16):
+        offset = line * 6
+        draw.line([(96 + offset, 206 + offset), (298 + offset, 78 + offset)],
+                  fill=(233, 248, 255, 230), width=2)
+    draw.line([(75, 204), (232, 333), (444, 183)], fill=(200, 232, 248, 128), width=3)
+    image.save(path)
+
+
+def summarize(samples):
+    def stats(values):
+        return [round(x, 3) for x in (statistics.median(values),
+                sorted(values)[math.ceil(len(values) * .95) - 1], min(values), max(values))]
+    return {stage: stats(values) for stage, values in samples.items() if values}
+
+
+def run(base, output, repeats):
+    checks_path = Path(__file__).with_name('check-growth-deadline.py')
+    spec = importlib.util.spec_from_file_location('growth_checks', checks_path)
+    checks = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checks)
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='kobra-thumb-host-', ignore_cleanup_errors=True) as directory:
+        work = Path(directory)
+        checks.stage_app(work, base)
+        os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_HERO_TINT_WORKER='0', KOBRA_INSTANT_NAV='0',
+                          KOBRA_ADAPTIVE_RAM='1', KOBRA_PRINTMODE='0', KOBRA_UI_BOOST='0',
+                          KOBRA_MOONRAKER='http://127.0.0.1:1',
+                          KOBRA_THUMB_TRACE=str(output / 'candidate-trace.jsonl'))
+        main, moon, lv = checks.host_lvgl(work)
+        moon.CACHE = str(work / 'cache')
+        main.ICONS = str(work / 'assets/lucide-sub.ttf')
+        import files_thumb_pixels as pixels
+        import memory_budget as policy
+        import thumb_cache as thumbs
+        from ui_priority import Foreground
+        from kms_display import Scanout
+
+        pixels.VENDOR_LIB = os.environ['KOBRA_HOST_SWSCALE']
+        assert pixels.native_scaler().scale is not None
+        headroom = 100_000
+        policy.available_kib = thumbs.available_kib = lambda: headroom
+        policy.rss_kib = lambda: 28 * 1024
+        policy.psi_avg10 = lambda: 0
+        policy.MemoryBudget.start = lambda *_: None
+        Foreground.set_nice = lambda *_: None
+        checks.fake_kms(work, (base / 'boot-assets/startup.raw').read_bytes())
+
+        files, meta = [], {}
+        for i in range(12):
+            name = f'Layer study {i + 1:02}.gcode'
+            file = {'path': name, 'size': 124000 + i, 'modified_ns': 100 + i}
+            files.append(file)
+            big, small = work / f'preview-{i}.png', work / f'preview-{i}-small.png'
+            fixture(big, i)
+            # Use the same plate render at a lower resolution.
+            with Image.open(big) as image:
+                image.resize((288, 288), Image.Resampling.LANCZOS).save(small)
+            meta[name] = dict(_revision=moon.file_revision(file), time=1750, weight=18,
+                              layers=240, swaps=0, tools=[{'t': 0, 'type': 'PLA', 'color': 0x8AB2DC}],
+                              thumb=str(big), thumb_w=512, thumb_h=512, thumb_small=str(small),
+                              thumb_small_w=288, thumb_small_h=288,
+                              thumbnail_variants=[(str(small), 288, 288), (str(big), 512, 512)])
+
+        candidate = hasattr(thumbs, 'PreviewKey')
+        if candidate:
+            with ZipFile(work / 'plate.gcode.3mf', 'w') as archive:
+                archive.writestr('Metadata/slice_info.config', '<config/>')
+                archive.writestr('Metadata/plate_1.gcode', '; total layer number: 240')
+                archive.writestr('Metadata/plate_2.gcode', '')
+                archive.write(work / 'preview-0-small.png', 'Metadata/plate_1.png')
+                archive.write(work / 'preview-0.png', 'Metadata/plate_1_512x512.png')
+                archive.write(work / 'preview-0.png', 'Metadata/plate_2.png')
+            selected = moon._meta_3mf('plate.gcode.3mf', lambda: None)
+            assert selected['thumb_w'] == 512 and selected['layers'] == 240
+            assert Path(selected['thumb']).read_bytes() == (work / 'preview-0.png').read_bytes()
+            # Alpha-zero RGB is irrelevant. Smaller sources retain their exact footprint.
+            red = bytes((20, 30, 180, 255))
+            transparent_a = bytes((1, 2, 3, 0))
+            transparent_b = bytes((216, 132, 212, 0))
+            convert = lambda raw: pixels.convert(raw, 3, 1, width=8, height=4, band=0, radius=0)
+            a = convert(transparent_a + red + transparent_a)
+            assert a == convert(transparent_b + red + transparent_b) and a.count(red) == 1
+            assert thumbs.thumbnail_paths(meta[files[0]['path']])[0].endswith('preview-0.png')
+
+        class FixtureMoon(moon.Moon):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self.state = self.last_online = checks.READY
+                self.files = files
+                self.files_ready = True
+                self._by_path = {row['path']: row for row in files}
+                self._meta = meta.copy()
+
+            def quiet(self, *_args):
+                pass
+
+            _subscribe = _initial_status = _refresh_loop = _job_loop = _meta_loop = quiet
+
+        def pointer(app):
+            device = lv.evdev_create(lv.INDEV_TYPE.POINTER, None)
+            device.set_display(app.disp)
+            return SimpleNamespace(indev=device, reports=SimpleNamespace(queue=[]))
+
+        main.Moon = FixtureMoon
+        main.App.create_pointer = pointer
+        app = main.App()
+        cache = main._thumb_cache
+        window = app.files_thumbs
+        original = app.refresh_file_tile
+        tiles = {}
+        present, publish = {}, {}
+        page_seen = None
+        samples = defaultdict(list)
+        events = []
+
+        def timed(fn, stage, *, hits_only=False):
+            def call(*args, **kwargs):
+                start = time.monotonic_ns()
+                outcome = fn(*args, **kwargs)
+                if outcome is not None or not hits_only:
+                    samples[stage].append((time.monotonic_ns() - start) / 1e6)
+                return outcome
+            return call
+        cache.decoder.decode_path = timed(cache.decoder.decode_path, 'png-decode')
+        thumbs.convert = timed(thumbs.convert, 'grid-scale')
+        thumbs.map_pixels = timed(thumbs.map_pixels, 'map-hit', hits_only=True)
+        sample_offsets = [((479 - y) * 800 + 799 - x) * 4
+                          for y in (169, 341) for x in (228, 452, 676)]
+
+        def refresh(tile, key, metadata, backing, *args):
+            before = time.monotonic_ns()
+            changed = original(tile, key, metadata, backing, *args)
+            if app.current.key == app.view == ('browse', 'files'):
+                tiles[tile] = key, backing is not None
+                if backing is not None and key not in publish:
+                    done = time.monotonic_ns()
+                    publish[key] = done
+                    samples['widget-call'].append((done - before) / 1e6)
+            return changed
+        app.refresh_file_tile = refresh
+
+        complete = Scanout._complete
+        def observed_complete(scanout, ns):
+            nonlocal page_seen
+            frame = scanout._device.pending
+            if app.view == ('browse', 'files') and set(present) == {key for key, ready in tiles.values() if ready}:
+                shadow = lv.ffi.buffer(scanout._pixels, 800 * 480 * 4)
+                if all(frame[i:i + 3] == shadow[i:i + 3] and frame[i:i + 3] != b'\x16\x13\x11'
+                       for i in sample_offsets):
+                    page_seen = page_seen or ns
+            complete(scanout, ns)
+        Scanout._complete = observed_complete
+        last_tick = time.monotonic()
+
+        def pump(until, timeout=4):
+            nonlocal last_tick
+            end = time.monotonic() + timeout
+            while True:
+                now = time.monotonic()
+                advance = int((now - last_tick) * 1000)
+                lv.tick_inc(advance)
+                last_tick += advance / 1000
+                lv.timer_handler()
+                app.display_pipeline.service()
+                app.display_pipeline.present(wait_all=True)
+                app.handle_wake()
+                if until():
+                    return
+                if now > end:
+                    raise AssertionError((app.view, len(window.ready), tuple(tiles.values()),
+                                          (work / 'app.log').read_text()[-6000:]))
+                time.sleep(.001)
+
+        def dwell(seconds):
+            end = time.monotonic() + seconds
+            pump(lambda: time.monotonic() >= end, timeout=seconds + 1)
+
+        def screenshot(name):
+            frame = app.display_pipeline.scanout._device.pending
+            image = Image.frombytes('RGB', (800, 480), frame, 'raw', 'BGRX')
+            image.transpose(Image.Transpose.ROTATE_180).save(output / f'{name}.png')
+
+        def visit(page, mode, action):
+            nonlocal page_seen
+            tiles.clear()
+            publish.clear()
+            present.clear()
+            page_seen = None
+            for item in files[page * 6:page * 6 + 6]:
+                present[moon.file_revision(item)] = None
+            ready_at_turn = sum(key in window.ready for key in present)
+            # This drives the App page action directly. Its timestamp is the
+            # logical release, rather than an emulated touch-driver timestamp.
+            app.last_touch = time.monotonic()
+            start = time.monotonic_ns()
+            action()
+            pump(lambda: page_seen is not None)
+            total_ms = (page_seen - start) / 1e6
+            post_ms = (page_seen - max(publish.values())) / 1e6
+            samples[mode].append(total_ms)
+            samples[f'{mode}-post-publication'].append(post_ms)
+            events.append(dict(mode=mode, ready_at_turn=ready_at_turn, page=page, ms=total_ms,
+                               post_ms=post_ms, start_ns=start, first_frame_ns=page_seen))
+
+        # Get an active Browse root before measuring. Disable unrelated idle
+        # hero work for both arms, while keeping the adaptive Files admission.
+        app.prebuild_views.clear()
+        app.growth_pending = False
+        app.schedule_growth = lambda *_args: None
+        app.run_idle_work = lambda *_args: None
+
+        def seed_flash(folder):
+            Path(folder).mkdir(exist_ok=True)
+            for key, buffer in window.ready.items():
+                (Path(folder) / thumbs.files_cache_name(key)).write_bytes(buffer)
+
+        for trial in range(repeats):
+            app.nav('home')
+            if window._pending is not None:
+                pump(lambda: window._pending is None or window._pending.done())
+                window.pump()
+            window._set_ready({})
+            window._attempts.clear()
+            folder = str(work / f'raw-{trial}')
+            if candidate:
+                window.flash.directory = folder
+                window.flash._disk = None
+            else:
+                window.directory = folder
+                window._disk = None
+            app.files_page = 0
+            visit(0, 'cold-first-page', lambda: app.nav('files'))
+            if trial == 0:
+                screenshot('files')
+            dwell(.30)
+            visit(1, 'forward-300ms', lambda: app.files_turn(1))
+            seed_flash(folder)
+            dwell(.06)
+            visit(0, 'return-after-60ms', lambda: app.files_turn(-1))
+            # Ensure both arms are measured over raw flash with identical
+            # admission flags, even if the baseline skipped flash writes.
+            seed_flash(folder)
+            window._set_ready({})
+            window._attempts.clear()
+            visit(1, 'flash-forward', lambda: app.files_turn(1))
+
+        app.open_start(files[0]['path'])
+        pump(lambda: app.view[1] == 'start' and all(key in cache.entries for key in cache.live.values()))
+        dwell(.08)
+        screenshot('start')
+        if candidate:
+            assert any(key.width == 256 and key.height == 224 for key in cache.entries)
+        name = files[0]['path']
+        app.moon.state = {**checks.READY,
+                           'print_stats': {'state': 'printing', 'filename': name, 'print_duration': 650,
+                                           'total_duration': 650, 'info': {'current_layer': 62, 'total_layer': 240}},
+                           'virtual_sdcard': {'progress': .27}, 'display_status': {'progress': .27},
+                           'mmu': {'action': 'Idle', 'gate': 0, 'gate_status': [1, 0, 0, 0],
+                                   'gate_color': ['8AB2DC', '', '', ''], 'gate_material': ['PLA', '', '', '']}}
+        app.browse = False
+        app.request_update()
+        pump(lambda: app.view[0] == 'print' and (not candidate or any(
+            key.width == 256 and key.height == 136 and key in cache.entries for key in cache.live.values())))
+        dwell(.08)
+        screenshot('print')
+        if candidate:
+            # Real adaptive shedding must discard unpinned previews and
+            # previous-page pixels even while the active Print preview is live.
+            active = set(cache.live.values())
+            cache.shed_unpinned()
+            assert set(cache.entries) <= active and any(key.height == 136 for key in cache.entries)
+            window.set_lean(True)
+            assert len(window.ready) <= 6
+            assert any(event['mode'] == 'forward-300ms' and event['ready_at_turn'] == 6 for event in events)
+        log = (work / 'app.log').read_text()
+        assert 'Traceback' not in log, log[-10000:]
+        rss = int(next(line.split()[1] for line in Path('/proc/self/status').read_text().splitlines()
+                       if line.startswith('VmHWM:')))
+        result = dict(samples=summarize(samples), count=repeats, routes=events, peak_rss_kib=rss)
+        (output / 'results.json').write_text(json.dumps(result, indent=2) + '\n')
+        print(json.dumps({key: value for key, value in result.items() if key != 'routes'}))
+        app.display_pipeline.close()
+        if cache.worker is not None:
+            cache.worker.shutdown(wait=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('app', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--repeats', type=int, default=24)
+    args = parser.parse_args()
+    run(args.app.resolve(), args.output.resolve(), args.repeats)
