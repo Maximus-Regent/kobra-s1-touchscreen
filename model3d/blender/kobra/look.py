@@ -139,6 +139,36 @@ def materials():
     filament()
 
 
+def printer_surface_detail():
+    """Keep the powder-coated bed and printed toolhead badge visible through the door."""
+    plate = M("PEI_Plate")
+    grain(plate, scale=1250, strength=0.42, distance=0.00055, rough=0.59, rough_var=0.04)
+    nt = plate.node_tree
+    coords = next(n for n in nt.nodes if n.type == "TEX_COORD")
+    # The individual granules are sub-pixel on the panel. Their aggregate reflectance is
+    # visible at a coarser scale and the finer bump still shows up in the 4K masters.
+    flecks = nt.nodes.new("ShaderNodeTexNoise")
+    flecks.inputs["Scale"].default_value = 285
+    flecks.inputs["Detail"].default_value = 1
+    nt.links.new(coords.outputs["Object"], flecks.inputs["Vector"])
+    tint = nt.nodes.new("ShaderNodeValToRGB")
+    tint.label = "PEI powder coat"
+    ramp = tint.color_ramp
+    ramp.elements[0].position = 0.25
+    ramp.elements[0].color = (*C.srgb("#17181A"), 1)
+    ramp.elements[1].position = 0.75
+    ramp.elements[1].color = (*C.srgb("#3C3D40"), 1)
+    nt.links.new(flecks.outputs["Fac"], tint.inputs["Fac"])
+    nt.links.new(tint.outputs["Color"], _bsdf(plate).inputs["Base Color"])
+
+    logo = bpy.data.objects.get("INT_THLogo")
+    if logo is not None:
+        logo.data.size = 0.0088
+        logo.data.offset = 0.00017
+        ink = M("INT_BadgeInk") or C.principled("INT_BadgeInk", color=C.srgb("#33363A"), rough=0.65, spec=0.18)
+        logo.data.materials[0] = ink
+
+
 def filament():
     """Wound filament: glossy strands. Anisotropic highlight with the tangent running AROUND the spool
     axis (X) gives the characteristic band of light across the winding; coat for the PETG/PLA sheen.

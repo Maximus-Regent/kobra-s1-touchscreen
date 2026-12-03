@@ -33,7 +33,8 @@ Each script writes into `app/` by default. Set `OUT=<dir>` to build elsewhere. A
 
 `boot_player/build_frames.py` bakes `app/boot-assets/` from the Home turntable: panel-native rotated frames,
 the status plates, the pulse animation and the SSID glyph atlas. It needs Python 3 with Pillow and the icon
-pipeline in [`tools/icons`](../tools/icons/) (run its `build.sh` first).
+pipeline in [`tools/icons`](../tools/icons/) (run its `build.sh` first). Install liblz4 on the build host to
+bake from an LZ4 Home pack.
 
 ```sh
 python3 native/boot_player/build_frames.py            # reads app/hero/kobra_printer, writes native/boot_player/out/

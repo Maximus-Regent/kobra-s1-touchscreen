@@ -4,6 +4,7 @@ The camera and lights stay fixed; the turntable rotates KOBRA_ROOT about Z, like
 turntable, so highlights sweep across the panels as it turns.
 """
 import math
+import os
 from pathlib import Path
 import bpy
 from mathutils import Vector
@@ -49,6 +50,8 @@ def setup_render(res_x=1200, res_y=1200, samples=256, transparent=False, denoise
     sc.render.engine = "CYCLES"
     prefs = bpy.context.preferences.addons["cycles"].preferences
     backend, devices = _render_device(prefs)
+    if backend == "CPU" and os.environ.get("KOBRA_REQUIRE_GPU") == "1":
+        raise RuntimeError("Cycles found no supported GPU for the render")
     sc.cycles.device = "CPU" if backend == "CPU" else "GPU"
     sc.cycles.samples = samples
     sc.cycles.use_adaptive_sampling = True

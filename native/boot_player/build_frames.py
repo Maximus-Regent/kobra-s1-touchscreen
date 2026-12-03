@@ -14,8 +14,10 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 TRACK = Path(__file__).resolve().parent
 ROOT = TRACK.parents[1]
 sys.path.insert(0, str(ROOT / 'app'))
+sys.path.insert(0, str(ROOT / 'tools/assets'))
 
 from hero_layout import HOME_HERO_RECT  # noqa: E402
+from lz4_block import LZ4Blocks  # noqa: E402
 from waiting_art import BODY_BASELINE, COPY, PHASES as WAIT_PHASES, STATUS_H, STATUS_W, STATUS_X, STATUS_Y  # noqa: E402
 from waiting_art import TITLE_BASELINE, TITLE_X  # noqa: E402
 
@@ -42,7 +44,7 @@ def load_frames(source, partial):
     manifest = json.loads((source / 'manifest.json').read_text())
     size = HERO[2:]
     if manifest.get('layout') != 'printer' or (manifest['width'], manifest['height']) != size:
-        raise ValueError('Boot and Home require a native 336×428 printer-only turntable')
+        raise ValueError(f'Boot and Home require a native {size[0]}×{size[1]} printer-only turntable')
     count = manifest['frame_count']
     if not 2 <= count <= 360:
         raise ValueError('Expected 2–360 Home frames')
@@ -52,6 +54,9 @@ def load_frames(source, partial):
     if ([row['index'] for row in rows] != list(range(len(rows)))
             or len(rows) > count or not partial and len(rows) != count):
         raise ValueError('Home frame indices must be contiguous and zero-based')
+    fmt = manifest.get('format')
+    lz4 = LZ4Blocks() if fmt == 'xrgb8888-lz4' else None
+    decoded_size = math.prod(size) * 4
     images, digests = [], []
     for row in rows:
         path = source / row['light_off']
@@ -66,11 +71,17 @@ def load_frames(source, partial):
             image.paste(rgba, mask=rgba.getchannel('A'))
         else:
             data = path.read_bytes()
-            if manifest['format'] == 'xrgb8888-zlib':
+            if lz4 is not None:
+                checksum = row.get('crc32', {}).get('light_off')
+                if (len(data) != row.get('bytes', {}).get('light_off')
+                        or type(checksum) is not int or zlib.crc32(data) != checksum):
+                    raise ValueError(f'{path} has the wrong LZ4 length or checksum')
+                data = lz4.decompress(data, decoded_size)
+            elif fmt == 'xrgb8888-zlib':
                 data = zlib.decompress(data)
-            elif manifest['format'] != 'xrgb8888':
-                raise ValueError('Expected XRGB8888 or native lossless PNG assets')
-            if len(data) != math.prod(size) * 4:
+            elif fmt != 'xrgb8888':
+                raise ValueError('Expected an XRGB8888 pack or native lossless PNG assets')
+            if len(data) != decoded_size:
                 raise ValueError(f'{path} has the wrong decoded length')
             image = Image.frombytes('RGB', size, data, 'raw', 'BGRX')
         images.append(image)

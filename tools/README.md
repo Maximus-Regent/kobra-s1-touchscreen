@@ -4,7 +4,7 @@
 |---|---|
 | [`fakemoon/`](fakemoon/) | Fake-Moonraker test harness and touch injector for exercising every screen without touching the printer |
 | [`icons/`](icons/) | Pixel-fitted icon pipeline: Lucide SVG sources → A8 and ARGB packs used by the app |
-| [`assets/pack_turntable.py`](assets/pack_turntable.py) | Packs turntable frame sets into the app's zlib frame format |
+| [`assets/pack_turntable.py`](assets/pack_turntable.py) | Packs numbered frames for LVGL or transcodes layered Home packs to LZ4 or raw |
 | [`tests/`](tests/) | Host regression tests for app behaviour, run against host LVGL |
 | [`perf/`](perf/) | Per-track perf harnesses, panel sessions, analyzers and their reports (archived from the build sprint) |
 | [`retirement/`](retirement/) | Stock-UI (K3SysUi) retirement kit: panel session, recovery and release verifiers |
@@ -47,6 +47,8 @@ Pillow, Cairo and librsvg, and it uses `app/fonts/Inter-SemiBold.ttf` for the pr
 App tests in `tests/` drive the real `App` with in-process fixtures for Moonraker, KMS and memory, so they never
 touch a printer. They need a host (x86-64) build of the printer's LVGL with the stock Python binding, built from the
 same LVGL commit and `lv_conf.h`. Point `KOBRA_HOST_LVGL` at the directory that contains its `lvgl` package.
+For LZ4 Home packs, build the [hero codec](../native/README.md). The app fixtures look in
+`native/hero_codec/build/` for the host library, or use `KOBRA_HERO_CODEC_LIB` when set.
 
 ```sh
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-growth-deadline.py all
@@ -54,6 +56,7 @@ KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-runout-resume.py
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py --rapid
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py --reconnect
+python3 -B tools/tests/check-home-pack.py  # Pillow and liblz4
 ```
 
 ### Screenshot matrix

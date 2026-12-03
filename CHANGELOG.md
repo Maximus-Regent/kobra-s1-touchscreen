@@ -14,6 +14,10 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Re-render the Home printer hero at 4× supersampling with sharper glass and frame edges, visible build-plate
+  grain and a clearer toolhead badge. The 340×428 art shares its layout and 72 angles with the rebaked boot
+  player. Both light variants retain live filament colour and the printer's status face.
+
 - Center the Home title on the shared top-bar baseline and show its live status face on the printer model.
 - Keep Files paging and its neighbouring page under the finger, and use the shared flick and rebound easing for
   Settings, Controls and the start-sheet slot picker. Extended slot catalogs peek past the first four cards.
