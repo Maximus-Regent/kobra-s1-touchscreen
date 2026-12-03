@@ -44,7 +44,7 @@ printers, next to the stock Klipper/Moonraker stack. The stock firmware stays un
   is busy.
 
 <p align="center">
-  <img src="docs/media/renders/turntable.webp" alt="Home hero turntable loop" width="260">
+  <img src="docs/media/renders/turntable.webp" alt="Home hero turntable loop" width="430">
   &nbsp;&nbsp;
   <img src="docs/media/renders/ace.png" alt="ACE Pro render used on the Filament screen" width="368">
 </p>
@@ -53,11 +53,11 @@ printers, next to the stock Klipper/Moonraker stack. The stock firmware stays un
 
 | | | |
 |---|---|---|
-| ![Files](docs/media/screens/files.png) | ![Printing](docs/media/screens/print.png) | ![Controls](docs/media/screens/controls.png) |
+| <img src="docs/media/screens/files.png" alt="Files" width="260"> | <img src="docs/media/screens/print.png" alt="Printing" width="260"> | <img src="docs/media/screens/controls.png" alt="Controls" width="260"> |
 | **Files**: six-tile grid, native thumbnail scaler | **Print**: live progress, filament and Tune | **Controls**: temperature and motion |
-| ![Slot picker](docs/media/screens/slot-picker.png) | ![Paused, filament runout](docs/media/screens/paused-runout.png) | ![Settings](docs/media/screens/settings.png) |
+| <img src="docs/media/screens/slot-picker.png" alt="Slot picker" width="260"> | <img src="docs/media/screens/paused-runout.png" alt="Paused, filament runout" width="260"> | <img src="docs/media/screens/settings.png" alt="Settings" width="260"> |
 | **Start**: slot picker with material checks | **Paused**: runout guidance | **Settings**: one long-press back to stock |
-| ![Boot and Wi-Fi wait](docs/media/screens/boot-wifi.png) | ![Offline](docs/media/screens/offline.png) | ![Error card](docs/media/screens/error-card.png) |
+| <img src="docs/media/screens/boot-wifi.png" alt="Boot and Wi-Fi wait" width="260"> | <img src="docs/media/screens/offline.png" alt="Offline" width="260"> | <img src="docs/media/screens/error-card.png" alt="Error card" width="260"> |
 | **Boot**: native Wi-Fi wait | **Offline**: recovery actions | **Errors**: plain-language cards |
 
 More renders and the full design system are in [docs/DESIGN.md](docs/DESIGN.md).
@@ -168,8 +168,6 @@ Open before 1.0. The full list is in [docs/RUNBOOK.md#open-items](docs/RUNBOOK.m
   measured precursor builds.
 - A supervised real print: start, pause, resume, stop and complete with the stock UI paused.
 - The physical boot-to-Home handoff timing and a one-hour soak on the panel.
-- The README stills and turntable still show the earlier render. The app's hero pack already uses the r4.1 studio
-  lighting with a live on-device screen. The [media layout](docs/media/README.md) makes the stills a drop-in swap.
 
 ## Credits
 

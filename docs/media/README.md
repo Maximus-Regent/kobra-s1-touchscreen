@@ -1,41 +1,26 @@
-# README media
+# Documentation media
 
-Everything the README and docs show lives here, with stable file names, so a new render or screenshot is a
-drop-in replacement with no Markdown edits.
+Use the published files for README and design pages. The filenames below are the paths to replace when refreshing the art.
 
-| Path | Used by | Source | Format and budget |
-|---|---|---|---|
-| `renders/hero.jpg` | README banner | `model3d` `render_stills.py`, front-right detail still | JPEG, 900 px wide, ≤ 300 KB |
-| `renders/turntable.webp` | README | `device/kobra_printer_master/light_on/f000–f071.png`, 12 fps loop | animated WebP, ≤ 2 MB |
-| `renders/ace.png` | README, DESIGN | `composite.py` preview of the ACE with real slot colours | PNG |
-| `renders/{front_right,front_left,rear_right,front_right_light_off,front_right_red}.png` | DESIGN | `render_stills.py` 2× stills | PNG, ≤ 500 KB each |
-| `renders/home-r41-before-after.jpg` | DESIGN | Home hero pack `c52b0a1be898…` against r4.1 `63aed96f15af…` with the r5 Home on the display layer, f000 and f036, lamp on and off | JPEG, ≤ 500 KB |
-| `renders/status-faces-r41-states.jpg` | DESIGN | The seven status faces on the hero's screen at f000, f012 and f066, lamp on and off, at 1:1 and 3× (r4.1 faces) | JPEG, 1600 px wide, ≤ 500 KB |
-| `renders/status-faces-r42-progress.png` | DESIGN | Printing and Heating faces, r4.1 against r4.2 | PNG, 1:1, ≤ 500 KB |
-| `screens/ux2-*.png` | CHANGELOG, PRs | Walkthrough-2 before and after strips: Home status word (N1), loaded tube colour (M3), Resume interlock (N2) | PNG, labelled 800×480 host captures |
-| `panel/l1711-rel/*.png` | PRs, PERFORMANCE evidence | Physical scanout captures from the L17.11-REL panel hold: Filament with the ACE, Home with the lamp off and on, Home with blue, red and white loaded | PNG, 800×480, decoded from confirmed KMS scanout |
-| `screens/*.png` | README, DESIGN | 800×480 panel or host captures of the app | PNG |
-| `before-after/*-compare.png` | docs/notes | Sprint report crops of the old app against the new design: Home hero, ACE spool row, Files thumbnail, icon row | PNG, labelled, ≤ 150 KB each |
+| Files | Source | Publication format |
+|---|---|---|
+| `renders/hero.jpg` | Front-right Blender Cycles still | Native 3840 px wide or larger, JPEG quality 92+ |
+| `renders/{front_right,front_left,rear_right,front_right_light_off,front_right_red}.png` | Printer studio views, including the rear filament hub, lamp-off view and red filament | Native 3840 px wide or larger, lossless PNG |
+| `renders/ace.png` | Blender Cycles still of the ACE Pro with coloured spools | Native 3840 px wide or larger, lossless PNG |
+| `renders/turntable.webp` | Complete rotation of the Blender printer scene | 3840 px wide, looping animated WebP at quality 92+, target 25 MB or less |
+| `screens/*.png` | Host LVGL captures from the app and an isolated Moonraker fixture. The Wi-Fi screen comes from a host run of the native boot player. | 3200 × 1920 PNG, exact 4× nearest-neighbour. The 800 × 480 originals are in [`screens/1x/`](screens/1x/). |
+| `panel/l1711-rel/*.png` | Physical KMS scanout from the L17.11-REL panel hold | 3200 × 1920 PNG, exact 4× nearest-neighbour. The 800 × 480 originals are in [`panel/l1711-rel/1x/`](panel/l1711-rel/1x/). |
+| `renders/{home-r41-before-after,status-faces-r41-states,status-faces-r42-progress}.png` | Archived r4.1 and r4.2 runtime and status-face comparisons | Integer nearest-neighbour PNG, at least 3840 px wide. Source plates are in [`renders/1x/`](renders/1x/). |
+| `thumbnail-comparison/{native-1x,nearest-4x}.png` | Before and after crops for the Home, Files, Start and Print thumbnail update | 3840 px-wide comparison canvases with 1:1 crops and exact 4× nearest-neighbour crops |
+| `screens/icon-rendering.png`, `screens/live-type-comparison.png` | Panel icon and live readout comparisons | 3840 px wide, integer nearest-neighbour PNG |
+| `screens/ux2-*.png`, `before-after/*-compare.png` | Walkthrough-2 comparison strips and archived crops of the earlier Home, ACE, Files and icon row | PNG at least 3840 px wide. Enlarge with integer nearest-neighbour if needed and retain the source plate. |
 
-## Swapping in a new render
+## Publishing a refresh
 
-1. Render the stills (`model3d/build_all.sh`, or `render_stills.py` alone).
-2. Regenerate the media at the same names and budgets, for example with Pillow:
+1. Render Blender artwork at the intended pixel dimensions. Use PNG for lossless stills and quality 92 or higher for WebP or JPEG. For the loop, render each frame at the publication dimensions and encode as animated WebP to play inline on GitHub.
+2. Capture LVGL screens at 800 × 480. Store the original in `1x/` and save a PNG at 3200 × 1920 with Pillow's `Image.Resampling.NEAREST`. Keep older comparisons tied to the original captured pixels.
+3. Put images over 2 MB through Git LFS when they display inline on GitHub. Add the paths to [`.gitattributes`](../../.gitattributes), and open the affected page on the PR branch to check that the image decodes. If the inline viewer cannot load an LFS image, keep an inline Git copy within GitHub's size limit.
+4. Keep the image's natural dimensions in the asset and set a readable display width using `<img width="…">` in Markdown. Update the table when a path or format changes.
 
-   ```python
-   from PIL import Image
-   hero = Image.open('model3d/renders/printer_hero_front_right_detail.png').convert('RGB')
-   hero.resize((900, round(hero.height * 900 / hero.width)), Image.LANCZOS).save(
-       'docs/media/renders/hero.jpg', quality=90, optimize=True, progressive=True)
-   frames = [Image.open(f'model3d/device/kobra_printer_master/light_on/f{i:03d}.png').convert('RGB') for i in range(72)]
-   frames[0].save('docs/media/renders/turntable.webp', save_all=True, append_images=frames[1:],
-                  duration=83, loop=0, quality=82, method=6)
-   ```
-
-3. Open a `media/…` PR with before and after thumbnails in the description.
-
-## Screenshot hygiene
-
-Screenshots must not show LAN addresses, network names, serial numbers or anything else that identifies a
-real installation. Redact them before committing. The Settings capture shows placeholder text in the Wi-Fi
-row.
+Strip image text, EXIF and XMP metadata before publishing and confirm that the decoded pixels match.
+Scan the published images for local paths and email addresses. Use synthetic files and network information in new captures. Redact real addresses, network names, serial numbers and installation details from any evidence you publish.

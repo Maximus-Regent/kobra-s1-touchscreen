@@ -48,7 +48,10 @@ that could interrupt a running print, starve `gklib`, or remove the way back to 
 ## Large files
 
 Render packs, raw boot frames and other binary runtime assets go through Git LFS (see
-[`.gitattributes`](.gitattributes)). Keep README media under 2 MB per file in `docs/media/`.
+[`.gitattributes`](.gitattributes)). Render documentation art natively at 3840 px wide or larger. Publish
+800 × 480 captures as 3200 × 1920 nearest-neighbour PNGs and retain the originals. Use LFS for media over
+2 MB when GitHub displays it inline, and confirm the PR branch renders the images at the intended widths.
+See [docs/media/README.md](docs/media/README.md) for formats and animation budgets.
 
 ## Releases
 

@@ -35,3 +35,13 @@ app/hero_tint_worker binary
 app/fonts/Inter-ExtraBold.ttf filter=lfs diff=lfs merge=lfs -text
 app/fonts/Inter-Medium.ttf filter=lfs diff=lfs merge=lfs -text
 app/fonts/Inter-SemiBold.ttf filter=lfs diff=lfs merge=lfs -text
+
+# Documentation renders served by GitHub (Git LFS)
+docs/media/renders/ace.png filter=lfs diff=lfs merge=lfs -text
+docs/media/renders/front_left.png filter=lfs diff=lfs merge=lfs -text
+docs/media/renders/front_right.png filter=lfs diff=lfs merge=lfs -text
+docs/media/renders/front_right_light_off.png filter=lfs diff=lfs merge=lfs -text
+docs/media/renders/front_right_red.png filter=lfs diff=lfs merge=lfs -text
+docs/media/renders/rear_right.png filter=lfs diff=lfs merge=lfs -text
+docs/media/renders/status-faces-r41-states.png filter=lfs diff=lfs merge=lfs -text
+docs/media/renders/turntable.webp filter=lfs diff=lfs merge=lfs -text
