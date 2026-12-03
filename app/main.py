@@ -1341,6 +1341,8 @@ class App:
         self.snapshots = None
         self.kms_loop_running = False
         self.rail_target = None
+        self.rail_prepare_s = 0.0
+        self.rail_prepare_reason = None
         self.snapshots_enabled = os.environ.get('KOBRA_INSTANT_NAV', '1') == '1'
         self.disp.get_refr_timer().set_period(FRAME_MS)
         lv.anim_get_timer().set_period(FRAME_MS)
@@ -1955,12 +1957,16 @@ class App:
 
     def nav(self, k, *, rail=False):
         self.tab = k
-        if rail and self.snapshots is not None:
+        if rail:
             self.rail_target = BROWSE_VIEWS[k]
-            self.render_pending = True
-            self.contact_timer.ready()
-            return
-        self.rail_target = None
+            self.rail_prepare_s = 0.0
+            self.rail_prepare_reason = None
+            if self.snapshots is not None:
+                self.render_pending = True
+                self.contact_timer.ready()
+                return
+        else:
+            self.rail_target = None
         self.render()
 
     def desired_view(self):
@@ -2025,33 +2031,34 @@ class App:
             self.ui_priority.interaction()
         snapshots = self.snapshots
         entry = None
-        prepared_cut = False
+        projected = False
+        rail_tap = view == self.rail_target
+        rail_reason = 'already-visible' if screen is previous else 'display-unavailable'
+        rail_effect = 'cut'
         if snapshots is not None:
             snapshots.waiting = False
-            if (view == self.rail_target and screen is not previous and self.toast_obj is None and
-                    not self.modal_open() and self.pstate() in ('standby', 'complete')):
-                cut = snapshots.effect == 'cut'
-                if (cut and self.frame_pending is None and not self.moon.busy.get('filament')
-                        and not self.printmode.lean_requested()
-                        and snapshots.cached_destination(previous, screen, self.snapshot_stamp) is not None
-                        and not any(key in PRESS_RELEASES or key in PRESSED_FILLS for key in screen.rail_buttons)):
-                    # Verify the actual destination widgets after projecting live state.
-                    try:
-                        self.prepare_snapshot(screen)
-                    except BootOwnershipError:
-                        raise
-                    except Exception:
-                        self.rail_target = None
-                        self.view_failed(view, screen, previous)
-                        return
-                    prepared_cut = True
-                if not cut or prepared_cut:
-                    entry = snapshots.candidate(previous, screen, self.parts_changed, self.snapshot_stamp)
+            if rail_tap and screen is not previous:
+                try:
+                    entry, projected, rail_reason = self.rail_destination(snapshots, previous, screen)
+                except BootOwnershipError:
+                    raise
+                except Exception:
+                    self.rail_target = None
+                    log.info('rail nav tab=%s effect=cut reason=projection-error render_ms=%.2f',
+                             name, self.rail_prepare_s * 1000)
+                    self.view_failed(view, screen, previous)
+                    return
                 if entry is not None and not snapshots.start(previous, entry):
                     if snapshots.backend is not None:
                         snapshots.waiting = self.render_pending = True
                         return
                     entry = None
+                    rail_reason = 'display-unavailable'
+                if entry is not None:
+                    if snapshots.transition is not None:
+                        rail_effect = snapshots.effect
+                    elif snapshots.effect != 'cut':
+                        rail_reason = 'compositor-fallback'
             if entry is None and screen is not previous:
                 snapshots.cancel()
                 if snapshots.pipelined_active:
@@ -2078,7 +2085,7 @@ class App:
             if entry is not None:
                 snapshots.activate(screen)
             changed = False
-            if not prepared_cut or (entry is None and self.parts_changed(screen)):
+            if not projected or (entry is None and self.parts_changed(screen)):
                 changed = self.refresh_parts()
                 self.refresh_labels()
             if entry is not None:
@@ -2096,6 +2103,9 @@ class App:
                     self.request_files_window(shown=name == 'files')
             self.failed_view = None
             self.view_failure_count = 0
+            if rail_tap:
+                log.info('rail nav tab=%s effect=%s reason=%s render_ms=%.2f',
+                         name, rail_effect, rail_reason, self.rail_prepare_s * 1000)
         except BootOwnershipError:
             raise
         except Exception:
@@ -2107,6 +2117,48 @@ class App:
                 self.screens.pop(previous.key, None)
             if previous not in self.screens.values():
                 delete_widgets(previous.root)
+
+    def rail_destination(self, snapshots, previous, screen):
+        from instant_nav import TAP_PREPARE_BUDGET
+
+        if self.toast_obj is not None or self.modal_open():
+            return None, False, 'overlay'
+        if self.pstate() not in ('standby', 'complete') or self.frame_pending is not None:
+            return None, False, 'printer-state'
+        if previous is None or previous.key not in snapshots.keys or screen is None:
+            return None, False, 'cold-view'
+        if self.memory_pressure or self.printmode.lean_requested() or not snapshots.allow_effect():
+            return None, False, 'memory-or-lean'
+        if snapshots.sync_backend() is None:
+            return None, False, 'display-unavailable'
+        if snapshots.transition is not None:
+            return None, False, 'transition-busy'
+        if any(key in PRESS_RELEASES or key in PRESSED_FILLS for key in screen.rail_buttons):
+            return None, False, 'destination-pressed'
+
+        started = time.monotonic()
+        try:
+            if snapshots.effect == 'cut':
+                if (self.moon.busy.get('filament')
+                        or snapshots.cached_destination(previous, screen, self.snapshot_stamp) is None):
+                    return None, False, 'configured-cut'
+                self.prepare_snapshot(screen)
+                entry = snapshots.candidate(previous, screen, self.parts_changed, self.snapshot_stamp)
+                return entry, True, 'configured-cut'
+            deadline = started + TAP_PREPARE_BUDGET - self.rail_prepare_s
+            if started >= deadline:
+                return None, False, 'render-budget'
+            entry = snapshots.candidate(previous, screen, self.parts_changed, self.snapshot_stamp)
+            if entry is not None:
+                return entry, False, self.rail_prepare_reason or 'cached'
+            if snapshots.neon is None and snapshots.compose is None:
+                return None, False, 'compositor-unavailable'
+            entry, projected, reason = snapshots.refresh_for_tap(
+                screen, self.prepare_snapshot, self.snapshot_stamp, self.parts_changed, deadline)
+            self.rail_prepare_reason = reason
+            return entry, projected, reason
+        finally:
+            self.rail_prepare_s += time.monotonic() - started
 
     def activate_view(self, screen):
         # Finish layout before activation so the first touch has valid hit targets.

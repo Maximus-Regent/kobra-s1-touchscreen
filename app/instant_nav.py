@@ -11,6 +11,7 @@ from ui_transition import FrameProducer, Neon, STEPS
 
 
 WIDTH, HEIGHT, CONTENT = 800, 480, 696
+TAP_PREPARE_BUDGET = .025
 log = logging.getLogger('ui')
 
 
@@ -188,18 +189,7 @@ class RailSnapshots:
                     entry = self.entries[key] = Entry(backend.allocate_snapshot())
                 if input_pending is not None and input_pending():
                     return True
-                entry.screen = None  # A failed capture cannot be presented.
-                entry.page.sync(start=True, write=True)
-                try:
-                    self.renderer.render(screen.root, self.pipeline.snapshot_scratch, entry.page.pixels)
-                finally:
-                    entry.page.sync(start=False, write=True)
-                entry.screen = screen
-                entry.revision = screen.snapshot_revision
-                entry.stamp = current_stamp
-                entry.view_key = current_key
-                entry.dirty = False
-                self.captures += 1
+                self.render_snapshot(entry, screen, current_stamp, current_key)
             except (*DRM_ERRORS, ValueError, MemoryError) as error:
                 if entry is not None:
                     entry.screen = None
@@ -218,6 +208,55 @@ class RailSnapshots:
                              key[1], len(self.entries) * SIZE // 1024, self.captures, self.cpu_ns,
                              (ended - started) * 1000)
             return True
+
+    def render_snapshot(self, entry, screen, stamp, key):
+        entry.screen = None  # A partially written endpoint cannot be presented.
+        entry.page.sync(start=True, write=True)
+        try:
+            self.renderer.render(screen.root, self.pipeline.snapshot_scratch, entry.page.pixels)
+        finally:
+            entry.page.sync(start=False, write=True)
+        entry.screen = screen
+        entry.revision = screen.snapshot_revision
+        entry.stamp = stamp
+        entry.view_key = key
+        entry.dirty = False
+        self.captures += 1
+
+    def refresh_for_tap(self, screen, prepare, stamp, parts_changed, deadline):
+        """Project a retained destination and repair its existing unborrowed page."""
+        entry = self.entries.get(screen.key)
+        if entry is None:
+            return None, False, 'no-reserved-page'
+        if self.view_busy(screen):
+            return None, False, 'destination-busy'
+        if time.monotonic() >= deadline:
+            return None, False, 'render-budget'
+        prepare(screen)
+        if time.monotonic() >= deadline:
+            return None, True, 'render-budget'
+        if self.view_busy(screen) or parts_changed(screen):
+            return None, True, 'destination-changed'
+        current_stamp, key = stamp(screen), self.view_key(screen)
+        if self.matches(entry, screen, current_stamp, key):
+            return entry, True, 'projected'
+        if not self.backend.snapshot_writable(entry.page):
+            return None, True, 'page-borrowed'
+        if time.monotonic() < entry.retry_at:
+            return None, True, 'capture-backoff'
+        try:
+            self.render_snapshot(entry, screen, current_stamp, key)
+        except (*DRM_ERRORS, ValueError, MemoryError) as error:
+            entry.retry_at = time.monotonic() + 10
+            log.warning('Cannot render rail destination %s: %s', screen.key[1], error)
+            return None, True, 'render-error'
+        if (self.view_busy(screen) or parts_changed(screen) or current_stamp != stamp(screen)
+                or key != self.view_key(screen)):
+            entry.dirty = True
+            return None, True, 'destination-changed'
+        if time.monotonic() >= deadline:
+            return None, True, 'render-budget'
+        return entry, True, 'rendered'
 
     @staticmethod
     def view_busy(screen):

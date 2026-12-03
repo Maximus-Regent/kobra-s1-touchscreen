@@ -7,8 +7,8 @@ from ui_motion import ease_out
 WIDTH, HEIGHT, CONTENT_WIDTH = 800, 480, 696
 STRIDE = WIDTH * 4
 PERIOD_NS = 13_120_000
-# Rail slides use the same eight vblanks (~105 ms) in either direction.
-STEPS = {'slide': 8, 'fade': 17}
+# Leave a vblank for repairing the destination before a rail slide.
+STEPS = {'slide': 7, 'fade': 17}
 
 
 class Neon:
