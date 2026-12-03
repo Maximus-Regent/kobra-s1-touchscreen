@@ -24,9 +24,10 @@ KS1 firmware `2.7.0.9` and `2.7.2.7`.
 | `main.py` SHA-256 | `36677d99ae43bf8d08b2715639f6309653943c79c62a46cca3f6d2c390f2ab8b` |
 | Repo manifest | [`app/SHA256SUMS`](../app/SHA256SUMS) (verify with `scripts/verify.sh`) |
 
-The runtime files in `app/` are byte-identical to the frozen layer. The repo keeps `ui_transition_rows.c` and
-`hero_tint_worker.c` in `native/` with the build scripts, and `pack_turntable.py` in `tools/assets/`. The repo
-manifest covers the curated app tree, including the bundled license files.
+The runtime files in `app/` are byte-identical to the frozen layer. Build-time sources move to `native/`,
+including `ui_transition_rows.c`, `hero_tint_worker.c` and [`instant_fx.c`](../native/instant_fx/). The
+turntable packer moves to `tools/assets/`. The import drops `main.py.orig` and the in-tree build scripts.
+The repo manifest covers the curated app tree, including the bundled license files.
 
 ### Native binaries
 

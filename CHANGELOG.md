@@ -11,6 +11,10 @@ Every PR updates the `Unreleased` section.
 - Update to the frozen `L17.1-touch-grab` layer. The app logs its PID after successfully grabbing the
   touchscreen, supplying the marker that `deploy.sh` requires for staging and the health check.
 
+### Added
+
+- Restore the frozen source for the optional `libinstant_fx.so` fallback and document the app import layout.
+
 ## [0.9.0-rc1] - 2026-12-02
 
 First import of the touchscreen app as a release candidate. It's built from the frozen `L17-adaptive-rich`
