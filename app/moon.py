@@ -32,11 +32,14 @@ COMMON_FIELDS = {'print_stats': ['state', 'filename'], 'webhooks': ['state', 'st
                  'mmu': HOME_FILAMENT_FIELDS}
 TEMPERATURES = {'extruder': ['temperature'], 'heater_bed': ['temperature']}
 SLOTS = HOME_FILAMENT_FIELDS + ['gate_material', 'num_gates']
+FILE_SLOTS = SLOTS + ['ttg_map']
 PAUSE_STATS = ['state', 'filename', 'message']
 VIEW_FIELDS = {
-    'home': {'mmu': SLOTS},
-    'files': {'mmu': SLOTS + ['ttg_map']},
-    'start': {'mmu': SLOTS + ['ttg_map']},
+    # Files renders ttg_map. Keep it live on Home so both rail destinations
+    # can reuse fresh snapshots without a subscription refresh on navigation.
+    'home': {'mmu': FILE_SLOTS},
+    'files': {'mmu': FILE_SLOTS},
+    'start': {'mmu': FILE_SLOTS},
     'filament': {'print_stats': PAUSE_STATS, 'mmu': SLOTS + ['reason_for_pause'],
                  'mmu_machine': ['unit_0'], 'extruder': ['temperature', 'target']},
     'settings': {'mmu': SLOTS},
