@@ -19,14 +19,15 @@ KS1 firmware `2.7.0.9` and `2.7.2.7`.
 | | |
 |---|---|
 | Release | **Unreleased** (latest tag: `v0.9.0-rc1`) |
-| Latest frozen checkpoint | `L17.5` (frozen) |
-| Layer manifest SHA-256 | `e840fe8995704feab7176b030cdefc427a2e1fd9016679bca2248d232c3a8ba2` |
-| `main.py` SHA-256 at checkpoint | `882fe527b574a5a14b740bf63c375ae44e8e007750e375bc596d18ab13f02eb9` |
+| Latest frozen checkpoint | `L17.9-REL` (frozen release candidate) |
+| Layer manifest SHA-256 | `c8b339d0310473e500fa0b2a85093be816e5fe5b028eec2ce069581ec1944a2c` |
+| `main.py` SHA-256 at checkpoint | `329f96475457e576b84f78d579cb52cc46ca5c013d3e4ccebe39a5c7f11e52fc` |
 | Repo manifest | [`app/SHA256SUMS`](../app/SHA256SUMS) (verify with `scripts/verify.sh`) |
 
 The runtime files in `app/` are byte-identical to the frozen checkpoint. Build-time sources move to `native/`,
-including `ui_transition_rows.c`, `hero_tint_worker.c` and [`instant_fx.c`](../native/instant_fx/). The
-turntable packer moves to `tools/assets/`. The import drops `main.py.orig` and the in-tree build scripts.
+including `ui_transition_rows.c`, `snapshot_repair.c`, `hero_display.c`, `hero_tint_worker.c` and
+[`instant_fx.c`](../native/instant_fx/). The turntable packer moves to `tools/assets/`. The import drops the
+`.orig` files, host bytecode and the in-tree build scripts, which are adapted as `native/*/build.sh`.
 The repo manifest covers the curated app tree, including the bundled license files.
 
 ### Native binaries
@@ -72,4 +73,10 @@ host, and, where noted in the [changelog](../CHANGELOG.md), checked on the panel
 | L17.2-touchfeel | Cancel a press and hold on drag | `07d1cfb00f83` |
 | L17.3 | Releasable pixel buffers and LEAN cache shedding | `506f308ca58d` |
 | L17.4 | Validate cached cuts against live tab state | `27f0d5327bd8` |
-| **L17.5** | **r4 memory headroom and eight-vblank slides** | **`e840fe8995704`** |
+| L17.5 | r4 memory headroom and eight-vblank slides | `e840fe899570` |
+| L17.6 | Render-then-slide: project and render a stale destination within 25 ms, then slide | `b695bc8c4ef8` |
+| L17.7 | Dirty repair r2 and idle telemetry mirror damage (dirty repair superseded by r4) | `f3632343b88b` |
+| L17.8 | Dirty repair r3 with press-time preparation and idle telemetry (dirty repair superseded by r4) | `b0ed76158338` |
+| L17.9 | Dirty repair r4 with native rail pacing, on L17.6, plus idle telemetry | `1a5977370df1` |
+| L17.9-ART | ART-r4.1: hero pack `63aed96f15af…`, ACE pack `ce53f18d015a…`, r4.2 status faces, rebaked boot frames | `b5151d32ee26` |
+| **L17.9-REL** | **Growth deadline fix, then ART-r4.1 (release candidate)** | **`c8b339d03104`** |

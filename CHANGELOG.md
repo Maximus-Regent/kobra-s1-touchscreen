@@ -33,6 +33,9 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Record integration layers L17.6 through L17.9-REL in [docs/VERSIONS.md](docs/VERSIONS.md) and use 12-character
+  manifest prefixes throughout. The app tree now matches frozen `L17.9-REL`.
+
 - Mirror only the confirmed KMS damage into fb0 after the 500 ms quiescence window, instead of copying the whole
   1.5 MB frame on every small telemetry update. The first image, full updates and external frames still mirror
   the whole frame.
