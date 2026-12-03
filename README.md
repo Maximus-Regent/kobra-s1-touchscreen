@@ -127,8 +127,7 @@ Render packs and raw boot frames (~55 MB) are stored with **Git LFS**. Run `git 
 
 > [!IMPORTANT]
 > Deploy only while the printer is idle (`print_stats.state = standby`). The deploy tooling is a **release
-> candidate**, and rc1 has a [known issue](docs/DEPLOY.md) with its health check. Read
-> [docs/DEPLOY.md](docs/DEPLOY.md) first.
+> candidate**. Read [docs/DEPLOY.md](docs/DEPLOY.md) first.
 
 ```sh
 git lfs install && git clone <this-repo> && cd kobra-s1-touchscreen
@@ -160,7 +159,8 @@ The app is a display and touch client. It never changes the printer's firmware o
 
 ## Status
 
-**v0.9.0-rc1, release candidate.** It's built from the frozen *L17-adaptive-rich* integration layer.
+**Release candidate.** The current app tree is built from the frozen *L17.1-touch-grab* integration layer.
+The latest tagged release is **v0.9.0-rc1**.
 
 Open before 1.0. The full list is in [docs/RUNBOOK.md#open-items](docs/RUNBOOK.md#open-items):
 
@@ -168,8 +168,6 @@ Open before 1.0. The full list is in [docs/RUNBOOK.md#open-items](docs/RUNBOOK.m
   measured precursor builds.
 - A supervised real print: start, pause, resume, stop and complete with the stock UI paused.
 - The physical boot-to-Home handoff timing and a one-hour soak on the panel.
-- The deploy tool's health check expects the touch-grab marker from the next app layer, so rc1
-  [installs by hand](docs/DEPLOY.md#manual-install).
 - A hero re-render with softer studio lighting and a legible on-device screen is in progress. The
   [media layout](docs/media/README.md) makes it a drop-in swap.
 

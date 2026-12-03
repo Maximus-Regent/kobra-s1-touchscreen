@@ -97,7 +97,4 @@ These are tracked for 1.0.
 - **Boot handoff timing** measured physically, plus a cold boot on the final packs, and a one-hour panel soak for
   RSS growth.
 - **Hero re-render** with the r4 studio lighting and a legible on-device screen, then rebuilt boot assets to match.
-- **Deploy tooling and touch-grab marker.** The deploy health check expects the PID-tagged touch-grab log line
-  from the upcoming touch-grab layer, so rc1 has to be installed by hand (see
-  [DEPLOY.md](DEPLOY.md#manual-install)). Promote the tooling out of release candidate after its first real
-  deploy and rollback.
+- **Deploy tooling.** Promote the tooling out of release candidate after its first real deploy and rollback.

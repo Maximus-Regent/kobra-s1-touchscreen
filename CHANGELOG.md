@@ -6,6 +6,11 @@ Every PR updates the `Unreleased` section.
 
 ## [Unreleased]
 
+### Fixed
+
+- Update to the frozen `L17.1-touch-grab` layer. The app logs its PID after successfully grabbing the
+  touchscreen, supplying the marker that `deploy.sh` requires for staging and the health check.
+
 ## [0.9.0-rc1] - 2026-12-02
 
 First import of the touchscreen app as a release candidate. It's built from the frozen `L17-adaptive-rich`
@@ -36,8 +41,6 @@ integration layer (manifest `6edb5a89…c5dfc8`). See [docs/VERSIONS.md](docs/VE
 
 - The final paired panel speed hold and a supervised real print are still pending. See
   [docs/RUNBOOK.md#open-items](docs/RUNBOOK.md#open-items).
-- On a real printer, `deploy.sh` requires the PID-tagged touch-grab marker from the upcoming touch-grab layer,
-  so rc1 installs by hand ([docs/DEPLOY.md](docs/DEPLOY.md#manual-install)).
 - Transitions still miss some vblanks at 76.22 Hz.
 - The Files six-thumbnail p95 is above target on a warm page turn.
 

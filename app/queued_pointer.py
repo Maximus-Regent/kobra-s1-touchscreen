@@ -74,6 +74,7 @@ class QueuedPointer:
                 log.warning('Monotonic touchscreen timestamps unavailable. Rail navigation will use cuts.')
             if grab:
                 fcntl.ioctl(self.fd, EVIOCGRAB, 1)
+                log.info('touch grabbed pid=%d', os.getpid())
             self.indev = lv.indev_create()
             self.indev.set_type(lv.INDEV_TYPE.POINTER)
             self.indev.set_display(display)
