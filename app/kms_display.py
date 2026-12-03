@@ -12,6 +12,7 @@ import select
 import struct
 import tempfile
 import time
+from pixel_memory import buffer as pixel_buffer
 
 
 class Resources(ct.Structure):
@@ -317,7 +318,9 @@ class Scanout:
         self._mirror_at = None
         try:
             self._fb0 = ffi.from_buffer('uint8_t[]', framebuffer)
-            self._pixels = ffi.from_buffer('uint8_t[]', bytearray(framebuffer))
+            shadow = pixel_buffer(len(framebuffer))
+            shadow[:] = memoryview(framebuffer)
+            self._pixels = ffi.from_buffer('uint8_t[]', shadow)
             # Keep at least 4 MiB of reported released CMA after the three pages.
             count = 3 if cma_released_kib() >= 3 * SIZE // 1024 + 4096 else 2
             for index in range(count):

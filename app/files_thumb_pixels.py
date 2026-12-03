@@ -7,6 +7,8 @@ import os
 import re
 import time
 
+from pixel_memory import buffer as pixel_buffer, fill
+
 
 WIDTH, HEIGHT, BAND, RADIUS = 200, 100, 32, 8
 WELL, OUTSIDE = 0x111316, 0x1C1F24
@@ -89,9 +91,14 @@ class LanczosScaler:
             raise ValueError('sws_getContext could not allocate a Lanczos scaler')
         try:
             # libswscale may read a few padding bytes beyond the input rows.
-            pixels.extend(b'\x00' * 64)
+            size = sw * sh * 4
+            if len(pixels) < size + 64:
+                padded = pixel_buffer(size + 64)
+                padded[:size] = memoryview(pixels)[:size]
+                pixels = padded
             source = (ct.c_byte * len(pixels)).from_buffer(pixels)
-            output = (ct.c_byte * (w * h * 4 + 64))()
+            backing = pixel_buffer(w * h * 4 + 64)
+            output = (ct.c_byte * len(backing)).from_buffer(backing)
             src_planes = (ct.c_void_p * 4)(ct.addressof(source))
             dst_planes = (ct.c_void_p * 4)(ct.addressof(output))
             src_stride = (ct.c_int * 4)(sw * 4)
@@ -99,7 +106,7 @@ class LanczosScaler:
             rows = self.resize(context, src_planes, src_stride, 0, sh, dst_planes, dst_stride)
             if rows != h:
                 raise ValueError('sws_scale returned a partial image')
-            return ct.string_at(output, w * h * 4)
+            return memoryview(backing)[:w * h * 4]
         finally:
             self.free(context)
 
@@ -133,26 +140,32 @@ def _area_axis(channel, width, height, size, *, horizontal, checkpoint):
         rows = ((average(offset, span) for span in spans) for offset in offsets)
     else:
         rows = ((average(offset, span) for offset in offsets) for span in spans)
-    output = bytearray()
+    count = size * (height if horizontal else width)
+    output = pixel_buffer(count) if count >= 65536 else bytearray(count)
+    pitch = size if horizontal else width
     for index, row in enumerate(rows):
         if checkpoint is not None and index % 16 == 0:
             checkpoint()
-        output.extend(row)
+        output[index * pitch:(index + 1) * pitch] = bytes(row)
     return output
 
 
 def area_downscale(pixels, sw, sh, w, h, *, checkpoint=None):
     """Bounded separable area filter for opaque BGRA, with no optional libraries."""
-    result = bytearray(b'\xff' * (w * h * 4))
+    size = w * h * 4
+    result = pixel_buffer(size) if size >= 65536 else bytearray(size)
+    fill(result, b'\xff')
+    source = memoryview(pixels)
+    target = memoryview(result)
     for component in range(3):
-        channel = pixels[component:sw * sh * 4:4]
+        channel = source[component:sw * sh * 4:4]
         if w * sh <= sw * h:
             channel = _area_axis(channel, sw, sh, w, horizontal=True, checkpoint=checkpoint)
             channel = _area_axis(channel, w, sh, h, horizontal=False, checkpoint=checkpoint)
         else:
             channel = _area_axis(channel, sw, sh, h, horizontal=False, checkpoint=checkpoint)
             channel = _area_axis(channel, sw, h, w, horizontal=True, checkpoint=checkpoint)
-        result[component::4] = channel
+        target[component::4] = channel
     if checkpoint is not None:
         checkpoint()
     return result
@@ -168,14 +181,19 @@ def native_scaler():
     return _converter
 
 
-def convert(raw, sw, sh, *, visible=None):
+def convert(raw, sw, sh, *, visible=None, mapped=False):
     pixels = memoryview(raw).cast('B')
     well, outside = _bgrx(WELL), _bgrx(OUTSIDE)
     w, h = WIDTH, HEIGHT - BAND
-    bounds = _alpha_box(bytes(pixels[3::4]), sw)
-    if bounds is None:
-        result = bytearray(well * (w * HEIGHT))
-    else:
+    # Copy the interleaved alpha plane in bounded slices. Regex needs a
+    # contiguous buffer, and large images can have a 1 MiB alpha plane.
+    alpha = pixel_buffer(sw * sh)
+    copy_alpha(memoryview(alpha), pixels)
+    bounds = _alpha_box(memoryview(alpha), sw)
+    alpha.close()
+    result = pixel_buffer(w * HEIGHT * 4)
+    fill(result, well)
+    if bounds is not None:
         crop = _crop_box(bounds, sw, sh, w, h)
         flat = _flatten(pixels, sw, crop, well)
         cw, ch = crop[2] - crop[0], crop[3] - crop[1]
@@ -188,10 +206,10 @@ def convert(raw, sw, sh, *, visible=None):
             flat = native_scaler().downscale(flat, cw, ch, nw, nh, visible=visible)
             if flat is None:
                 return None
-        result = _canvas(flat, nw, nh, w, h, well) + well * (w * BAND)
+        _canvas(result, flat, nw, nh, w, h)
     _corners(result, w, HEIGHT, RADIUS, outside)
-    result[3::4] = b'\xff' * (w * HEIGHT)
-    return bytes(result)
+    fill(memoryview(result)[3::4], b'\xff')
+    return result if mapped else bytes(result)
 # Pixel routines from the design prototype.
 def _bgrx(value):
     return (_rgb(value) | 0xFF000000).to_bytes(4, "little")
@@ -210,14 +228,16 @@ def _alpha_box(alpha, width):
     if first is None:
         return None
     y0 = first.start() // width
-    y1 = (len(alpha) - 1 - VISIBLE.search(alpha[::-1]).start()) // width + 1
+    y1 = len(alpha) // width
+    while VISIBLE.search(alpha[(y1 - 1) * width:y1 * width]) is None:
+        y1 -= 1
     x0, x1 = width, 0
     for row in range(y0 * width, y1 * width, width):
         scan = alpha[row:row + width]
         edge = VISIBLE.search(scan)
         if edge is not None:
             x0 = min(x0, edge.start())
-            x1 = max(x1, width - VISIBLE.search(scan[::-1]).start())
+            x1 = max(x1, width - VISIBLE.search(bytes(scan)[::-1]).start())
     return x0, y0, x1, y1
 
 
@@ -239,23 +259,35 @@ def _crop_box(box, sw, sh, w, h):
     return x0, y0, x1, y1
 
 
+def copy_alpha(alpha, pixels):
+    for start in range(0, len(alpha), 4096):
+        end = min(start + 4096, len(alpha))
+        alpha[start:end] = pixels[start * 4 + 3:end * 4:4]
+
+
 def _flatten(pixels, source_width, box, well):
     x0, y0, x1, y1 = box
     pitch = source_width * 4
-    crop = bytearray()
-    for yy in range(y0 * pitch, y1 * pitch, pitch):
-        crop.extend(pixels[yy + x0 * 4:yy + x1 * 4])
-    alpha = crop[3::4]
+    row_bytes = (x1 - x0) * 4
+    size = row_bytes * (y1 - y0)
+    crop = pixel_buffer(size + 64)  # libswscale requires up to 64 bytes of end padding.
+    view = memoryview(crop)
+    for row, yy in enumerate(range(y0 * pitch, y1 * pitch, pitch)):
+        view[row * row_bytes:(row + 1) * row_bytes] = pixels[yy + x0 * 4:yy + x1 * 4]
+    alpha = pixel_buffer(size // 4)
+    copy_alpha(memoryview(alpha), view[:size])
     # Estimate the object's luma before flattening, with transparent pixels excluded.
-    samples = range(0, len(crop), 64)
+    samples = range(0, size, 64)
     weight = sum(crop[i + 3] for i in samples)
     if weight:
         luma = sum(crop[i + 3] * (19 * crop[i] + 183 * crop[i + 1] + 54 * crop[i + 2]) for i in samples)
         if luma < .2 * 255 * 256 * weight:
             gamma = bytes(round(255 * (channel / 255) ** .7) for channel in range(256))
-            crop = crop.translate(gamma)
-            crop[3::4] = alpha
-            for index, opacity in enumerate(alpha):
+            for start in range(0, size, 4096):
+                end = min(start + 4096, size)
+                view[start:end] = crop[start:end].translate(gamma)
+            view[3:size:4] = alpha
+            for index, opacity in enumerate(memoryview(alpha)):
                 if opacity == 0:
                     continue
                 i = index * 4
@@ -267,7 +299,7 @@ def _flatten(pixels, source_width, box, well):
                         crop[c] += ((255 - crop[c]) * deficit + span - 1) // span
     for run in TRANSPARENT.finditer(alpha):
         a, b = run.span()
-        crop[a * 4:b * 4] = well * (b - a)
+        fill(view[a * 4:b * 4], well)
     wb, wg, wr = well[:3]
     for run in PARTIAL.finditer(alpha):
         start, stop = run.span()
@@ -277,19 +309,16 @@ def _flatten(pixels, source_width, box, well):
             crop[i] = (a * crop[i] + inverse * wb + 127) // 255
             crop[i + 1] = (a * crop[i + 1] + inverse * wg + 127) // 255
             crop[i + 2] = (a * crop[i + 2] + inverse * wr + 127) // 255
-    crop[3::4] = b"\xff" * len(alpha)
+    fill(view[3:size:4], b'\xff')
+    alpha.close()
     return crop
 
 
-def _canvas(pixels, sw, sh, w, h, well):
-    if (sw, sh) == (w, h):
-        return bytearray(pixels)
-    canvas = bytearray(well * (w * h))
+def _canvas(canvas, pixels, sw, sh, w, h):
     left, top = (w - sw) // 2, (h - sh) // 2
     for row in range(sh):
         start = ((row + top) * w + left) * 4
         canvas[start:start + sw * 4] = pixels[row * sw * 4:(row + 1) * sw * 4]
-    return canvas
 
 
 def _corners(pixels, w, h, radius, outside):

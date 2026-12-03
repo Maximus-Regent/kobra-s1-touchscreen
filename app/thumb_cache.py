@@ -12,12 +12,15 @@ import time
 from types import SimpleNamespace
 
 from files_thumb_pixels import FallbackPaused, HEIGHT, WIDTH, bind_symbol, convert, native_scaler
+from pixel_memory import buffer as pixel_buffer
 from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, available_kib
 
 
 MIN_AVAILABLE_KIB = 40 * 1024
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
 RICH_PREVIEW_BYTES = 32 * 1024 * 1024
+PREVIEW_RENDER_KIB = 256
+VISIBLE_WORK_KIB = 6 * 1024
 log = logging.getLogger('ui')
 
 
@@ -64,13 +67,13 @@ class PngDecoder:
                                   (png, ct.c_void_p, ct.c_void_p, ct.c_int32, ct.c_void_p), ct.c_int)
         self.free = bind_symbol(self.lib, 'png_image_free', (png,), None)
 
-    def decode(self, key):
+    def decode(self, key, *, admit=None, overhead_kib=0):
         if available_kib() < MIN_AVAILABLE_KIB:
             return None
         path, *identity, _, _ = key
-        return self.decode_path(path, identity)
+        return self.decode_path(path, identity, admit=admit, overhead_kib=overhead_kib)
 
-    def decode_path(self, path, identity=None):
+    def decode_path(self, path, identity=None, *, admit=None, overhead_kib=None):
         png = PngImage(version=1)
         with open(path, 'rb') as source:
             file_stat = os.fstat(source.fileno())
@@ -83,8 +86,14 @@ class PngDecoder:
                 size = png.width * png.height * 4
                 if size <= 0 or size > MAX_SOURCE_BYTES:
                     raise ValueError(f'Thumbnail dimensions exceed decode budget: {png.width}×{png.height}')
+                # Files can hold the PNG, an equally large crop and its
+                # alpha plane before the small output tile is ready.
+                workspace = ((size * 9 // 4 + 96 * 1024 + 1023) // 1024 if overhead_kib is None
+                             else (size + 1023) // 1024 + overhead_kib)
+                if admit is not None and not admit(workspace):
+                    return None
                 png.format = 0x13  # PNG_FORMAT_BGRA
-                pixels = (ct.c_uint8 * size)()
+                pixels = (ct.c_uint8 * size).from_buffer(pixel_buffer(size))
                 if not self.finish(ct.byref(png), None, pixels, 0, None):
                     raise ValueError(png.message.decode(errors='replace'))
             finally:
@@ -115,12 +124,15 @@ class ThumbnailCache:
         self.touching = touching
         self.widget_event = widget_event
         self.notify = notify
+        self.notify_growth = None
+        self.notify_eviction = None
+        self.make_visible_room = None
+        self.growth_idle = lambda: True
         self.deferred = False
         self.byte_budget = byte_budget
         self.normal_byte_budget = byte_budget
         self.adaptive_growth = False
         self.can_grow = lambda _reserve: False
-        self.pixel_directory = os.path.join(os.path.dirname(__file__), 'cache', 'thumbnail-pixels')
         self.bytes = 0
         self.entries = OrderedDict()
         self.live = {}
@@ -176,17 +188,20 @@ class ThumbnailCache:
         """Queue at most one preview that has no live LVGL user."""
         if self.decoder is None or self.pending is not None or self.waiting:
             return False
-        size = width * height * 4
-        if self.bytes + size > RICH_PREVIEW_BYTES or not self.can_grow((MAX_SOURCE_BYTES + size + 1023) // 1024):
-            return False
         path, stat = source
         key = (path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, width, height)
         if key in self.entries or key in self.failed:
+            return False
+        size = width * height * 4
+        if self.bytes + size > RICH_PREVIEW_BYTES or not self.can_grow(self.preview_reserve(key)):
             return False
         self.byte_budget = RICH_PREVIEW_BYTES
         self.waiting[key] = set()
         self.timer.resume()
         return True
+
+    def preview_full(self, width, height):
+        return self.bytes + width * height * 4 > RICH_PREVIEW_BYTES
 
     def stop_prewarm(self):
         for key, users in tuple(self.waiting.items()):
@@ -221,24 +236,24 @@ class ThumbnailCache:
             self.timer.resume()
             self.timer.ready()
 
-    def _decode(self, key):
-        decoded = self.decoder.decode(key)
+    @staticmethod
+    def preview_reserve(key):
+        return (key[-2] * key[-1] * 4 + 1023) // 1024 + PREVIEW_RENDER_KIB
+
+    def _decode(self, key, speculative=False):
+        if speculative:
+            def admit(kib):
+                return self.growth_idle() and self.can_grow(kib)
+
+            reserve = self.preview_reserve(key)
+            decoded = self.decoder.decode(key, admit=admit, overhead_kib=reserve)
+            if decoded is None or not admit(reserve):
+                return None
+        else:
+            decoded = self.decoder.decode(key)
         if decoded is None:
             return None
-        backing = None
-        if hasattr(os, 'posix_fallocate'):
-            width, height = key[-2:]
-            size = width * height * 4
-            try:
-                os.makedirs(self.pixel_directory, exist_ok=True)
-                with tempfile.TemporaryFile(dir=self.pixel_directory) as output:
-                    # Reserve the blocks before LVGL writes through the mapping.
-                    os.posix_fallocate(output.fileno(), 0, size)
-                    backing = mmap.mmap(output.fileno(), size, access=mmap.ACCESS_WRITE)
-            except OSError:
-                # Keep the existing bounded in-memory path on unsupported or full media.
-                pass
-        return decoded, backing
+        return decoded, pixel_buffer(key[-2] * key[-1] * 4)
 
     def _pump(self, _):
         if self.touching():
@@ -257,7 +272,8 @@ class ThumbnailCache:
                 if key in self.waiting:
                     decoded = future.result()
                     if (decoded is not None and available_kib() >= MIN_AVAILABLE_KIB and
-                            (self.waiting[key] or self.can_grow((key[-2] * key[-1] * 4 + 1023) // 1024))):
+                            (self.waiting[key] or self.growth_idle() and
+                             self.can_grow(self.preview_reserve(key)))):
                         self._publish(key, *decoded)
                     elif not self.waiting[key]:
                         del self.waiting[key]
@@ -275,6 +291,8 @@ class ThumbnailCache:
                 # A finished Pipeline decode can still own its 4 MiB scratch.
                 del decoded, future
                 self.pending = None
+                if self.notify_growth is not None:
+                    self.notify_growth()
         if not self.waiting:
             self.timer.pause()
             return
@@ -285,26 +303,49 @@ class ThumbnailCache:
             self.timer.set_period(1000)
             return
         self.timer.set_period(80)
-        for key in self.waiting:
+        for key in tuple(self.waiting):
             width, height = key[-2:]
-            if not self.waiting[key] and not self.can_grow((MAX_SOURCE_BYTES + width * height * 4 + 1023) // 1024):
-                continue
+            speculative = not self.waiting[key]
+            if speculative:
+                if not self.growth_idle():
+                    self.waiting.pop(key, None)
+                    continue
+                if not self.can_grow(self.preview_reserve(key)):
+                    if self.adaptive_growth:
+                        self.waiting.pop(key, None)
+                    continue
             if self._reserve(width * height * 4, evict=False):
-                future = self.submit(self._decode, key)
+                submit = self.submit_growth if speculative else self.submit
+                if speculative:
+                    future = submit(self._decode, key, True)
+                else:
+                    if self.make_visible_room is not None:
+                        self.make_visible_room()
+                    future = submit(self._decode, key)
                 self.pending = key, future
                 if self.notify is not None:
                     self.timer.pause()
                 break
         else:
-            self.timer.set_period(1000)
+            if self.waiting:
+                self.timer.set_period(1000)
+            else:
+                self.timer.pause()
 
     def submit(self, fn, *args):
+        return self._submit(self.notify, fn, *args)
+
+    def submit_growth(self, fn, *args):
+        notify = self.notify_growth if self.notify_growth is not None else self.notify
+        return self._submit(notify, fn, *args)
+
+    def _submit(self, notify, fn, *args):
         if self.worker is None:
             self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='thumbs',
                                              initializer=lower_worker_priority)
         future = self.worker.submit(fn, *args)
-        if self.notify is not None:
-            future.add_done_callback(lambda _: self.notify())
+        if notify is not None:
+            future.add_done_callback(lambda _: notify())
         return future
 
     def enable_files(self, directory, idle):
@@ -320,6 +361,28 @@ class ThumbnailCache:
         self.lv._lvgl.lv_image_cache_drop(entry.source)
         self.bytes -= entry.source.data_size
         del self.entries[key]
+        if self.notify_eviction is not None:
+            self.notify_eviction()
+
+    def reclaim_for_visible(self, target_kib):
+        """Return speculative mappings to make room for a foreground decode."""
+        needed = (target_kib - available_kib()) * 1024
+        if needed <= 0:
+            return
+        for key in tuple(self.entries):
+            entry = self.entries[key]
+            if entry.users:
+                continue
+            if entry.pixels == self._canvas_pixels:
+                self.canvas.delete()
+                self.canvas = self._canvas_pixels = None
+            needed -= entry.source.data_size
+            self._evict(key)
+            del entry
+            if needed <= 0:
+                needed = (target_kib - available_kib()) * 1024
+                if needed <= 0:
+                    break
 
     def shed_unpinned(self):
         if self.adaptive_growth:
@@ -360,8 +423,7 @@ class ThumbnailCache:
             return
         ffi = self.lv.ffi
         raw_source = image_descriptor(lv, ct.addressof(raw), source_width, source_height, lv.COLOR_FORMAT.ARGB8888)
-        pixels = (ffi.from_buffer('uint32_t[]', backing) if backing is not None
-                  else ffi.new('uint32_t[]', width * height))
+        pixels = ffi.from_buffer('uint32_t[]', backing if backing is not None else pixel_buffer(width * height * 4))
         scale = max(1, int(256 * min(width / source_width, height / source_height, 1.0)))
         try:
             self._render(pixels, width, height, raw_source, scale)
@@ -420,8 +482,8 @@ def map_pixels(path):
             try:
                 return mmap.mmap(cache.fileno(), PIXEL_BYTES, access=mmap.ACCESS_READ)
             except OSError:
-                pixels = cache.read(PIXEL_BYTES)
-                return pixels if len(pixels) == PIXEL_BYTES else None
+                pixels = pixel_buffer(PIXEL_BYTES)
+                return pixels if cache.readinto(pixels) == PIXEL_BYTES else None
     return None
 
 
@@ -437,6 +499,7 @@ class FilesThumbnailWindow:
         self.idle = idle
         self.cache = cache
         self.ready = {}
+        self.ready_revision = 0
         self._window = (), 0
         self._window_lock = Lock()
         self._disk = None
@@ -447,6 +510,7 @@ class FilesThumbnailWindow:
         self._memory_pressure = False
         self._lean = False
         self.profile_growth = None
+        self.admit_speculative = None
         self._pending = None
         self._paused = False
         self._reported_errors = set()
@@ -469,12 +533,26 @@ class FilesThumbnailWindow:
                 entries, visible = self._window
                 self._window = entries, visible
                 self._retry_at = 0.0
+                if enabled:
+                    self._retain_ready({key for key, _ in entries[:visible]})
+
+    def _set_ready(self, ready):
+        self.ready = ready
+        self.ready_revision += 1
+
+    def _retain_ready(self, keys):
+        # Caller holds _window_lock. LVGL's individual tile descriptors
+        # keep their own exported buffers until replaced or deleted.
+        if self.ready.keys() - keys:
+            self._set_ready({key: pixels for key, pixels in self.ready.items() if key in keys})
 
     def request(self, sources, visible):
         window = tuple(sources.items()), visible
         with self._window_lock:
             if window != self._window:
                 self._window = window
+                if self._lean:
+                    self._retain_ready({key for key, _ in window[0][:visible]})
                 self._retry_at = float('inf') if self.ready.keys() == sources.keys() else 0.0
         self.pump()
 
@@ -488,6 +566,12 @@ class FilesThumbnailWindow:
         return self._retry_at if self._pending is None else float('inf')
 
     def pump(self):
+        return self._pump_window(False)
+
+    def pump_growth(self):
+        return self._pump_window(True)
+
+    def _pump_window(self, growth):
         self._paused = self.cache.touching()
         if self._paused:
             return
@@ -501,11 +585,20 @@ class FilesThumbnailWindow:
                 self._retry_at = time.monotonic() + 1.0
             self._pending = None
         now = time.monotonic()
+        if self.profile_growth is not None and not (growth or self._lean or self._window[1]):
+            return
         monitor = self._window[0] or (not self._lean and self._disk)
-        if now >= self._retry_at or (monitor and now >= self._memory_check_at):
-            self._pending = self.cache.submit(self._run)
+        needs_growth = growth and self._retry_at == float('inf') and not self.rich_window_ready()
+        if needs_growth or now >= self._retry_at or (monitor and now >= self._memory_check_at and
+                                     (self.profile_growth is None or growth)):
+            if self.profile_growth is None:
+                self._pending = self.cache.submit(self._run)
+            else:
+                self._pending = self.cache.submit_growth(self._run)
 
-    def _check_memory(self, visible_keys):
+    def _check_memory(self, visible_keys, window=None):
+        if window is None:
+            window = self._window
         available = available_kib()
         threshold = MEMORY_RECOVER_KIB if self._memory_pressure else MEMORY_SHED_KIB
         self._memory_pressure = available < threshold
@@ -521,8 +614,9 @@ class FilesThumbnailWindow:
             self._memory_gate = gate
             files_log.info('Files memory gate %s at %d KiB MemAvailable', gate, available)
         # LVGL can still hold a visible image. Drop cache references without closing its mapping.
-        if (self._lean or (self.profile_growth is None and self._memory_pressure)) and self.ready.keys() - visible_keys:
-            self.ready = {key: pixels for key, pixels in self.ready.items() if key in visible_keys}
+        with self._window_lock:
+            if self._window is window and (self._lean or (self.profile_growth is None and self._memory_pressure)):
+                self._retain_ready(visible_keys)
 
     def _run(self):
         window = self._window
@@ -546,15 +640,17 @@ class FilesThumbnailWindow:
         wanted = dict(entries)
         visible_keys = {key for key, _ in entries[:visible]}
         self._memory_check_at = time.monotonic() + FILES_MEMORY_CHECK_S
-        self._check_memory(visible_keys)
-        if self.ready.keys() - wanted.keys():
-            self.ready = {key: pixels for key, pixels in self.ready.items() if key in wanted}
+        self._check_memory(visible_keys, window)
+        with self._window_lock:
+            if self._window is not window:
+                return
+            self._retain_ready(wanted.keys())
         self._attempts = {key: attempt for key, attempt in self._attempts.items() if key in wanted}
         delay = float('inf')
         for index, (key, source) in enumerate(entries):
             if self._window is not window:
                 return
-            if not visible and not self.allow_read_ahead:
+            if self.profile_growth is None and not visible and not self.allow_read_ahead:
                 break
             if self._paused:
                 delay = .15
@@ -567,12 +663,15 @@ class FilesThumbnailWindow:
             if attempted_source == source and now < retry and (attempted_visible or not shown):
                 delay = min(delay, retry - now)
                 continue
-            self._check_memory(visible_keys)
+            self._check_memory(visible_keys, window)
             if index >= visible and not self.allow_read_ahead:
                 break
             if index >= visible and (not self.idle() or self.cache.pending is not None):
                 delay = min(delay, .15)
                 break
+            if index >= visible and source is not None and self.admit_speculative is not None:
+                if not self.admit_speculative((PIXEL_BYTES + 1023) // 1024):
+                    break
             try:
                 # Visible misses still decode on the shared nice-19 worker. Under pressure
                 # they skip flash writes and release PNG scratch before the next tile.
@@ -591,12 +690,17 @@ class FilesThumbnailWindow:
                 wait = 30 if source else float('inf')
                 self._attempts[key] = source, time.monotonic() + wait, shown
                 delay = min(delay, wait)
-            elif key in dict(self._window[0]):
-                self.ready = self.ready | {key: pixels}
+            else:
+                with self._window_lock:
+                    current, count = self._window
+                    if self._window is not window and not any(
+                            item == (key, source) for item in (current[:count] if self._lean else current)):
+                        continue
+                    self._set_ready(self.ready | {key: pixels})
                 if self.cache.notify is not None and index < visible:
                     self.cache.notify()
         if self._window is window:
-            self._check_memory(visible_keys)
+            self._check_memory(visible_keys, window)
             if self._memory_gate == 'critical':
                 try:
                     self._trim_flash(window, visible_keys)
@@ -625,7 +729,19 @@ class FilesThumbnailWindow:
             raise PipelineScratchPending
         if visible is None and native_scaler().scale is None:
             return None
-        pixels = convert(*self.cache.decoder.decode_path(source), visible=visible)
+        if visible is None and self.admit_speculative is not None:
+            decoded = self.cache.decoder.decode_path(source, admit=self.admit_speculative)
+            if decoded is None:
+                raise FallbackPaused
+            _, width, height = decoded
+            # The source mapping is resident now. Check the remaining
+            # crop, alpha plane, padding and output before conversion.
+            remaining = (width * height * 5 + 96 * 1024 + 1023) // 1024
+            if not self.admit_speculative(remaining):
+                raise FallbackPaused
+        else:
+            decoded = self.cache.decoder.decode_path(source)
+        pixels = convert(*decoded, visible=visible, mapped=True)
         if pixels is None or not persist or not self.allow_read_ahead:
             return pixels
         try:

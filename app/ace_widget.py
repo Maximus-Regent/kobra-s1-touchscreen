@@ -3,8 +3,10 @@
 from functools import lru_cache
 import json
 import logging
+import os
 from pathlib import Path
 import zlib
+from pixel_memory import buffer as pixel_buffer, fill, inflate
 
 import lvgl as lv
 
@@ -24,22 +26,15 @@ def _warn_unavailable(pack_dir, reason):
     log.warning('ACE image unavailable in %s: %s', pack_dir, reason)
 
 
-def _read(path, size):
-    with path.open('rb') as stream:
-        data = stream.read(size + 1)
-    if len(data) != size:
-        raise ValueError(f'{path.name}: wrong file size')
-    return data
-
-
 def _inflate(path, size, decoded_size):
-    decoder = zlib.decompressobj()
+    data = pixel_buffer(decoded_size) if decoded_size >= 65536 else bytearray(decoded_size)
     try:
-        data = decoder.decompress(_read(path, size), decoded_size + 1)
-    except zlib.error as exc:
+        with path.open('rb') as stream:
+            if os.fstat(stream.fileno()).st_size != size:
+                raise ValueError('wrong file size')
+            inflate(iter(lambda: stream.read(32768), b''), data)
+    except (ValueError, zlib.error) as exc:
         raise ValueError(f'{path.name}: {exc}') from exc
-    if len(data) != decoded_size or not decoder.eof or decoder.unused_data:
-        raise ValueError(f'{path.name}: wrong zlib payload')
     return data
 
 
@@ -105,7 +100,8 @@ def _union(entries):
 
 def _copy_rect(base, stride, x, y, width, height):
     row_bytes = width * 4
-    data = bytearray(row_bytes * height)
+    size = row_bytes * height
+    data = pixel_buffer(size) if size >= 65536 else bytearray(size)
     base, target = memoryview(base), memoryview(data)
     for row in range(height):
         source = (row + y) * stride + x * 4
@@ -124,8 +120,10 @@ def _draw(canvas, layer, entry, left, top, color=None, alpha=None):
     if color is None:
         pixels = _inflate(*asset, count * 4)
     else:
-        pixels = bytearray(b'\xff') * (count * 4)
-        pixels[3::4] = alpha
+        size = count * 4
+        pixels = pixel_buffer(size) if size >= 65536 else bytearray(size)
+        fill(pixels, b'\xff')
+        memoryview(pixels)[3::4] = alpha
     pointer = ffi.from_buffer('uint8_t[]', pixels)
     source = _image_dsc(pointer, width, height, ARGB)
     draw = ffi.new('lv_draw_image_dsc_t *')
@@ -310,8 +308,7 @@ class AceWidget:
             base = _inflate(*pack.base, STRIDE * HEIGHT)
             if not self._base:
                 self._base = _copy_rect(base, STRIDE, origin_x, origin_y, base_width, edge_y - origin_y)
-            staging = bytearray(base)
-            del base
+            staging = base
         else:
             # All later dirty regions are contained in the pack's overlay bounds.
             staging = _copy_rect(self._base, base_width * 4, x - origin_x, y - origin_y, width, height)

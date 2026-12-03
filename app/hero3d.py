@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import zlib
+from pixel_memory import buffer as pixel_buffer, fill, inflate
 
 import lvgl as lv
 from hero_layout import BOOT_FRAME_PERIOD, HOME_HERO_RECT
@@ -150,7 +151,7 @@ def _advise_intro(files, cache_dir, active):
 
 class _Buffer:
     def __init__(self, size, cf):
-        self.data = bytearray(size)
+        self.data = pixel_buffer(size)
         self.view = memoryview(self.data)
         self.pointer = lv.ffi.from_buffer('uint8_t[]', self.data)
         self.dsc = lv.ffi.new('lv_image_dsc_t *')
@@ -194,7 +195,7 @@ class _Buffer:
 
 class _Inflater:
     def __init__(self, capacity):
-        self.encoded = memoryview(bytearray(capacity))
+        self.encoded = memoryview(pixel_buffer(capacity))
         self.native = None
         try:
             import ctypes as c
@@ -218,11 +219,8 @@ class _Inflater:
             if status or self.out_size.value != capacity or self.in_size.value != size:
                 raise ValueError('invalid compressed frame')
         else:
-            inflater = zlib.decompressobj()
-            pixels = inflater.decompress(self.encoded[:size], capacity + 1)
-            if len(pixels) != capacity or not inflater.eof or inflater.unused_data:
-                raise ValueError('invalid compressed frame')
-            dest.view[:capacity] = pixels
+            chunks = (self.encoded[start:min(start + 32768, size)] for start in range(0, size, 32768))
+            inflate(chunks, dest.view[:capacity])
 
 
 class Hero3D:
@@ -285,7 +283,7 @@ class Hero3D:
             if a.layer_sizes[1]:
                 self.mask_alpha = _Buffer(a.layer_sizes[1] // 4, lv.COLOR_FORMAT.A8)
                 for _, mask in self.layers:
-                    mask.view[:] = b'\xff' * len(mask.data)
+                    fill(mask.view, b'\xff')
             # Attach reads the rest frame for the light state that will actually be shown.
             self.ok = True
         except (OSError, ValueError, TypeError, KeyError, zlib.error, AttributeError) as exc:
@@ -572,6 +570,17 @@ class Hero3D:
         self._stop_worker(reap=True)
         self.image = None
         self.overlays = []
+
+    def release_frames(self):
+        """Drop storage once the retired Home root has detached its images."""
+        if self.image is not None:
+            return
+        for frame in (*self.base, *self.layers[0], *self.layers[1]):
+            if frame is not None:
+                lv._lvgl.lv_image_cache_drop(frame.dsc)
+        self.base = []
+        self.layers = [[], []]
+        self.mask_alpha = self.inflater = None
 
     def suspend(self):
         self._stop_timer()

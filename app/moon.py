@@ -321,6 +321,9 @@ def remember_metadata(cache, path, value):
 class Moon:
     def __init__(self, notify=lambda: None, defer_background=False):
         self.notify = notify
+        self.prefetch_notify = None
+        self.prefetch_idle = None
+        self.prefetch_visible = None
         self._background = threading.Event()
         if not defer_background:
             self.start_background()
@@ -797,6 +800,10 @@ class Moon:
         metadata = self._meta.get(revision[0])
         return metadata if metadata and metadata.get('_revision') == revision else None
 
+    def prefetch_settled(self, revisions):
+        return all(self.file_metadata(revision) is not None or revision[0] in self._meta_fail
+                   for revision in revisions)
+
     def _meta_loop(self):
         _lower_worker_priority()
         wait = self._meta_ready.wait
@@ -806,12 +813,18 @@ class Moon:
             except queue.Empty:
                 path = None
             if path is None:
-                candidate = next((entry for entry in self._files_meta_wanted
+                wanted = self._files_meta_wanted
+                if self.prefetch_idle is not None and not self.prefetch_idle():
+                    wanted = tuple(entry for entry in wanted if self.prefetch_visible(entry[0]))
+                candidate = next((entry for entry in wanted
                                   if self.file_metadata(entry) is None and
                                   time.time() - self._meta_fail.get(entry[0], 0) > 20), None)
                 if candidate is None:
+                    outstanding = bool(self._files_meta_wanted)
+                    if self.prefetch_idle is not None:
+                        outstanding = any(self.file_metadata(entry) is None for entry in self._files_meta_wanted)
                     try:
-                        path = self._want.get(timeout=1 if self._files_meta_wanted else None)
+                        path = self._want.get(timeout=1 if outstanding else None)
                     except queue.Empty:
                         continue
                     if path is None:
@@ -819,6 +832,10 @@ class Moon:
                 else:
                     path = candidate[0]
             wait()
+            if (self.prefetch_idle is not None and path not in self._queued and
+                    not self.prefetch_idle() and not self.prefetch_visible(path)):
+                continue
+            published = False
             try:
                 f = self._by_path.get(path)
                 read_meta = _meta_3mf if path.lower().endswith('.gcode.3mf') else _meta_moonraker
@@ -832,14 +849,19 @@ class Moon:
                 if f != self._by_path.get(path):
                     continue
                 remember_metadata(self._meta, path, m)
+                published = True
                 self._meta_fail.pop(path, None)
             except Exception as e:   # not cached: retried after 20 s (e.g. metadata still being extracted)
                 log.warning('meta %s: %s', path, e)
                 remember_metadata(self._meta_fail, path, time.time())
             finally:
+                explicit = path in self._queued
                 self._queued.discard(path)
-                self.meta_ver += 1
-                self.notify()
+                if explicit or self.prefetch_notify is None or self.prefetch_visible(path):
+                    self.meta_ver += 1
+                    self.notify()
+                else:
+                    self.prefetch_notify(published)
 
     # ---------- commands (queued, never block the UI) ----------
     @property

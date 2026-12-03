@@ -148,7 +148,7 @@ class RailSnapshots:
                 del self.entries[key]
         return len(self.entries) <= limit
 
-    def capture_one(self, screens, now, prepare, stamp, input_pending=None):
+    def capture_one(self, screens, now, prepare, stamp, input_pending=None, admit=None, missing_only=False):
         backend = self.sync_backend()
         if backend is None or backend.busy or self.transition is not None:
             return
@@ -157,7 +157,8 @@ class RailSnapshots:
             key = self.keys[index]
             screen = screens.get(key)
             entry = self.entries.get(key)
-            if (screen is None or self.view_busy(screen) or
+            if (screen is None or (missing_only and entry is not None and entry.screen is not None)
+                    or self.view_busy(screen) or
                     now < (entry.retry_at if entry is not None else self.retry_at)):
                 continue
             current_stamp = stamp(screen)
@@ -167,6 +168,8 @@ class RailSnapshots:
                     continue
                 if not backend.snapshot_writable(entry.page):
                     continue
+            if admit is not None and not admit():
+                return
             self.cursor = (index + 1) % len(self.keys)
             started, cpu_start = time.monotonic(), time.thread_time_ns()
             try:

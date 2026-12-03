@@ -56,11 +56,11 @@ from waiting_art import STATUS_X, STATUS_W
 from heap_trim import HeapTrim  # noqa: E402
 from fbdev_180 import DisplayPipeline
 from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SNAPSHOT_LIMIT, available_kib
-from memory_budget import GROW_KIB, TINT_CANCEL_KIB, MemoryBudget
+from memory_budget import GROW_KIB, GROW_MARGIN_KIB, REARM_KIB, TINT_CANCEL_KIB, TINT_RESERVE_KIB, MemoryBudget
 from kms_restore import set_backlight
 from queued_pointer import QueuedPointer  # noqa: E402
-from thumb_cache import FILES_PAGE_SIZE, ThumbnailCache, files_image_source, thumbnail_source
-from ui_events import WakePipe
+from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_image_source, thumbnail_source
+from ui_events import GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, WakePipe
 from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
 from ui_motion import (Motion, LinearFill, FRAME_MS, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
@@ -1304,6 +1304,14 @@ class App:
         self.printmode = PrintMode()
         self.memory_budget = (None if os.environ.get('KOBRA_ADAPTIVE_RAM') == '0'
                               else MemoryBudget(self.printmode.lean_requested))
+        self.growth_pending = False
+        self.growth_signals = None
+        self.growth_previews = None
+        self.growth_files_page = None
+        self.growth_files_ready = False
+        self.growth_rail_remaining = 0
+        self.growth_rail_retry = 0
+        self.visible_file_paths = frozenset()
         self.initial_status_deadline = time.monotonic() + OFFLINE_GRACE_S
         self.moon = Moon(notify=self.ui_wake.notify, defer_background=tab != 'start')
         self.backlight(255)
@@ -1431,9 +1439,21 @@ class App:
         self.files_cache_lean = self.printmode.lean_requested()
         self.files_thumbs.set_lean(self.files_cache_lean)
         if self.memory_budget is not None:
-            self.files_thumbs.profile_growth = lambda: self.rail_cache_ready() and self.memory_budget.can_grow(4180)
+            self.growth_timer = lv.timer_create(safe(self.service_growth), 1, None)
+            self.growth_timer.pause()
+            self.pressure_timer = lv.timer_create(safe(self.service_pressure), 40, None)
+            self.pressure_timer.pause()
+            self.files_thumbs.profile_growth = self.files_growth_allowed
+            self.files_thumbs.admit_speculative = self.memory_budget.can_grow
             _thumb_cache.can_grow = self.memory_budget.can_grow
+            _thumb_cache.make_visible_room = self.make_foreground_memory_room
             _thumb_cache.adaptive_growth = True
+            _thumb_cache.growth_idle = self.growth_input_idle
+            _thumb_cache.notify_growth = lambda: self.ui_wake.notify(GROWTH_READY)
+            _thumb_cache.notify_eviction = lambda: self.ui_wake.notify(GROWTH_INVALIDATED)
+            self.moon.prefetch_idle = self.growth_metadata_allowed
+            self.moon.prefetch_visible = self.prefetched_metadata_visible
+            self.moon.prefetch_notify = self.notify_prefetched_metadata
         if tab == 'start':
             for _ in range(40):
                 if self.moon.files:
@@ -1460,6 +1480,9 @@ class App:
             startup_event('display pipeline initialized (%s, %.1fms)' % (mode, (time.monotonic() - setup) * 1000))
         self.show_bright_frame()
         self.heap_trim.start(lv, self, busy=_thumb_cache.decode_active)
+        if self.memory_budget is not None:
+            self.memory_budget.start(lambda: self.ui_wake.notify(MEMORY_CHANGED))
+            self.rearm_growth()
 
     def startup_frame(self, _event):
         if self.view is None:
@@ -1610,6 +1633,10 @@ class App:
 
     def wake_on_press(self):
         self.last_touch = time.monotonic()
+        if self.memory_budget is not None:
+            home = self.screens.get(BROWSE_VIEWS['home'])
+            if (hero := getattr(home, 'hero3d', None)) is not None:
+                hero.stop_tint()
         if self.snapshots is not None:
             self.snapshots.note_input(self.last_touch)
         if self.dimmed:
@@ -1743,6 +1770,9 @@ class App:
                 self.snap_files(contact, us)
         if self.render_pending:
             self.render()
+        if self.memory_budget is not None:
+            self.growth_previews = None
+            self.schedule_growth()
         self.request_update()
 
     def snap_files(self, contact, us):
@@ -2092,8 +2122,9 @@ class App:
         read_ahead = self.files_thumbs.allow_read_ahead
         hero = getattr(screen, 'hero3d', None)
         lamp_changed = hero is not None and not hero.boot_frozen and hero.variant != bool(moon.light)
-        return (lamp_changed or getattr(screen, 'files_read_ahead', read_ahead) != read_ahead or
-                getattr(screen, 'files_ready', self.files_thumbs.ready) is not self.files_thumbs.ready or
+        return (lamp_changed or (self.memory_budget is None and
+                                 getattr(screen, 'files_read_ahead', read_ahead) != read_ahead) or
+                getattr(screen, 'files_ready', self.files_thumbs.ready_revision) != self.files_thumbs.ready_revision or
                 last is None or last[0] is not self._state or last[1] != self.frame_pending or
                 last[2] != moon.files_ver or last[3] != moon.meta_ver or last[4] is not moon.net or
                 last[5] != moon.busy.get('filament') or last[6] != moon.busy.get('move') or
@@ -2167,6 +2198,8 @@ class App:
 
     def prepare_snapshot(self, screen):
         previous = self.current
+        if self.memory_budget is not None and screen is previous:
+            return  # The onscreen root has already published its visible state.
         try:
             self.use_view(screen)
             self.refresh_parts()
@@ -2217,9 +2250,9 @@ class App:
         self.idle_work_again = time.monotonic() + IDLE_WORK_GAP
         self.idle_input_ready = self.idle_input_pending()
 
-    def capture_idle_snapshot(self, now):
+    def capture_idle_snapshot(self, now, *, missing_only=False, only=None):
         budget = self.memory_budget
-        if self.memory_pressure or (budget is not None and not budget.can_grow()):
+        if self.memory_pressure:
             return
         pipeline = self.display_pipeline
         if (self.printmode.lean_requested(now) or not self.snapshots_enabled
@@ -2243,8 +2276,12 @@ class App:
             self.snapshots.allow_effect = lambda: self.printmode.speculative
         if budget is not None:
             pipeline.scanout.snapshot_min_kib = GROW_KIB
-        return self.snapshots.capture_one(self.screens, now, self.prepare_snapshot, self.snapshot_stamp,
-                                          self.idle_input_pending)
+        if budget is None:
+            return self.snapshots.capture_one(self.screens, now, self.prepare_snapshot, self.snapshot_stamp,
+                                              self.idle_input_pending)
+        screens = self.screens if only is None else {only.key: only}
+        return self.snapshots.capture_one(screens, now, self.prepare_snapshot, self.snapshot_stamp,
+                                          self.idle_input_pending, budget.can_grow, missing_only)
 
     def rail_cache_ready(self):
         pipeline, rail = self.display_pipeline, self.snapshots
@@ -2253,18 +2290,167 @@ class App:
         # Continue filling the other caches if CMA rejects an allocation.
         return rail is not None and (len(rail.entries) == SNAPSHOT_LIMIT or rail.retry_at > time.monotonic())
 
+    def growth_input_idle(self):
+        return not self.finger and time.monotonic() >= self.last_touch + IDLE_TOUCH_GAP
+
+    def growth_metadata_allowed(self):
+        return (self.growth_input_idle() and not self.files_cache_lean
+                and not self.memory_budget.level and self.memory_budget.growth_blocked_at is None)
+
+    def files_growth_allowed(self):
+        return self.growth_pending and self.growth_metadata_allowed() and self.growth_files_page is not None
+
+    def prefetched_metadata_visible(self, path):
+        return self.view == BROWSE_VIEWS['files'] and path in self.visible_file_paths
+
+    def notify_prefetched_metadata(self, published):
+        if self.growth_pending:
+            self.ui_wake.notify(GROWTH_READY)
+        elif published:
+            self.ui_wake.notify(GROWTH_INVALIDATED)
+
+    def schedule_growth(self, delay=0):
+        if not self.growth_pending:
+            return
+        now = time.monotonic()
+        deadline = max(now + delay, self.last_touch + IDLE_TOUCH_GAP,
+                       self.idle_work_again, self.prebuild_at if self.prebuild_views else 0)
+        self.growth_timer.set_period(max(1, math.ceil((deadline - now) * 1000)))
+        self.growth_timer.reset()
+        self.growth_timer.resume()
+
+    def rearm_growth(self):
+        if self.memory_budget.level or self.printmode.lean_requested():
+            return
+        self.memory_budget.growth_blocked_at = None
+        self.growth_pending = True
+        self.growth_previews = None
+        self.growth_files_ready = False
+        self.growth_rail_remaining = len(BROWSE_TABS)
+        self.growth_rail_retry = 8
+        self.schedule_growth()
+
+    def check_growth_signals(self):
+        from rich_tints import loaded_colours
+
+        signals = (self.view, self.files_page, self.sort, self.moon.files_ver, self.moon.light,
+                   loaded_colours(self.st().get('mmu')), self.files_cache_lean, self.dimmed, self.modal_open())
+        if signals != self.growth_signals:
+            self.growth_signals = signals
+            self.rearm_growth()
+
+    def service_pressure(self, timer):
+        timer.pause()
+        budget = self.memory_budget
+        was_pressure = self.memory_pressure
+        self.memory_pressure = bool(budget.level)
+        if self.memory_pressure or (budget.previous is not None and budget.previous[1] < TINT_CANCEL_KIB):
+            home = self.screens.get(BROWSE_VIEWS['home'])
+            if (hero := getattr(home, 'hero3d', None)) is not None:
+                hero.stop_tint()
+        self.set_files_cache_lean(self.printmode.lean_requested())
+        if self.memory_pressure:
+            self.files_thumbs.pump()
+            if self.service_memory_budget(self.touching()) is False:
+                timer.reset()
+                timer.resume()
+        elif (was_pressure or (budget.growth_blocked_at is not None and budget.previous is not None
+                              and budget.previous[1] > budget.growth_blocked_at + REARM_KIB)):
+            self.rearm_growth()
+
+    def service_growth(self, timer):
+        timer.pause()
+        budget = self.memory_budget
+        if not self.growth_pending or self.dimmed or self.modal_open() or self._wake_pending:
+            return
+        if budget.level or self.printmode.lean_requested() or budget.growth_blocked_at is not None:
+            self.growth_pending = False
+            return
+        now = time.monotonic()
+        pipeline = self.display_pipeline
+        scanout = pipeline.scanout if pipeline is not None else None
+        if (self.touching() or self.idle_input_pending() or not self.first_frame_rendered or
+                MOTION.tracks or (scanout is not None and scanout.busy) or
+                (self.snapshots is not None and self.snapshots.transition is not None)):
+            self.schedule_growth(.2)
+            return
+        if now < max(self.last_touch + IDLE_TOUCH_GAP, self.idle_work_again):
+            self.schedule_growth()
+            return
+        if self.view[0] != 'browse':
+            self.growth_pending = False
+            return
+        if _thumb_cache.decode_active():
+            return
+        if self.tint_child_running():
+            self.schedule_growth(.25)
+            return
+        self._state = self.st()
+        try:
+            if self.prebuild_views and self.refresh_hidden(now):
+                self.idle_work_again = time.monotonic() + IDLE_WORK_GAP
+                self.schedule_growth()
+                return
+            rail_ready = self.rail_cache_ready()
+            if not rail_ready or self.growth_rail_remaining:
+                if self.capture_idle_snapshot(now, missing_only=not rail_ready):
+                    if rail_ready:
+                        self.growth_rail_remaining -= 1
+                    self.idle_work_again = time.monotonic() + IDLE_WORK_GAP
+                    self.schedule_growth()
+                    return
+                self.growth_rail_remaining = 0
+            if budget.growth_blocked_at is not None:
+                self.growth_pending = False
+                return
+            if not self.rail_cache_ready() and self.growth_rail_retry:
+                self.growth_rail_retry -= 1
+                self.schedule_growth(.25)
+                return
+            shown = self.view == BROWSE_VIEWS['files']
+            if not self.growth_files_ready:
+                self.growth_files_page = self.files_page
+                rows, _ = self.request_files_window(shown=shown, growth=True)
+                if not self.moon.prefetch_settled(rows):
+                    return
+                self.files_thumbs.pump_growth()
+                if not self.files_thumbs.rich_window_ready():
+                    if self.files_thumbs._pending is None:
+                        delay = self.files_thumbs.retry_deadline() - time.monotonic()
+                        if math.isfinite(delay):
+                            self.schedule_growth(max(.01, delay))
+                        else:
+                            self.growth_pending = False
+                    return
+                self.growth_files_ready = True
+                files = self.screens.get(BROWSE_VIEWS['files'])
+                if (files is not None and files is not self.current and
+                        getattr(files, 'files_ready', None) != self.files_thumbs.ready_revision):
+                    self.prepare_snapshot(files)
+                    if self.capture_idle_snapshot(now, only=files):
+                        self.idle_work_again = time.monotonic() + IDLE_WORK_GAP
+                        self.schedule_growth()
+                        return
+            if _thumb_cache.decode_active():
+                return
+            self.warm_rich_previews()
+        finally:
+            self._state = None
+
     def service_memory_budget(self, finger):
         if self.memory_budget is None:
             return
         level = self.memory_budget.level
         settled_print = self.printmode.lean and self.view is not None and self.view[0] == 'print'
         cache_lean = self.printmode.lean_requested()
-        if (not level and not cache_lean) or finger or self.modal_open():
+        if not level and not cache_lean:
             return
+        if finger or self.modal_open():
+            return False
         pipeline = self.display_pipeline
         if (pipeline is not None and pipeline.scanout is not None and pipeline.scanout.busy or
                 self.snapshots is not None and self.snapshots.transition is not None):
-            return
+            return False
         if level:
             _thumb_cache.shed_unpinned()
         if self.snapshots is not None and cache_lean:
@@ -2272,8 +2458,12 @@ class App:
                 self.scr.invalidate()
                 self.disp.get_refr_timer().ready()
         elif level == 2 and self.snapshots is not None:
-            self.snapshots.shed_snapshots()
+            if not self.snapshots.shed_snapshots():
+                return False
+        if (cache_lean or level) and self.view != BROWSE_VIEWS['files']:
+            self.files_thumbs.request({}, 0)
         if settled_print or (cache_lean and not self.printmode.lean):
+            retired = False
             for key, screen in tuple(self.screens.items()):
                 if screen is self.current:
                     continue
@@ -2281,8 +2471,14 @@ class App:
                     entry.screen = None
                 del self.screens[key]
                 delete_widgets(screen.root)
+                if (hero := getattr(screen, 'hero3d', None)) is not None:
+                    hero.release_frames()
+                retired = True
                 if key in BROWSE_TABS and key not in self.prebuild_views:
                     self.prebuild_views.append(key)
+            if retired:
+                _thumb_cache.shed_unpinned()
+                self.heap_trim.request(after_shed=True)
 
     def view_failed(self, view, failed, previous):
         if self.boot_reveal is not None:
@@ -2355,6 +2551,21 @@ class App:
     def request_update(self):
         self.update_timer.ready()
 
+    def handle_wake(self):
+        events = self.ui_wake.drain()
+        if self.memory_budget is not None:
+            if MEMORY_CHANGED in events:
+                self.service_pressure(self.pressure_timer)
+            if GROWTH_INVALIDATED in events:
+                self.rearm_growth()
+            if GROWTH_READY in events:
+                _thumb_cache.resume_ready()
+                self.files_thumbs.pump()
+                self.schedule_growth()
+            events = events.translate(None, GROWTH_READY + GROWTH_INVALIDATED + MEMORY_CHANGED)
+        if events:
+            self.request_update()
+
     def update_due(self, timer):
         # Also supply a slow retry if an unexpected exception escapes tick().
         self.update_deadline = time.monotonic() + 5
@@ -2367,8 +2578,6 @@ class App:
     def next_update(self, now):
         # The stock-screen watchdog is independent of rendering and dimming.
         deadline = self.last_k3 + 5
-        if self.memory_budget is not None:
-            deadline = min(deadline, self.memory_budget.sample_at)
         offline = self.initial_status_deadline if self.view == BOOT_VIEW else self.offline_deadline()
         if offline is not None and now < offline:
             deadline = min(deadline, offline)
@@ -2401,14 +2610,16 @@ class App:
                     deadline = min(deadline, self.toast_key[1] + BANNER_SECONDS)
                 if now < self.retry_at < deadline:
                     deadline = self.retry_at
-                if (not self.printmode.lean_requested(now) and not self.memory_pressure and not self.dimmed
+                if (self.memory_budget is None and not self.printmode.lean_requested(now)
+                        and not self.memory_pressure and not self.dimmed
                         and self.current is self.screens.get(self.view) and self.frame_pending is None
                         and self.prebuild_views and self.view != VIEWS['offline']):
                     deadline = min(deadline, max(now + IDLE_WORK_GAP, self.idle_work_deadline(), self.prebuild_at))
         if not finger and not modal and not self.dimmed and not self._wake_pending:
-            deadline = min(deadline, self.files_thumbs.retry_deadline())
+            if self.memory_budget is None or self.view == BROWSE_VIEWS['files']:
+                deadline = min(deadline, self.files_thumbs.retry_deadline())
             idle_at = self.idle_work_deadline()
-            if not self.printmode.lean_requested(now) and now < idle_at:
+            if self.memory_budget is None and not self.printmode.lean_requested(now) and now < idle_at:
                 deadline = min(deadline, idle_at)
             screen = self.screens.get(self.view)
             if screen is not None and screen is self.current and screen.wake_deadline is not None:
@@ -2453,6 +2664,11 @@ class App:
             lean = lean or self.memory_pressure
         if self.files_cache_lean != lean:
             self.files_cache_lean = lean
+            if self.memory_budget is not None and lean:
+                self.growth_files_page = None
+                self.growth_pending = False
+                self.memory_budget.growth_blocked_at = None
+                self.growth_timer.pause()
             self.files_thumbs.set_lean(lean)
             self.moon.prefetch_file_metadata(())
             if self.view == BROWSE_VIEWS['files']:
@@ -2487,10 +2703,7 @@ class App:
 
     def update_screen(self, now):
         finger = self.touching()
-        if self.memory_budget is not None:
-            self.memory_budget.sample(now)
-            self.memory_pressure = self.memory_budget.level != 0
-        elif not finger and now >= self.memory_check_at:
+        if self.memory_budget is None and not finger and now >= self.memory_check_at:
             self.memory_check_at = now + 1
             threshold = MEMORY_RECOVER_KIB if self.memory_pressure else MEMORY_SHED_KIB
             self.memory_pressure = available_kib() < threshold
@@ -2518,6 +2731,8 @@ class App:
                      and (want != self.view or (not self.modal_open() and (retry or self.render_pending))))
         if switching:
             self.render(want)
+            if self.memory_budget is not None and self.printmode.lean_requested():
+                self.service_memory_budget(False)
         elif want == self.view and self.current is self.screens.get(want):
             if self.modal_open():
                 if not finger:
@@ -2537,19 +2752,21 @@ class App:
             if (not self.dimmed and not self._wake_pending and not self.modal_open() and not switching and pk is None
                     and self.current is self.screens.get(want)):
                 capture = self.snapshots_enabled and want in BROWSE_TABS
-                self.run_idle_work(time.monotonic(), capture)
+                if self.memory_budget is None:
+                    self.run_idle_work(time.monotonic(), capture)
                 if self.idle_input_ready:
                     return
                 if HOTPATH_TUNING and self.printmode.speculative:
                     self.collect_idle_garbage(now)
-        if not finger and not self.dimmed and not self._wake_pending and not self.modal_open() and want != BROWSE_VIEWS['files']:
+        if (self.memory_budget is None and not finger and not self.dimmed and not self._wake_pending
+                and not self.modal_open() and want != BROWSE_VIEWS['files']):
             if not self.files_cache_lean and want[0] == 'browse':
                 self.request_files_window(shown=False)
             elif self.files_cache_lean:
                 self.moon.prefetch_file_metadata(())
                 self.files_thumbs.request({}, 0)
-        if self.memory_budget is not None and not finger and not self.modal_open() and not self.dimmed:
-            self.warm_rich_previews()
+        if self.memory_budget is not None:
+            self.check_growth_signals()
         if not self._wake_pending and now >= self.last_k3 + 5:
             self.last_k3 = now
             self.keep_stock_paused()
@@ -3068,7 +3285,7 @@ class App:
             self.files_page = page
             self.render()
 
-    def request_files_window(self, *, shown):
+    def request_files_window(self, *, shown, growth=False):
         files = self.sorted_files()
         size = FILES_PAGE_SIZE
         page = self.files_page = max(0, min(self.files_page, (len(files) - 1) // size))
@@ -3082,11 +3299,22 @@ class App:
                 wanted = current + files[start + size:start + 2 * size] + files[max(0, start - size):start]
             retain_window = shown or not self.printmode.lean_requested()
         else:
-            expanded = not self.files_cache_lean and self.rail_cache_ready()
+            expanded = not self.files_cache_lean and self.growth_files_page == page
             if expanded:
                 wanted = current + files[start + size:start + 3 * size] + files[max(0, start - 2 * size):start]
             retain_window = shown or expanded
-        self.moon.prefetch_file_metadata(wanted if shown or read_ahead else ())
+        if self.memory_budget is None:
+            self.moon.prefetch_file_metadata(wanted if shown or read_ahead else ())
+        else:
+            if shown:
+                paths = frozenset(record['path'] for record in current)
+                if paths != self.visible_file_paths:
+                    self.visible_file_paths = paths
+                    self.rearm_growth()
+                if not growth and (not expanded or not self.growth_pending):
+                    self.moon.prefetch_file_metadata(current)
+            if growth:
+                self.moon.prefetch_file_metadata(wanted)
         rows = {}
         for record in wanted:
             key = file_revision(record)
@@ -3094,12 +3322,28 @@ class App:
             rows[key] = metadata
         sources = {key: (m.get('thumb') or m.get('thumb_small')) if m else None
                    for key, m in rows.items()} if retain_window else {}
+        if self.memory_budget is not None and shown and not growth:
+            visible = tuple(sources.items())[:len(current)]
+            if any(source and key not in self.files_thumbs.ready for key, source in visible):
+                self.make_foreground_memory_room()
         self.files_thumbs.request(sources, len(current) if shown else 0)
         return rows, len(current)
 
+    def tint_child_running(self):
+        home = self.screens.get(BROWSE_VIEWS['home'])
+        hero = getattr(home, 'hero3d', None)
+        return hero is not None and hero.cache_worker is not None and hero.cache_worker.poll() is None
+
+    def make_foreground_memory_room(self):
+        # Visible Files decoding still runs under pressure. Give the PNG and
+        # crop workspace room by returning optional, unbound previews first.
+        workspace_kib = VISIBLE_WORK_KIB
+        if self.tint_child_running():
+            workspace_kib += TINT_RESERVE_KIB
+        _thumb_cache.reclaim_for_visible(GROW_KIB + GROW_MARGIN_KIB + workspace_kib)
+
     def warm_rich_previews(self):
-        if (not self.rail_cache_ready() or not self.files_thumbs.rich_window_ready() or
-                _thumb_cache.decode_active() or self.printmode.lean_requested()):
+        if _thumb_cache.waiting:
             return
         home = self.screens.get(BROWSE_VIEWS['home'])
         tints = getattr(home, 'rich_tints', None)
@@ -3112,16 +3356,32 @@ class App:
                 colours = (active, *(colour for colour in colours if colour != active))
             tints.service(time.monotonic(), colours)
             if not tints.ready():
+                if self.memory_budget.growth_blocked_at is not None:
+                    self.growth_pending = False
+                else:
+                    self.schedule_growth(max(.25, tints.defer_until - time.monotonic()))
                 return
-        if _thumb_cache.waiting or not self.memory_budget.can_grow(4352):
-            return
-        records = self.sorted_files()[:128]
-        self.moon.prefetch_file_metadata(records)
-        for record in records:
-            meta = self.moon.file_metadata(file_revision(record))
+        if self.growth_previews is None:
+            records = self.sorted_files()[:128]
+            self.moon.prefetch_file_metadata(records)
+            revisions = tuple(map(file_revision, records))
+            if not self.moon.prefetch_settled(revisions):
+                return
+            self.growth_previews = iter(revisions)
+        for revision in self.growth_previews:
+            if _thumb_cache.preview_full(256, 232):
+                break
+            if self.idle_input_pending():
+                self.growth_previews = None
+                self.schedule_growth(.2)
+                return
+            meta = self.moon.file_metadata(revision)
             source = thumbnail_source(meta, 256, 232) if meta else None
             if source is not None and _thumb_cache.prewarm(source, 256, 232):
+                return
+            if self.memory_budget.growth_blocked_at is not None:
                 break
+        self.growth_pending = False
 
     def scr_files(self):
         self.rail()
@@ -3165,6 +3425,7 @@ class App:
 
         def refresh():
             nonlocal previous
+            ready_revision = self.files_thumbs.ready_revision
             ready = self.files_thumbs.ready
             read_ahead = self.files_thumbs.allow_read_ahead
             rows, visible = self.request_files_window(shown=self.view == view.key)
@@ -3186,7 +3447,7 @@ class App:
             for i, tile in enumerate(tiles):
                 key = visible_keys[i] if i < visible else None
                 changed = self.refresh_file_tile(tile, key, rows.get(key), ready.get(key), gates, mapping) or changed
-            view.files_ready = ready
+            view.files_ready = ready_revision
             view.files_read_ahead = read_ahead
             return changed
 
@@ -4709,10 +4970,11 @@ class App:
                 if self.pointer.fd in ready:
                     self.touch.read()
                 if self.ui_wake.fd in ready:
-                    self.ui_wake.drain()
-                    self.request_update()
+                    self.handle_wake()
         finally:
             self.kms_loop_running = False
+            if self.memory_budget is not None:
+                self.memory_budget.stopped.set()
             self.ui_priority.close()
             signal.set_wakeup_fd(previous_fd)
             try:

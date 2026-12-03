@@ -19,12 +19,13 @@ KS1 firmware `2.7.0.9` and `2.7.2.7`.
 | | |
 |---|---|
 | Release | **Unreleased** (latest tag: `v0.9.0-rc1`) |
-| Integration layer | `L17.1-UX1` (frozen) |
+| Latest frozen checkpoint | `L17.1-UX1` (frozen) |
 | Layer manifest SHA-256 | `a330c8f60970dd1b7d24e1f1f5bf3ef91e229edd8dcea5ec765f9db254dfb04f` |
-| `main.py` SHA-256 | `71565f9eca36e8606b8237b5060d67892b27658816bee6d3b06c07ef92bea9bf` |
+| `main.py` SHA-256 at checkpoint | `71565f9eca36e8606b8237b5060d67892b27658816bee6d3b06c07ef92bea9bf` |
 | Repo manifest | [`app/SHA256SUMS`](../app/SHA256SUMS) (verify with `scripts/verify.sh`) |
 
-The runtime files in `app/` are byte-identical to the frozen layer. Build-time sources move to `native/`,
+The app starts from the frozen checkpoint and also includes the unreleased changes in the
+[changelog](../CHANGELOG.md). Build-time sources move to `native/`,
 including `ui_transition_rows.c`, `hero_tint_worker.c` and [`instant_fx.c`](../native/instant_fx/). The
 turntable packer moves to `tools/assets/`. The import drops `main.py.orig` and the in-tree build scripts.
 The repo manifest covers the curated app tree, including the bundled license files.
@@ -34,7 +35,7 @@ The repo manifest covers the curated app tree, including the bundled license fil
 | File | SHA-256 | Built from |
 |---|---|---|
 | `app/artifacts/ui_transition.so` | `2e70c8730587a108f00a81f7d0bd04a1ff7f6b8d1c2f51e918d2cdfa613b0ae9` | `native/ui_transition/` (clang 18, uClibc sysroot) |
-| `app/hero_tint_worker` | `01127e3d29cf59a7d92b554c2e85ff04ed22a4edf1548ef09c1d17f3db8b1bea` | `native/tint_worker/` (static, zlib 1.3.1, adaptive memory floor) |
+| `app/hero_tint_worker` | `d994c27522cd1c02bf3bc28ebf44d5e9e64eee60d65a2fb81803e2a6896a8b2a` | `native/tint_worker/` (r4, static ARM, zlib 1.3.1) |
 | `app/boot-player` | `58c0e8ecf9e668b3a011ba3a8a8ef9be330dbc0830ecf716829108868e3750c0` | `native/boot_player/` (static) |
 
 `native/SHA256SUMS` carries the same digests.
