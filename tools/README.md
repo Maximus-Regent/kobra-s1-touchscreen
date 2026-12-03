@@ -5,6 +5,7 @@
 | [`fakemoon/`](fakemoon/) | Fake-Moonraker test harness and touch injector for exercising every screen without touching the printer |
 | [`icons/`](icons/) | Pixel-fitted icon pipeline: Lucide SVG sources → A8 and ARGB packs used by the app |
 | [`assets/pack_turntable.py`](assets/pack_turntable.py) | Packs turntable frame sets into the app's zlib frame format |
+| [`tests/`](tests/) | Host regression tests for app behaviour, run against host LVGL |
 
 ## Fake Moonraker
 
@@ -31,3 +32,13 @@ standalone.
 See [`icons/README.md`](icons/README.md). `bash tools/icons/build.sh` regenerates the packs. It needs NumPy,
 Pillow, Cairo and librsvg, and it uses `app/fonts/Inter-SemiBold.ttf` for the preview sheets. Copy the resulting
 `icons*.json` and `icons*.pack` into `app/assets/icons/`.
+
+## Host tests
+
+App tests in `tests/` drive the real `App` with in-process fixtures for Moonraker, KMS and memory, so they never
+touch a printer. They need a host (x86-64) build of the printer's LVGL with the stock Python binding, built from the
+same LVGL commit and `lv_conf.h`. Point `KOBRA_HOST_LVGL` at the directory that contains its `lvgl` package.
+
+```sh
+KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-growth-deadline.py all
+```
