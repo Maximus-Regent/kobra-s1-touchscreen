@@ -80,7 +80,7 @@ and no banding. A bake-time 6-bit ordered dither matches the panel glass.
 
 ### Hero r4.1 and live status faces
 
-The runtime packs are the r4.1 printer pack (`63aed96f…`) and the v5 ACE pack (`ce53f18d…`). The printer was
+The runtime packs are the r4.1 printer pack (`63aed96f15af…`) and the v5 ACE pack (`ce53f18d015a…`). The printer was
 re-rendered with softer studio lighting and a low-reflectance cover on the door and the display, so the printer's
 own screen stays legible. The chamber lamp in the model follows the printer's real light. The strand renders with a
 minimal-alpha patch, so every filament colour, including black and white, stays visible against the empty tube.

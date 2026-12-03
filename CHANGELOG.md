@@ -24,7 +24,7 @@ Every PR updates the `Unreleased` section.
 
 ### Added
 
-- Ship the r4.1 printer hero pack (`63aed96f…`) and ACE pack (`ce53f18d…`): softer studio lighting, a legible
+- Ship the r4.1 printer hero pack (`63aed96f15af…`) and ACE pack (`ce53f18d015a…`): softer studio lighting, a legible
   printer screen, a chamber lamp that follows the real light, and visible strands for every filament colour.
   The printer's screen in the hero shows a live r4.2 status face (`libhero_display.so`), with a compact top-bar
   status when the screen faces away. The boot frames are rebaked from the same pack.
