@@ -1,4 +1,5 @@
 """Admission and hysteresis for speculative UI allocations."""
+import logging
 import os
 from threading import Event, Thread
 import time
@@ -19,6 +20,18 @@ CEILING_KIB = 90 * MIB
 REARM_KIB = 4 * MIB
 SAMPLE_INTERVAL = .5
 PAGE_KIB = os.sysconf('SC_PAGE_SIZE') // 1024
+SOFT_SHED, HARD_SHED, LEAN_SHED = 1, 2, 3
+SURFACE_SHED_ORDER, THUMBNAIL_SHED_ORDER, FILES_SHED_ORDER = 5, 10, 11
+GLYPH_SHED_ORDER, HERO_SHED_ORDER, RAIL_SHED_ORDER = 20, 30, 40
+SHED_FAILURE_LIMIT = 3
+log = logging.getLogger('ui.memory')
+
+# PSI is optional in the kernel. A missing file selects the MemAvailable
+# trend fallback for this process without repeatedly probing procfs.
+try:
+    _PSI_FD = os.open('/proc/pressure/memory', os.O_RDONLY)
+except OSError:
+    _PSI_FD = None
 
 
 def rss_kib():
@@ -27,11 +40,12 @@ def rss_kib():
 
 
 def psi_avg10():
+    if _PSI_FD is None:
+        return None
     try:
-        with open('/proc/pressure/memory') as pressure:
-            for row in pressure:
-                if row.startswith('some '):
-                    return float(next(value[6:] for value in row.split() if value.startswith('avg10=')))
+        for row in os.pread(_PSI_FD, 256, 0).splitlines():
+            if row.startswith(b'some '):
+                return float(next(value[6:] for value in row.split() if value.startswith(b'avg10=')))
     except (OSError, ValueError, StopIteration):
         pass
     return None
@@ -45,6 +59,59 @@ class MemoryBudget:
         self.sample_at = 0.0
         self.growth_blocked_at = None
         self.stopped = Event()
+        self._caches = {}
+        self._shed_failures = {}
+        self._logged_shed_errors = set()
+
+    def register_cache(self, name, *, order, cost_kib, shed):
+        """Register a UI-thread cache.
+
+        Lower order sheds first, with names breaking ties. cost_kib() is an
+        O(1) estimate of the cache's current footprint, including pinned
+        entries. shed(level) releases optional entries and returns False if a
+        borrowed entry needs another attempt. Exceptions never request a
+        retry and three consecutive failures disable a registration until
+        it is removed. Use can_grow(extra_kib) before
+        allocating. Current cost is already reflected in the system readings.
+        """
+        if name in self._caches:
+            raise ValueError(f'Cache already registered: {name}')
+        self._caches[name] = order, cost_kib, shed
+
+    def unregister_cache(self, name):
+        """Remove a UI-thread registration when its owner is retired."""
+        self._caches.pop(name, None)
+        self._shed_failures.pop(name, None)
+        self._logged_shed_errors = {error for error in self._logged_shed_errors if error[0] != name}
+
+    def cache_costs_kib(self):
+        return {name: cost() for name, (_, cost, _) in self._caches.items()}
+
+    def shed_caches(self, level):
+        """Run on the UI thread once input and scanout are idle."""
+        complete = True
+        reclaimed = 0
+        for name, (_, cost, shed) in sorted(self._caches.items(), key=lambda item: (item[1][0], item[0])):
+            failures = self._shed_failures.get(name, 0)
+            if failures >= SHED_FAILURE_LIMIT:
+                continue
+            try:
+                before = cost()
+                if shed(level) is False:
+                    complete = False
+                reclaimed += max(0, before - cost())
+            except Exception as error:
+                failure = name, type(error), str(error)
+                if failure not in self._logged_shed_errors:
+                    self._logged_shed_errors.add(failure)
+                    log.exception('Memory cache %s could not shed: %s', name, error)
+                failures += 1
+                self._shed_failures[name] = failures
+                if failures == SHED_FAILURE_LIMIT:
+                    log.error('Quarantined memory cache %s after %d consecutive failures', name, failures)
+            else:
+                self._shed_failures.pop(name, None)
+        return complete, reclaimed
 
     def start(self, notify):
         def watch():
@@ -82,9 +149,9 @@ class MemoryBudget:
             sinking = loss_rate >= 8 * MIB and available - loss_rate * 2 < SHED_KIB
         self.previous = now, available
         if available < HARD_KIB or rss_kib() >= CEILING_KIB:
-            self.level = 2
+            self.level = HARD_SHED
         elif available < SHED_KIB or sinking or (psi is not None and psi > 5):
-            self.level = max(1, self.level)
+            self.level = max(SOFT_SHED, self.level)
         elif available >= GROW_KIB:
             self.level = 0
 

@@ -8,7 +8,8 @@ fake KMS device and a scripted MemAvailable:
   bridge        boot bridge view: growth waits, then starts and drains after Home activates
   error         Error view in PrintMode, including a NaN deadline: growth waits for browse activation
   adaptive-off  KOBRA_ADAPTIVE_RAM=0: no growth timer, prebuild drains on its own
-  all           run the three cases, each in a fresh process
+  shed-failure  a broken cache leaves the UI, later sheds and glyph recovery working
+  all           run each case in a fresh process
 
 Each run also checks hard memory pressure and recovery still gate growth, and that app.log has no traceback.
 
@@ -32,7 +33,7 @@ from types import SimpleNamespace
 
 from host_app import host_lvgl, stage_app
 
-CASES = ('bridge', 'error', 'adaptive-off')
+CASES = ('bridge', 'error', 'adaptive-off', 'shed-failure')
 READY = {
     'online': True, 'webhooks': {'state': 'ready'}, 'idle_timeout': {'state': 'Idle'},
     'print_stats': {'state': 'standby'},
@@ -176,6 +177,92 @@ def run(base, case, work):
                 return
             time.sleep(.005)
 
+    if case == 'shed-failure':
+        from thumb_cache import FILES_PAGE_SIZE, PIXEL_BYTES, files_cache_name
+        from unittest.mock import patch
+
+        budget = app.memory_budget
+        calls = []
+
+        def failing_shed(_level):
+            raise RuntimeError('injected shed failure')
+
+        budget.register_cache('healthy fixture', order=30, cost_kib=lambda: 1,
+                              shed=lambda level: calls.append((level, app.glyph_warmup.shed_for_pressure)))
+        budget.register_cache('broken fixture', order=1, cost_kib=lambda: 1, shed=failing_shed)
+        del app.pointer.reports
+        assert not app.memory_trim_busy()
+        app.pointer.reports = SimpleNamespace(queue=[])
+        pump(.05)
+
+        hero = app.screens[home].hero3d
+        shown = hero.shown
+
+        def warm_hero():
+            key = hero._frame_key()
+            neighbour = ((key[0] + 1) % hero.assets.count, *key[1:])
+            frames = hero.frames
+            frames.request(key, key, (neighbour,), lambda _: False)
+            deadline = time.monotonic() + 3
+            while not frames.cache_bytes and time.monotonic() < deadline:
+                time.sleep(.005)
+            assert budget.cache_costs_kib()['hero frames'] > 0
+
+        warm_hero()
+        files = app.files_thumbs
+        app.moon.files = [{'path': f'bench-{index}.gcode', 'modified': index, 'size': 128}
+                          for index in range(FILES_PAGE_SIZE + 1)]
+        keys = [moon.file_revision(record) for record in app.moon.files]
+        app.moon.file_metadata = lambda _key: {}
+        for file_key in keys:
+            files.flash.store(files_cache_name(file_key), b'\x30' * PIXEL_BYTES)
+        app.tab = 'files'
+        app.render()
+
+        def warm_files():
+            pump(3, until=lambda: all(file_key in files.ready for file_key in keys))
+            assert set(files.ready) == set(keys)
+
+        def plant_surface():
+            image = lv.image(app.scr)
+            app.surfaces.copies[image] = 4096
+            main.widget_event(image, lambda _: app.surfaces.copies.pop(image, None), lv.EVENT_CODE.DELETE)
+            assert budget.cache_costs_kib()['surface copies'] >= 16
+            return image
+
+        warm_files()
+        surface = plant_surface()
+        headroom = 43 * 1024
+        budget.sample(time.monotonic())
+        app.handle_wake(main.MEMORY_CHANGED)
+        assert app.memory_pressure and budget.level == policy.SOFT_SHED
+        assert calls == [(policy.SOFT_SHED, True)]
+        assert app.glyph_warmup.shed_for_pressure and app.glyph_warmup.jobs is None
+        assert app.heap_trim.shed_requested
+        assert hero.frames.cache_bytes == 0 and hero.shown is shown
+        assert surface not in app.surfaces.copies
+        assert set(files.ready) == set(keys[:-1])
+        assert app.view == main.BROWSE_VIEWS['files']
+        headroom = 64 * 1024
+        budget.sample(budget.sample_at)
+        app.handle_wake(main.MEMORY_CHANGED)
+        assert not app.memory_pressure and not app.glyph_warmup.shed_for_pressure
+        assert app.glyph_warmup.jobs is not None
+        warm_files()
+        app.tab = 'home'
+        app.render()
+        warm_hero()
+        plant_surface()
+
+        app.printmode.active = True
+        with patch.object(main._thumb_cache, 'shed_unpinned', wraps=main._thumb_cache.shed_unpinned) as previews:
+            app.display_pipeline.present(wait_all=True)
+            assert app.service_memory_budget(False) is True
+            assert app.service_memory_budget(False) is True
+            previews.assert_called_once()
+        assert app.surfaces.copies  # LEAN without pressure keeps surface motion copies.
+        return
+
     if case == 'adaptive-off':
         assert app.view == home and app.memory_budget is None
         assert math.isfinite(app.prebuild_at) and app.prebuild_views
@@ -246,7 +333,10 @@ def main():
         work = Path(temporary)
         run(args.app.resolve(), args.case, work)
         log = (work / 'app.log').read_text()
-        assert 'Traceback (most recent call last)' not in log, log
+        expected = 1 if args.case == 'shed-failure' else 0
+        assert log.count('Traceback (most recent call last)') == expected, log
+        if expected:
+            assert 'RuntimeError: injected shed failure' in log, log
     print(f'PASS {args.case}')
 
 

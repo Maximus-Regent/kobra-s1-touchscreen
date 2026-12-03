@@ -62,6 +62,13 @@ DRM_ERRORS = (OSError, RuntimeError)
 NATIVE_RAIL = os.environ.get('KOBRA_NATIVE_RAIL', '1') != '0'
 TRACE_RAIL = os.environ.get('KOBRA_RAIL_SCHED_TRACE') == '1'
 
+# Keep the descriptor for the process lifetime. Worker and UI threads read
+# independently at offset zero when they need a fresh admission decision.
+try:
+    _MEMINFO_FD = os.open('/proc/meminfo', os.O_RDONLY)
+except OSError:
+    _MEMINFO_FD = None
+
 
 def memory_fields():
     with open('/proc/meminfo') as info:
@@ -70,6 +77,14 @@ def memory_fields():
 
 
 def available_kib():
+    if _MEMINFO_FD is not None:
+        try:
+            data = os.pread(_MEMINFO_FD, 256, 0)
+            for row in data.split(b'\n')[:-1]:
+                if row.startswith(b'MemAvailable:'):
+                    return int(row.split()[1])
+        except (OSError, ValueError, IndexError):
+            pass
     return memory_fields().get('MemAvailable', 0)
 
 

@@ -56,8 +56,10 @@ from hero_layout import HOME_HERO_RECT
 from waiting_art import STATUS_X, STATUS_W
 from heap_trim import HeapTrim  # noqa: E402
 from fbdev_180 import DisplayPipeline
-from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SNAPSHOT_LIMIT, available_kib
-from memory_budget import GROW_KIB, GROW_MARGIN_KIB, REARM_KIB, TINT_CANCEL_KIB, TINT_RESERVE_KIB, MemoryBudget
+from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SIZE as SCANOUT_BYTES, SNAPSHOT_LIMIT, available_kib
+from memory_budget import (FILES_SHED_ORDER, GLYPH_SHED_ORDER, GROW_KIB, GROW_MARGIN_KIB, HERO_SHED_ORDER,
+                           LEAN_SHED, RAIL_SHED_ORDER, REARM_KIB, SOFT_SHED, SURFACE_SHED_ORDER,
+                           THUMBNAIL_SHED_ORDER, TINT_CANCEL_KIB, TINT_RESERVE_KIB, MemoryBudget)
 from kms_restore import backlight_can_ramp, set_backlight
 from queued_pointer import QueuedPointer  # noqa: E402
 from stock_ui import mark_home_ready
@@ -1538,7 +1540,23 @@ class App:
         self.files_flip_receipts = {}
         self.files_cache_lean = self.printmode.lean_requested()
         self.files_thumbs.set_lean(self.files_cache_lean)
+        self.lean_cache_shed = False
         if self.memory_budget is not None:
+            self.memory_budget.register_cache(
+                'surface copies', order=SURFACE_SHED_ORDER,
+                cost_kib=lambda: sum(self.surfaces.copies.values()) * 4 // 1024,
+                shed=self.shed_surface_copies)
+            self.memory_budget.register_cache(
+                'thumbnail previews', order=THUMBNAIL_SHED_ORDER, cost_kib=lambda: _thumb_cache.bytes // 1024,
+                shed=self.shed_thumbnail_previews)
+            self.memory_budget.register_cache(
+                'Files grid', order=FILES_SHED_ORDER,
+                cost_kib=lambda: self.files_thumbs.ready_kib, shed=self.shed_files_grid)
+            # TinyTTF does not expose the current native glyph footprint.
+            self.memory_budget.register_cache(
+                'glyphs', order=GLYPH_SHED_ORDER, cost_kib=lambda: 0, shed=self.shed_glyph_cache)
+            self.memory_budget.register_cache(
+                'hero frames', order=HERO_SHED_ORDER, cost_kib=self.hero_cache_kib, shed=self.shed_hero_cache)
             self.growth_timer = lv.timer_create(safe(self.service_growth), 1, None)
             self.growth_timer.pause()
             self.pressure_timer = lv.timer_create(safe(self.service_pressure), 40, None)
@@ -1578,7 +1596,7 @@ class App:
             mode = self.display_pipeline.mode if self.display_pipeline is not None else 'stock fbdev'
             startup_event('display pipeline initialized (%s, %.1fms)' % (mode, (time.monotonic() - setup) * 1000))
         self.show_bright_frame()
-        self.heap_trim.start(lv, self, busy=_thumb_cache.decode_active)
+        self.heap_trim.start(lv, self, busy=self.memory_trim_busy)
         if self.memory_budget is not None:
             self.memory_budget.start(lambda: self.ui_wake.notify(MEMORY_CHANGED))
             self.rearm_growth()
@@ -2902,6 +2920,11 @@ class App:
                 return
             self.snapshots.active = self.current
             self.snapshots.allow_effect = lambda: self.printmode.speculative
+            if budget is not None:
+                budget.register_cache(
+                    'rail snapshots', order=RAIL_SHED_ORDER,
+                    cost_kib=lambda: len(self.snapshots.entries) * SCANOUT_BYTES // 1024,
+                    shed=self.shed_rail_cache)
         if budget is not None:
             pipeline.scanout.snapshot_min_kib = GROW_KIB
         if budget is None:
@@ -2981,6 +3004,8 @@ class App:
         budget = self.memory_budget
         was_pressure = self.memory_pressure
         self.memory_pressure = bool(budget.level)
+        if not self.memory_pressure and self.glyph_warmup.recover():
+            self.request_update()
         if self.memory_pressure or (budget.previous is not None and budget.previous[1] < TINT_CANCEL_KIB):
             home = self.screens.get(BROWSE_VIEWS['home'])
             if (hero := getattr(home, 'hero3d', None)) is not None:
@@ -3075,14 +3100,59 @@ class App:
         finally:
             self._state = None
 
+    def shed_surface_copies(self, _level):
+        if self.memory_budget.level:
+            self.surfaces.clear_copies()
+
+    def shed_thumbnail_previews(self, _level):
+        if self.memory_budget.level or not self.lean_cache_shed:
+            _thumb_cache.shed_unpinned()
+
+    def shed_files_grid(self, _level):
+        if self.memory_budget.level or not self.lean_cache_shed:
+            if self.view != BROWSE_VIEWS['files']:
+                self.files_thumbs.request({}, 0)
+            self.files_thumbs.shed_unpinned()
+
+    def shed_glyph_cache(self, _level):
+        if self.memory_budget.level and self.glyph_warmup.shed():
+            self.heap_trim.request(after_shed=True)
+
+    def hero_cache_kib(self):
+        hero = getattr(self.screens.get(BROWSE_VIEWS['home']), 'hero3d', None)
+        frames = getattr(hero, 'frames', None)
+        return frames.cache_bytes // 1024 if frames is not None else 0
+
+    def shed_hero_cache(self, _level):
+        hero = getattr(self.screens.get(BROWSE_VIEWS['home']), 'hero3d', None)
+        if hero is not None:
+            hero.shed_frames()
+
+    def shed_rail_cache(self, level):
+        if level != LEAN_SHED:
+            return self.snapshots.shed_snapshots(limit=3 if level == SOFT_SHED else 1)
+        if not self.snapshots.shed_snapshots(limit=0):
+            # Replace a borrowed front snapshot with a regular scanout page.
+            self.scr.invalidate()
+            self.disp.get_refr_timer().ready()
+            return False
+        return True
+
+    def memory_trim_busy(self):
+        scanout = self.display_pipeline.scanout if self.display_pipeline is not None else None
+        return (_thumb_cache.decode_active() or self.idle_input_pending() or
+                bool(MOTION.tracks) or (scanout is not None and scanout.busy))
+
     def service_memory_budget(self, finger):
         if self.memory_budget is None:
             return
         level = self.memory_budget.level
         settled_print = self.printmode.lean and self.view is not None and self.view[0] == 'print'
         cache_lean = self.printmode.lean_requested()
+        if not cache_lean:
+            self.lean_cache_shed = False
         if not level:
-            self.glyph_warmup.shed_for_pressure = False
+            self.glyph_warmup.recover()
             if not cache_lean:
                 return
         if finger or self.modal_open():
@@ -3091,25 +3161,8 @@ class App:
         if (pipeline is not None and pipeline.scanout is not None and pipeline.scanout.busy or
                 self.snapshots is not None and self.snapshots.transition is not None):
             return False
-        home = self.screens.get(BROWSE_VIEWS['home'])
-        if (hero := getattr(home, 'hero3d', None)) is not None:
-            hero.shed_frames()
-        if level:
-            self.surfaces.clear_copies()
-            _thumb_cache.shed_unpinned()
-            if self.glyph_warmup.shed():
-                self.heap_trim.request(after_shed=True)
-        if self.snapshots is not None and cache_lean:
-            if not self.snapshots.shed_snapshots(limit=0):
-                self.scr.invalidate()
-                self.disp.get_refr_timer().ready()
-        elif level == 2 and self.snapshots is not None:
-            if not self.snapshots.shed_snapshots():
-                return False
-        if (cache_lean or level) and self.view != BROWSE_VIEWS['files']:
-            self.files_thumbs.request({}, 0)
+        retired = False
         if settled_print or (cache_lean and not self.printmode.lean):
-            retired = False
             for key, screen in tuple(self.screens.items()):
                 if screen is self.current:
                     continue
@@ -3122,9 +3175,14 @@ class App:
                 retired = True
                 if key in BROWSE_TABS and key not in self.prebuild_views:
                     self.prebuild_views.append(key)
-            if retired:
-                _thumb_cache.shed_unpinned()
-                self.heap_trim.request(after_shed=True)
+        if retired:
+            # Deleting views can unpin previews after the first LEAN shed.
+            self.lean_cache_shed = False
+        caches_ready, reclaimed = self.memory_budget.shed_caches(LEAN_SHED if cache_lean else level)
+        self.lean_cache_shed = cache_lean
+        if reclaimed or retired:
+            self.heap_trim.request(after_shed=True)
+        return caches_ready
 
     def view_failed(self, view, failed, previous):
         if self.boot_reveal is not None:
@@ -3360,7 +3418,7 @@ class App:
                 self.growth_pending = False
                 self.memory_budget.growth_blocked_at = None
                 self.growth_timer.pause()
-            self.files_thumbs.set_lean(lean)
+            self.files_thumbs.set_lean(lean, shed_now=self.memory_budget is None)
             self.moon.prefetch_file_metadata(())
             if self.view == BROWSE_VIEWS['files']:
                 self.request_files_window(shown=True)
@@ -3378,7 +3436,8 @@ class App:
             if hero is not None:
                 if target:
                     hero.suspend()
-                    hero.shed_frames()
+                    if self.memory_budget is None:
+                        hero.shed_frames()
                 else:
                     hero.resume()
         if not mode.shed_pending:
@@ -3387,9 +3446,10 @@ class App:
         scanout = pipeline.scanout if pipeline is not None else None
         if self.modal_open() or (scanout is not None and scanout.busy):
             return
-        if self.snapshots is not None and not self.snapshots.shed_snapshots():
-            return
-        _thumb_cache.shed_unpinned()
+        if self.memory_budget is None:
+            if self.snapshots is not None and not self.snapshots.shed_snapshots():
+                return
+            _thumb_cache.shed_unpinned()
         self.heap_trim.request(after_shed=True)
         mode.shed_pending = False
 
@@ -3409,7 +3469,7 @@ class App:
                 if self.snapshots is not None:
                     self.snapshots.shed_snapshots()
             else:
-                self.glyph_warmup.shed_for_pressure = False
+                self.glyph_warmup.recover()
         self.moon.set_touching(finger)
         want = self.desired_view()
         pk = self.frame_pending = self.pending_kind()
@@ -4177,6 +4237,7 @@ class App:
             if self.memory_budget.growth_blocked_at is not None:
                 break
         self.growth_pending = False
+        self.heap_trim.warmup_done()
 
     def scr_files(self):
         self.rail()
@@ -6003,6 +6064,7 @@ class App:
 
     def run(self):
         display = self.display_pipeline
+        handle_wake = safe(self.handle_wake)
         deferred_wakes = set()
         was_transitioning = False
         recovery = os.environ.get('KOBRA_UI_RECOVERY_NOTICE')
@@ -6054,7 +6116,7 @@ class App:
                         self.rail_moon_view = None
                         self.moon.set_view(moon_view)
                     if deferred_wakes:
-                        self.handle_wake(bytes(deferred_wakes))
+                        handle_wake(bytes(deferred_wakes))
                         deferred_wakes.clear()
                     if getattr(self, 'rail_files_pending', False):
                         self.rail_files_pending = False
@@ -6122,11 +6184,11 @@ class App:
                     elif self.rail_target is not None:
                         events = self.ui_wake.drain()
                         if MEMORY_CHANGED in events or STOCK_PAUSED in events or not self.moon.state.get('online'):
-                            self.handle_wake(events)
+                            handle_wake(events)
                         else:
                             deferred_wakes.update(events)
                     else:
-                        self.handle_wake()
+                        handle_wake()
                 self.service_rail_press()
         finally:
             self.kms_loop_running = False

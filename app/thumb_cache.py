@@ -704,7 +704,15 @@ class FilesThumbnailWindow:
         return all(key in self.ready or not source or self._attempts.get(key, (None,))[0] == source
                    for key, source in (entries[:count] if count else entries))
 
-    def set_lean(self, enabled):
+    @property
+    def ready_kib(self):
+        return len(self.ready) * PIXEL_BYTES // 1024
+
+    def shed_unpinned(self):
+        with self._window_lock:
+            self._retain_ready({key for key, _ in self.visible_entries()})
+
+    def set_lean(self, enabled, *, shed_now=True):
         """Stop speculation now and shed on the existing Files worker."""
         with self._window_lock:
             if enabled != self._lean:
@@ -712,7 +720,7 @@ class FilesThumbnailWindow:
                 entries, visible = self._window
                 self._window = entries, visible
                 self._retry_at = 0.0
-                if enabled:
+                if enabled and shed_now:
                     self._retain_ready({key for key, _ in entries[:visible]})
 
     def _set_ready(self, ready):

@@ -44,9 +44,21 @@ class GlyphWarmup:
     def __init__(self, fonts, get_font):
         self.fonts = fonts
         self.get_font = get_font
-        self.jobs = iter((key, char) for key, text in WARM_TEXT.items() for char in dict.fromkeys(text))
+        self.jobs = self._jobs()
         self.next_at = 0.0
         self.shed_for_pressure = False
+
+    @staticmethod
+    def _jobs():
+        return ((key, char) for key, text in WARM_TEXT.items() for char in dict.fromkeys(text))
+
+    def recover(self):
+        if not self.shed_for_pressure:
+            return False
+        self.shed_for_pressure = False
+        self.jobs = self._jobs()
+        self.next_at = 0.0
+        return True
 
     def step(self):
         if self.jobs is None:

@@ -133,10 +133,19 @@ refresh immediately. A visible live view refreshes within five seconds even when
 - **Grow** above 48 MiB: in order, five rail snapshot pages, the symmetric Files window, tint packs for every
   loaded colour, then extra thumbnail previews.
 - **Soft-shed** below 44 MiB: stop speculative admissions, unmap unbound previews and speculative tiles, retire
-  unbound snapshots. The target is to finish within ~2 s once surfaces are idle.
-- **Hard-shed** below 40 MiB. The RICH RSS ceiling is ~90 MiB, and LEAN aims for ~42 MiB steady.
-- After shedding, the app queues one `malloc_trim` (uClibc 1.0.44 exports it) at idle.
+  unbound snapshots until three remain. The target is to finish within ~2 s once surfaces are idle.
+- **Hard-shed** below 40 MiB keeps at most one cached snapshot. The RICH RSS ceiling is ~90 MiB,
+  and LEAN aims for ~42 MiB steady.
+- After cache shedding or startup warmup, the app queues one `malloc_trim` (uClibc 1.0.44 exports it) at idle.
 - The app sets `oom_score_adj=250` so the kernel reclaims it before print services.
+
+Asset caches use `MemoryBudget.register_cache(name, order=..., cost_kib=..., shed=...)`. The UI thread sheds
+in ascending order: surface copies (5), thumbnail previews (10), Files grid (11), glyphs (20), hero frames (30)
+and rail snapshots (40). Surface copies shed under memory pressure. Without pressure, LEAN sheds thumbnails
+on entry and after retiring views. It preserves the visible Files page.
+Names break ties. Keep footprint reads O(1) and preserve displayed objects in shed callbacks. The glyph cache
+reports zero KiB because TinyTTF does not expose its resident footprint, and requests trimming when it clears.
+Cache owners use `can_grow(extra_kib)` before speculative allocations.
 
 `KOBRA_ADAPTIVE_RAM=0` restores the fixed budget (shed below 66 MiB, resume at 70 MiB, with tint worker
 start/stop/abort at 68/66/63 MiB).
