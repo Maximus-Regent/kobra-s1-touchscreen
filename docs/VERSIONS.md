@@ -19,9 +19,9 @@ KS1 firmware `2.7.0.9` and `2.7.2.7`.
 | | |
 |---|---|
 | Release | **Unreleased** (latest tag: `v0.9.0-rc1`) |
-| Latest frozen checkpoint | `L17.9-REL` (frozen release candidate) |
-| Layer manifest SHA-256 | `c8b339d0310473e500fa0b2a85093be816e5fe5b028eec2ce069581ec1944a2c` |
-| `main.py` SHA-256 at checkpoint | `329f96475457e576b84f78d579cb52cc46ca5c013d3e4ccebe39a5c7f11e52fc` |
+| Latest frozen checkpoint | `L17.10-REL` (frozen release candidate) |
+| Layer manifest SHA-256 | `169cc1162830cacd796c0fef00769fa936447b9af3cdffd825ba783f4e931f57` |
+| `main.py` SHA-256 at checkpoint | `33096969cbe7df5a9d41740ac1101d76c4d61ae75a1d76da41243329a3830b28` |
 | Repo manifest | [`app/SHA256SUMS`](../app/SHA256SUMS) (verify with `scripts/verify.sh`) |
 
 The runtime files in `app/` are byte-identical to the frozen checkpoint. Build-time sources move to `native/`,
@@ -79,4 +79,5 @@ host, and, where noted in the [changelog](../CHANGELOG.md), checked on the panel
 | L17.8 | Dirty repair r3 with press-time preparation and idle telemetry (dirty repair superseded by r4) | `b0ed7615833e` |
 | L17.9 | Dirty repair r4 with native rail pacing, on L17.6, plus idle telemetry | `1a5977370df1` |
 | L17.9-ART | ART-r4.1: hero pack `63aed96f15af…`, ACE pack `ce53f18d015a…`, r4.2 status faces, rebaked boot frames | `b5151d32ee26` |
-| **L17.9-REL** | **Growth deadline fix, then ART-r4.1 (release candidate)** | **`c8b339d03104`** |
+| L17.9-REL | Growth deadline fix, then ART-r4.1 | `c8b339d03104` |
+| **L17.10-REL** | **Walkthrough-2 UX fixes (UX2 r2), r4.3 face manifest (runout uses WARN), ACE dark-spool lift (release candidate)** | **`169cc1162830`** |

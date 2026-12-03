@@ -4,6 +4,13 @@ from functools import lru_cache
 from math import atan2, cos, degrees, exp, hypot, radians, sin, sqrt
 
 
+def dark_tube(color):
+    if color is None:
+        return False
+    channels = color >> 16, (color >> 8) & 255, color & 255
+    return max(channels) + min(channels) < 153
+
+
 @lru_cache(maxsize=32)
 def _lab(color):
     rgb = [(color >> shift & 255) / 255 for shift in (16, 8, 0)]

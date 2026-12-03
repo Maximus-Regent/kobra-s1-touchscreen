@@ -8,6 +8,19 @@ Every PR updates the `Unreleased` section.
 
 ### Fixed
 
+- Fix the walkthrough-2 findings:
+  - Home shows a status word beside the dot, even when the model faces away. Heating shows the current and
+    target temperatures. The loaded spool is named by colour and "Loaded", and a runout slot gets an amber ring.
+  - The hero tube follows confirmed toolhead telemetry in LEAN and RICH. An unloaded, unknown or unresolved
+    slot shows the bare tube. Dark filament gets a one-pixel light rim.
+  - After a runout, Resume stays dim until the feed is verified. A short tap shows load guidance. The
+    existing one-second hold can still resume. Filament motion blocks both, and a confirmed load restores
+    tap-to-resume.
+  - Error OK returns Home to Ready. The lamp pill and model follow the confirmed lamp state. Starting uses the
+    heating face, and printing parks the model at the front pose.
+  - Copy, spacing and colour fixes: after-load wording, the Back to print layout, the Start colour mismatch row,
+    the Controls presets hint, "color" spelling and the HEAT colour for heating.
+
 - Keep adaptive cache growth paused until the first browse view sets a finite prebuild deadline. Before, an
   infinite deadline could raise `OverflowError` when the app started on the boot bridge with
   `KOBRA_PRINTMODE=0`, or when an Error view left LEAN after the idle confirmation. The deployed production
@@ -32,6 +45,9 @@ Every PR updates the `Unreleased` section.
 - Restore the frozen source for the optional `libinstant_fx.so` fallback and document the app import layout.
 
 ### Changed
+
+- Draw the Runout status face in amber (`WARN`), using the r4.3 face manifest. Lift dark spool tints (HSL
+  lightness below 0.30) on the ACE image so black and charcoal spools stay visible in their bays.
 
 - Record integration layers L17.6 through L17.9-REL in [docs/VERSIONS.md](docs/VERSIONS.md) and use 12-character
   manifest prefixes throughout. The app tree now matches frozen `L17.9-REL`.

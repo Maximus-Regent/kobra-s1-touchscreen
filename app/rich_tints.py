@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
+from filament_color import dark_tube
 from memory_budget import GROW_KIB, GROW_MARGIN_KIB, TINT_ABORT_KIB, TINT_CANCEL_KIB, TINT_RESERVE_KIB, available_kib
 
 
@@ -20,9 +21,10 @@ def loaded_colours(mmu):
         return ()
     colours = mmu.get('gate_color') or ()
     states = mmu.get('gate_status') or ()
-    return tuple(dict.fromkeys(colour.lower().lstrip('#')[:6] for colour, state in zip(colours[:4], states)
-                               if state not in (0, None, -1) and isinstance(colour, str) and
-                               SIGNATURE.fullmatch(colour.lower().lstrip('#')[:6])))
+    signatures = (colour.lower().lstrip('#')[:6] for colour, state in zip(colours[:4], states)
+                  if state not in (0, None, -1) and isinstance(colour, str))
+    # Dark colours need the live rim, which the baked worker doesn't draw.
+    return tuple(dict.fromkeys(sig for sig in signatures if SIGNATURE.fullmatch(sig) and not dark_tube(int(sig, 16))))
 
 
 def rich_source(directory, signature):

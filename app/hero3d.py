@@ -13,6 +13,7 @@ from pixel_memory import buffer as pixel_buffer, fill, inflate
 
 import lvgl as lv
 from hero_layout import BOOT_FRAME_PERIOD, HOME_HERO_RECT
+from filament_color import dark_tube
 from ui_motion import FRAME_MS, FLICK, FLICK_SAMPLE_MS, SETTLE
 
 try:
@@ -42,12 +43,12 @@ VELOCITY_WINDOW = FLICK_SAMPLE_MS / 1000
 
 
 def loaded_filament_color(mmu, parse_hex):
-    if not mmu or str(mmu.get('filament', '')).casefold() != 'loaded':
-        return None
-    gate = mmu.get('gate')
-    states = mmu.get('gate_status') or ()
+    from moon import loaded_gate
+
+    mmu = mmu or {}
+    gate = loaded_gate(mmu)
     colors = mmu.get('gate_color') or ()
-    if type(gate) is not int or not 0 <= gate < min(len(states), len(colors)) or states[gate] in (0, None, -1):
+    if gate is None or gate >= len(colors):
         return None
     raw = colors[gate]
     if not isinstance(raw, str) or len(raw.lstrip('#')) not in (6, 8):
@@ -191,6 +192,7 @@ def _advise_intro(files, cache_dir, active):
 class _Buffer:
     def __init__(self, size, cf):
         self.data = pixel_buffer(size)
+        self.dark_mask = False
         self.view = memoryview(self.data)
         self.pointer = lv.ffi.from_buffer('uint8_t[]', self.data)
         self.dsc = lv.ffi.new('lv_image_dsc_t *')
@@ -204,10 +206,32 @@ class _Buffer:
             inflater.decode(size, self)
         self.describe(width, height, stride)
 
-    def load_alpha(self, path, size, width, height, inflater, alpha):
+    def load_alpha(self, path, size, width, height, inflater, alpha, dark_color=None):
         _read_into(path, inflater.encoded, size)
-        self.expand_alpha(inflater, size, alpha, width * height)
+        count = width * height
+        if dark_color is None and self.dark_mask:
+            fill(self.view, b'\xff')
+        self.expand_alpha(inflater, size, alpha, count)
+        if dark_color is not None:
+            self.add_tube_rim(alpha.view, width, height, dark_color)
+        self.dark_mask = dark_color is not None
         self.describe(width, height, width * 4)
+
+    def add_tube_rim(self, alpha, width, height, color):
+        # Keep the dark core, and light one neighbouring pixel around it.
+        # The mask rectangle already has transparent padding for this rim.
+        count = width * height
+        core = bytes((color & 255, (color >> 8) & 255, color >> 16))
+        self.view[0:count * 4:4] = core[0:1] * count
+        self.view[1:count * 4:4] = core[1:2] * count
+        self.view[2:count * 4:4] = core[2:3] * count
+        rim = b'\xd6\xbf\xac\x50'
+        for y in range(1, height - 1):
+            for x in range(1, width - 1):
+                i = y * width + x
+                if alpha[i] < 40 and (alpha[i - 1] >= 40 or alpha[i + 1] >= 40 or
+                                     alpha[i - width] >= 40 or alpha[i + width] >= 40):
+                    self.view[i * 4:i * 4 + 4] = rim
 
     def load_patch(self, path, size, width, height, inflater):
         _read_into(path, inflater.encoded, size)
@@ -356,17 +380,21 @@ class Hero3D:
         self.suspend()
 
     def set_color(self, color):
+        if self._set_color(color) and self.image is not None:
+            self._present(force=True)
+
+    def _set_color(self, color):
         if color == self.color:
-            return
+            return False
         self.color = color
-        self.cache_sig = f'{color:06x}' if color is not None else None
+        dark = dark_tube(color)
+        self.cache_sig = f'{color:06x}' if color is not None and not dark else None
         self.cache_bad.clear()
         self._locate_cache()
-        if self.image is None:
-            return
-        if color is not None and self.overlays[1] is not None:
+        if color is not None and self.image is not None and self.overlays[1] is not None:
+            self.overlays[1].set_style_image_recolor_opa(0 if dark else 255, 0)
             self.overlays[1].set_style_image_recolor(lv.color_hex(color), 0)
-        self._present(force=True)
+        return True
 
     def _locate_cache(self):
         self.cache_path = None
@@ -544,7 +572,7 @@ class Hero3D:
                 self.overlays.append(None)
                 continue
             child = self._image_child()
-            child.set_style_image_recolor_opa(255 if i == 1 else 0, 0)
+            child.set_style_image_recolor_opa(255 if i == 1 and not dark_tube(self.color) else 0, 0)
             child.set_blend_mode(lv.BLEND_MODE.ADDITIVE if i == 1 else lv.BLEND_MODE.NORMAL)
             if i == 1 and self.color is not None:
                 child.set_style_image_recolor(lv.color_hex(self.color), 0)
@@ -640,6 +668,10 @@ class Hero3D:
         self.base = []
         self.layers = [[], []]
         self.mask_alpha = self.inflater = None
+
+    @property
+    def needs_live_frame(self):
+        return self._boot_needs_live_frame and not self.boot_frozen
 
     @property
     def shows_display_status(self):
@@ -763,16 +795,22 @@ class Hero3D:
                 return self.return_due
         return None
 
-    def update(self, color, allow_intro):
-        """Refresh light and tint, returning whether the retained picture changed."""
-        if self.image is None or not self.ok or self.boot_frozen or self.lean():
+    def update(self, color, allow_intro, *, front=False):
+        """Refresh the pose and patches. LEAN only paints a changed input."""
+        if self.image is None or not self.ok or self.boot_frozen:
+            return False
+        lean = self.lean()
+        if (lean and self.color == color and self.variant == bool(self.light()) and
+                not self._boot_needs_live_frame and not (front and self.frame)):
             return False
         before = self.frame, self.variant, self.color, self.ok, self._boot_needs_live_frame
-        enabled = self.can_animate()
-        if not enabled:
+        enabled = not lean and not front and self.can_animate()
+        if not enabled and (self.motion or self.pressed or self.timer is not None):
             self.suspend()
-        self.set_color(color)
-        if self._present() and enabled:
+        if front:
+            self.position = 0.0
+        changed_color = self._set_color(color)
+        if self._present(force=changed_color) and enabled:
             if allow_intro and self.intro_pending == 'wake':
                 self.intro_pending = None
                 count = self.assets.count
@@ -827,7 +865,8 @@ class Hero3D:
                         path, _, _, w, h, size = entry
                         layer = self.layers[bank][i]
                         if i == 1:
-                            layer.load_alpha(path, size, w, h, self.inflater, self.mask_alpha)
+                            dark_color = self.color if dark_tube(self.color) else None
+                            layer.load_alpha(path, size, w, h, self.inflater, self.mask_alpha, dark_color)
                         else:
                             layer.load_patch(path, size, w, h, self.inflater)
         except (OSError, ValueError, zlib.error) as exc:

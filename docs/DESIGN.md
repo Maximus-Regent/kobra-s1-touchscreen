@@ -95,7 +95,8 @@ During a print only the display tile is re-composited. The angle, lamp pose and 
 ![Status faces on the hero's screen](media/renders/status-faces-r41-states.jpg)
 
 The r4.2 faces widen the progress ring to 14 px with round caps, put it on a darker track, and give Heating its own
-`HEAT` hue so it no longer reads like Printing. Printing keeps the filament accent. The other faces are unchanged.
+`HEAT` hue so it no longer reads like Printing. Printing keeps the filament accent. The other faces are unchanged. The r4.3 face manifest draws Runout in amber `WARN`
+instead of `BAD`, matching the app's amber for paused and runout states. The face masks are unchanged.
 
 ![Printing and Heating faces, r4.1 and r4.2](media/renders/status-faces-r42-progress.png)
 

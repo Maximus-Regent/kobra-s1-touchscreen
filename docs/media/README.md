@@ -12,6 +12,7 @@ drop-in replacement with no Markdown edits.
 | `renders/home-r41-before-after.jpg` | DESIGN | Home hero pack `c52b0a1be898…` against r4.1 `63aed96f15af…` with the r5 Home on the display layer, f000 and f036, lamp on and off | JPEG, ≤ 500 KB |
 | `renders/status-faces-r41-states.jpg` | DESIGN | The seven status faces on the hero's screen at f000, f012 and f066, lamp on and off, at 1:1 and 3× (r4.1 faces) | JPEG, 1600 px wide, ≤ 500 KB |
 | `renders/status-faces-r42-progress.png` | DESIGN | Printing and Heating faces, r4.1 against r4.2 | PNG, 1:1, ≤ 500 KB |
+| `screens/ux2-*.png` | CHANGELOG, PRs | Walkthrough-2 before and after strips: Home status word (N1), loaded tube colour (M3), Resume interlock (N2) | PNG, labelled 800×480 host captures |
 | `screens/*.png` | README, DESIGN | 800×480 panel or host captures of the app | PNG |
 
 ## Swapping in a new render

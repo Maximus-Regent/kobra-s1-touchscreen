@@ -22,6 +22,15 @@ log = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=32)
+def _spool_tint(color):
+    red, green, blue = (color >> 16) & 255, (color >> 8) & 255, color & 255
+    # HSL lightness is (max + min) / 510. At exactly 0.30 the tint is unchanged.
+    if max(red, green, blue) + min(red, green, blue) >= 153:
+        return color
+    return (min(255, red + 0x2C) << 16) | (min(255, green + 0x2E) << 8) | min(255, blue + 0x32)
+
+
+@lru_cache(maxsize=32)
 def _warn_unavailable(pack_dir, reason):
     log.warning('ACE image unavailable in %s: %s', pack_dir, reason)
 
@@ -323,7 +332,8 @@ class AceWidget:
             C.lv_canvas_set_buffer(canvas, pointer, width, height, XRGB)
             layer = ffi.new('lv_layer_t *')
             entries = [(pack.patches[run], None) for run in runs]
-            entries.extend((pack.spools[slot], color) for slot, color in zip(SLOTS, colours) if color is not None)
+            entries.extend((pack.spools[slot], _spool_tint(color))
+                           for slot, color in zip(SLOTS, colours) if color is not None)
             if selected is not None:
                 entries.append((pack.leds[str(selected)], led_colour))
             for entry, color in entries:
