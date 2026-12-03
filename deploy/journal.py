@@ -34,11 +34,13 @@ def source_size(root):
 
 
 class Journal:
-    def __init__(self, root):
+    def __init__(self, root, *, read_only=False):
         self.root = root
         self.path = root / 'journal.json'
-        self.path.with_suffix('.json.tmp').unlink(missing_ok=True)
-        if self.path.exists():
+        if not read_only:
+            self.path.with_suffix('.json.tmp').unlink(missing_ok=True)
+        self.exists = self.path.is_file()
+        if self.exists:
             self.data = json.loads(self.path.read_text())
             require(self.data.get('version') == 1, 'Unrecognized rollback journal')
         else:
@@ -57,7 +59,9 @@ class Journal:
         if explicit is not None:
             return explicit
         pending = self.data['pending']
-        return pending['old'] if pending else self.data['previous_good']
+        if pending:
+            return pending['new'] if pending.get('mode') == 'rollback' else pending['old']
+        return self.data['previous_good']
 
     def entry(self, seq):
         entry = self.data['backups'].get(str(seq))
@@ -69,13 +73,13 @@ class Journal:
         verify(directory / 'app', manifest['entries'])
         return directory / 'app', manifest['entries']
 
-    def snapshot(self, live, build, number, kind, fail):
+    def snapshot(self, live, build, number, fail):
         if not live.is_dir():
             return
-        if kind == 'good' and str(build) in self.data['backups']:
+        if str(build) in self.data['backups']:
             self.entry(build)
             return
-        name = f'{kind}-{number:012d}'
+        name = f'good-{number:012d}'
         final = self.root / name
         partial = final.with_name(name + '.partial')
         partial.mkdir(mode=0o700)
@@ -93,16 +97,13 @@ class Journal:
             verify(dst, expected)
             sync_tree(dst, expected)
             write_json(partial / 'manifest.json', dict(
-                build=build, sequence=number, kind=kind, entries=expected,
+                build=build, sequence=number, kind='good', entries=expected,
                 label=datetime.now(timezone.utc).isoformat(timespec='seconds')))
             partial.rename(final)
             fsync_dir(self.root)
-            if kind == 'good':
-                self.data['backups'][str(build)] = dict(name=name, kind=kind, sequence=number)
-            else:
-                self.data['last_rolled_back'] = dict(build=build, sequence=number, kind=kind, name=name)
+            self.data['backups'][str(build)] = dict(name=name, kind='good', sequence=number)
             self.save()
-            print(f'Verified {kind} snapshot for build {build}', flush=True)
+            print(f'Verified good snapshot for build {build}', flush=True)
         finally:
             if partial.exists():
                 shutil.rmtree(partial)
@@ -111,8 +112,8 @@ class Journal:
         backups = self.data['backups']
         newest = sorted(backups, key=lambda key: backups[key]['sequence'], reverse=True)
         current = str(self.data['last_good'])
-        protected = {current, str(self.data['previous_good'])}
-        keep = protected | set([key for key in newest if key != current][:2])
+        protected = {current, str(self.data['previous_good'])} & backups.keys()
+        keep = protected | set([key for key in newest if key not in protected][:2 - len(protected)])
         retained = {key: entry for key, entry in backups.items() if key in keep}
         if retained != backups:
             self.data['backups'] = retained

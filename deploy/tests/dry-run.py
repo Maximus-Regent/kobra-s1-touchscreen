@@ -8,16 +8,20 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
 import textwrap
 
+HERE = Path(__file__).resolve().parent
+DEPLOY = HERE.parent
+sys.path.insert(0, str(DEPLOY))
+
 from tree import APP, digest, extract, inventory, verify
 from transaction import APP_PATH
 from journal import BUILD
 
-HERE = Path(__file__).resolve().parent
 STEPS = ('standby', 'lock', 'memory', 'process', 'backup', 'stage',
          'stop', 'swap', 'start', 'health', 'release')
 APP_SH = """#!/bin/sh
@@ -36,21 +40,32 @@ import sys
 import time
 
 root = Path(os.environ['KOBRA_DEPLOY_FAKE_ROOT'])
+
+
+def deployed_cwd(cwd):
+    try:
+        return os.readlink(cwd) == str(Path.cwd())
+    except FileNotFoundError:
+        return False
+
+
 if sys.argv[1] == 'start':
     subprocess.Popen(['sh', 'kobra-ui.sh'], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL)
 else:
+    if os.environ.get('KOBRA_FIXTURE_TIMEOUT_STOP'):
+        time.sleep(10)
     for name in ('kobra-ui.pid', 'kobra-ui-app.pid'):
         pid_file = root / 'tmp' / name
         if not pid_file.exists():
             continue
         pid = int(pid_file.read_text())
         cwd = Path('/proc') / str(pid) / 'cwd'
-        if cwd.is_symlink() and cwd.resolve() == Path.cwd():
+        if deployed_cwd(cwd):
             os.kill(pid, signal.SIGTERM)
             deadline = time.monotonic() + 2
-            while cwd.is_symlink() and cwd.resolve() == Path.cwd():
+            while deployed_cwd(cwd):
                 if time.monotonic() >= deadline:
                     sys.exit('Fixture process refused to stop')
                 time.sleep(.02)
@@ -78,18 +93,31 @@ if __name__ == '__main__':
         if fault == 'wrong-grab-pid':
             log.write(f'touch grabbed pid={os.getpid() + 1}\\n')
         if fault == 'traceback':
-            log.write('Traceback (most recent call last):\\n')
+            log.write('Traceback (most recent call last):\\n'
+                      '  File "/fixture/main.py", line 99, in <module>\\n'
+                      'RuntimeError: unhandled\\n')
+        if fault == 'handled-traceback':
+            log.write('WARNING thumbnail refresh failed\\n'
+                      'Traceback (most recent call last):\\n'
+                      '  File "/fixture/main.py", line 51, in refresh\\n'
+                      'OSError: thumbnail unavailable\\n')
         if fault != 'no-ready':
             screen = 'files' if fault == 'wrong-screen' else 'home'
             log.write(f'first LVGL frame rendered: {screen}\\n')
         if fault != 'no-kms':
             log.write('Using KMS page flips\\n')
             display = (root / 'dev/dri/card0').open()
-    if fault == 'low-memory':
-        (root / 'proc/meminfo').write_text('MemAvailable: 61440 kB\\n')
+    (tmp / 'kobra-ui-app.pid').write_text(str(os.getpid()))
+    if fault in ('low-memory', 'brief-dip'):
+        next_meminfo = root / 'proc/next-meminfo'
+        next_meminfo.write_text('MemAvailable: 61440 kB\\n')
+        next_meminfo.replace(root / 'proc/meminfo')
+        if fault == 'brief-dip':
+            time.sleep(.07)
+            next_meminfo.write_text('MemAvailable: 100000 kB\\n')
+            next_meminfo.replace(root / 'proc/meminfo')
     elif not new:
         (root / 'proc/meminfo').write_text('MemAvailable: 100000 kB\\n')
-    (tmp / 'kobra-ui-app.pid').write_text(str(os.getpid()))
     while True:
         time.sleep(0.1)
 """
@@ -100,25 +128,38 @@ class Moonraker(http.server.BaseHTTPRequestHandler):
     fault = None
 
     def do_GET(self):
-        stopped = {'dryer_status': 'stop', 'dryer_target_temp': 0}
-        hub = {'dryer_status': {'status': 'stop', 'target_temp': 0}}
-        if self.fault == 'ace':
-            stopped['dryer_status'] = 'drying'
-        if self.fault == 'hub':
-            hub['dryer_status']['status'] = 'drying'
+        stopped = {'dryer_status': 'stop', 'dryer_target_temp': 0, 'dryer_remaining': 0}
+        hub = {'status': 'ready', 'slots': [{'status': 'ready'}] * 4,
+               'dryer_status': {'status': 'stop', 'target_temp': 0, 'remaining_time': 0}}
+        raw = {'ext_spool_status': 'ready', 'cutter_state': 0, 'filament_hubs': [hub]}
+        mmu = {'action': 'Idle', 'operation': '', 'is_paused': False, 'print_state': 'unknown',
+               'espooler_active': '', 'filament_direction': 0, 'gate_status': [1, 1, 0, 0], 'num_gates': 4}
+        heaters = {'available_heaters': ['extruder', 'heater_bed']}
+        mutations = {'loading': (mmu, 'action', 'Loading'), 'operation': (mmu, 'operation', 'feed'),
+                     'paused': (mmu, 'is_paused', True), 'espooler': (mmu, 'espooler_active', 'assist'),
+                     'filament-motion': (mmu, 'filament_direction', 1),
+                     'slot-shift': (mmu, 'gate_status', [1, -1, 0, 0]),
+                     'dryer-countdown': (stopped, 'dryer_remaining', 3600),
+                     'cutter': (raw, 'cutter_state', 1), 'hub-busy': (hub, 'status', 'busy'),
+                     'ace': (stopped, 'dryer_status', 'drying'),
+                     'hub': (hub['dryer_status'], 'status', 'drying')}
+        if self.fault in mutations:
+            obj, field, value = mutations[self.fault]
+            obj[field] = value
         if self.path == '/server/job_queue/status':
             result = {'queue_state': 'ready', 'queued_jobs': ['job'] if self.fault == 'queue' else []}
         elif self.path == '/printer/objects/list':
-            result = {'objects': ['heaters', 'mmu_machine', 'filament_hub']}
+            result = {'objects': ['heaters', 'mmu', 'mmu_machine', 'filament_hub']}
         elif self.path == '/printer/objects/query?heaters=available_heaters':
-            result = {'status': {'heaters': {'available_heaters': ['extruder', 'heater_bed']}}}
+            result = {'status': {'heaters': heaters}}
         else:
             assert self.path.startswith('/printer/objects/query?print_stats=state')
             result = {'status': {'print_stats': {'state': self.state}, 'idle_timeout': {'state': 'Idle'},
                                  'webhooks': {'state': 'ready'}, 'heater_bed': {'target': 0},
                                  'extruder': {'target': 220 if self.fault == 'heater' else 0},
-                                 'mmu_machine': {'num_units': 1, 'unit_0': stopped},
-                                 'filament_hub': {'filament_hubs': [hub]}}}
+                                 'heaters': {} if self.fault == 'heater-discovery' else heaters,
+                                 'mmu': mmu, 'mmu_machine': {'num_units': 1, 'unit_0': stopped},
+                                 'filament_hub': raw}}
         self.send_response(200)
         self.end_headers()
         self.wfile.write(json.dumps({'result': result}).encode())
@@ -165,7 +206,7 @@ def make_new(root):
 
 
 def call(script, *args, env=None, cwd=None, ok=True):
-    result = subprocess.run(['sh', str(HERE / script), *map(str, args)], cwd=cwd,
+    result = subprocess.run(['sh', str(DEPLOY / script), *map(str, args)], cwd=cwd,
                             env=env, capture_output=True, text=True, timeout=30)
     if ok:
         assert result.returncode == 0, result.stdout + result.stderr
@@ -235,6 +276,41 @@ def rehearsal(parent):
         assert int.from_bytes(data[4:8], 'little') == 0
         assert int.from_bytes(data[8:12], 'little') == int(source.stat().st_mtime)
     print('PASS package manifest, modes, exclusions and 3.11 bytecode', flush=True)
+
+    optional = ('fx_snapshot.so', 'libinstant_fx.so')
+    for name in optional:
+        assert expected_new[name][1] == digest(src / name) == digest(dest / name)
+        tampered = parent / f'tampered-{name}.tar'
+        shutil.copyfile(package, tampered)
+        with tarfile.open(tampered) as archive:
+            last_byte = archive.getmember(name).offset_data + archive.getmember(name).size - 1
+        with tampered.open('r+b') as stream:
+            stream.seek(last_byte)
+            stream.write(b'\xff')
+        target = parent / f'extract-{name}'
+        target.mkdir()
+        try:
+            extract(tampered, target)
+        except RuntimeError as error:
+            assert name in str(error) and 'Inventory mismatch' in str(error)
+        else:
+            raise AssertionError(f'Archive accepted corrupt {name}')
+    print('PASS both optional instant-navigation binaries are checksummed when present', flush=True)
+
+    absent = parent / 'absent-src'
+    shutil.copytree(src, absent)
+    for name in optional:
+        (absent / name).unlink()
+    absent_out = parent / 'absent-pkg'
+    result = call('build-package.sh', absent, '--output-dir', absent_out)
+    absent_tar, = absent_out.glob('*.tar')
+    absent_dest = parent / 'absent-extract'
+    absent_dest.mkdir()
+    absent_entries = extract(absent_tar, absent_dest)
+    for name in optional:
+        assert name not in absent_entries and f'optional {name} is absent' in result.stdout
+    assert 'ui_transition.so' in absent_entries
+    print('PASS both optional instant-navigation binaries may be absent', flush=True)
 
     # A lazy dependency caught by the app would escape a plain top-level import.
     (src / 'moon.py').write_text('def lazy():\n    import missing_kobra_dependency\n')
@@ -314,8 +390,7 @@ def rehearsal(parent):
             stage = live.parent.parent / '.kobra-ui-backups/stage'
             if stage.exists():
                 assert not stage.is_relative_to(live.parent)
-                if after_exchange:
-                    assert (stage / '.disabled').is_file() and not (stage / '.enabled').exists()
+                assert (stage / '.disabled').is_file() and not (stage / '.enabled').exists()
             if after_exchange:
                 # Recreate the effect of tmpfs reset and use the normal rollback
                 # entry point with the same persisted app and staging directories.
@@ -355,7 +430,7 @@ def rehearsal(parent):
         call('rollback.sh', '--to', '2', env=env)
         assert (live / BUILD).read_text().strip() == '2'
         journal = json.loads((book / 'journal.json').read_text())
-        assert journal['last_rolled_back']['kind'] == 'rolled-back'
+        assert journal['last_rollback']['to_build'] == 2
         assert journal['sequence'] == 6 and journal['previous_good'] is None
         print('PASS clock skew, two-backup retention, idempotent rollback and explicit older sequence', flush=True)
 
@@ -405,6 +480,78 @@ def rehearsal(parent):
             assert (live / 'version.txt').read_text() == 'old'
             print(f'PASS rollback in {state} with damaged launch script', flush=True)
 
+    with fixture(parent, 'handled-traceback') as (root, live, env, _):
+        result = call('deploy.sh', package, env={**env, 'KOBRA_FIXTURE_HEALTH': 'handled-traceback'})
+        assert 'Deploy complete.' in result.stdout
+        print('PASS handled warning traceback does not fail a healthy trial', flush=True)
+
+    with fixture(parent, 'stop-timeout') as (root, live, env, _):
+        result = call('deploy.sh', package, env={**env, 'KOBRA_FIXTURE_TIMEOUT_STOP': '1'})
+        assert 'App stop timed out' in result.stdout and 'Deploy complete.' in result.stdout, result
+        print('PASS timed-out stop terminates only the outgoing app and continues', flush=True)
+
+    for state in ('complete', 'cancelled', 'error'):
+        with fixture(parent, 'deploy-state-' + state) as (root, live, env, _):
+            Moonraker.state = state
+            try:
+                call('deploy.sh', package, env=env)
+            finally:
+                Moonraker.state = 'standby'
+            print(f'PASS idle deploy in {state}', flush=True)
+
+    for fault in ('loading', 'operation', 'paused', 'espooler', 'filament-motion',
+                  'slot-shift', 'dryer-countdown', 'cutter', 'hub-busy', 'heater-discovery'):
+        with fixture(parent, 'idle-guard-' + fault) as (root, live, env, original_pid):
+            Moonraker.fault = fault
+            try:
+                for command, args in (('deploy.sh', (package,)), ('rollback.sh', ())):
+                    result = call(command, *args, env=env, ok=False)
+                    assert result.returncode == 1, result
+            finally:
+                Moonraker.fault = None
+            assert (root / 'tmp/kobra-ui-app.pid').read_text() == original_pid
+            print(f'PASS stockload guard blocks {fault} for deploy and rollback', flush=True)
+
+    for loss in ('journal', 'directory'):
+        with fixture(parent, 'lost-' + loss) as (root, live, env, _):
+            call('deploy.sh', package, env=env)
+            call('deploy.sh', package, env=env)
+            book = live.parent.parent / '.kobra-ui-backups'
+            if loss == 'journal':
+                (book / 'journal.json').unlink()
+            else:
+                shutil.rmtree(book)
+            result = call('rollback.sh', env=env, ok=False)
+            assert result.returncode == 1 and '--rebuild-journal' in result.stderr, result
+            pid = (root / 'tmp/kobra-ui-app.pid').read_text()
+            result = call('rollback.sh', '--rebuild-journal', env=env)
+            assert 'Journal rebuilt. Active build 1.' in result.stdout
+            assert (live / BUILD).read_text().strip() == '1'
+            assert (root / 'tmp/kobra-ui-app.pid').read_text() == pid
+            if loss == 'journal':
+                assert len(list(book.glob('orphaned-*/good-*'))) == 2
+            call('deploy.sh', package, env=env)
+            listed = call('rollback.sh', '--list', env=env)
+            assert 'Active build: 2' in listed.stdout and 'Build 1' in listed.stdout, listed
+            call('rollback.sh', '--to', '1', env=env)
+            assert (live / BUILD).read_text().strip() == '1'
+            journal = json.loads((book / 'journal.json').read_text())
+            assert 'last_rolled_back' not in journal and not list(book.glob('rolled-back-*'))
+            print(f'PASS recover missing {loss}, list build number and roll back without a copy', flush=True)
+
+    with fixture(parent, 'missing-live') as (root, live, env, _):
+        call('deploy.sh', package, env=env)
+        subprocess.run(['sh', 'app.sh', 'stop'], cwd=live, env=env, check=True)
+        shutil.rmtree(live)
+        call('rollback.sh', env=env)
+        assert (live / 'version.txt').read_text() == 'old'
+        print('PASS rollback recovers a missing live app directory', flush=True)
+
+    with fixture(parent, 'brief-dip') as (root, live, env, _):
+        call('deploy.sh', package, env={**env, 'KOBRA_FIXTURE_HEALTH': 'brief-dip'})
+        assert (live / 'version.txt').read_text() == 'new'
+        print('PASS a transient low-memory sample does not fail the median gate', flush=True)
+
     with fixture(parent, 'detached') as (root, live, env, _):
         launched = call('deploy.sh', package, env={**env, 'KOBRA_FIXTURE_DETACH': '1'})
         result = Path(launched.stdout.strip().split('Results: ')[1])
@@ -427,7 +574,7 @@ def rehearsal(parent):
         Moonraker.state = 'printing'
         result = call('deploy.sh', package, env=env, ok=False)
         Moonraker.state = 'standby'
-        assert result.returncode == 1 and 'Print state is printing' in result.stderr
+        assert result.returncode == 1 and 'print state is printing' in result.stderr
         lock = root / 'tmp/panel.lock'
         lock.mkdir()
         (lock / 'owner').write_text('other-track\n')
@@ -439,6 +586,12 @@ def rehearsal(parent):
 
 
 def main():
+    guard_source = os.environ.get('KOBRA_GUARD_SOURCE')
+    source = Path(guard_source) if guard_source else DEPLOY.parent / 'app/reboot_guard.py'
+    if guard_source or source.is_file():
+        subprocess.run([sys.executable, '-B', str(HERE / 'sync-stockload-guard.py'),
+                        '--check', str(source)], check=True)
+        print('PASS vendored preflight matches the stockload source', flush=True)
     os.environ['KOBRA_FIXTURE_HEALTH_SECONDS'] = '0.25'
     with http.server.ThreadingHTTPServer(('127.0.0.1', 7125), Moonraker) as server:
         worker = threading.Thread(target=server.serve_forever, daemon=True)

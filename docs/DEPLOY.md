@@ -2,11 +2,12 @@
 
 > [!IMPORTANT]
 > The tooling in [`deploy/`](../deploy/) is a **release candidate**. It has passed a full host rehearsal against
-> a fake printer root (`deploy/dry-run.py`). Always deploy with the printer idle, and keep the verified backup
+> a fake printer root (`deploy/tests/dry-run.py`). Always deploy with the printer idle, and keep the verified backup
 > until the new build has been through a cold boot and a print.
 
 The app installs as the Rinkhals app `90-kobra-ui` at `/useremain/home/rinkhals/apps/90-kobra-ui/`. The Rinkhals
-app manager starts it at boot when it's enabled.
+app manager starts it at boot when it's enabled. See the [owner guide](../deploy/README.md) for the quick
+deploy, cold-boot check, and emergency recovery steps.
 
 ## Prerequisites
 
@@ -17,15 +18,16 @@ app manager starts it at boot when it's enabled.
   It also compiles bytecode that must match the printer's Python, so it checks the magic number `a70d0d0a`.
 - Free flash on `/useremain`: about three times the tarball size plus the current app's backup. A 61 MiB tar
   needs ~245 MiB free after upload.
-- An idle printer: empty print queue, `standby`, nozzle, bed and ACE dryer targets at zero. Hold new print
+- An idle printer with an empty print queue, all heater targets at zero, and the ACE and MMU idle. The preflight
+  accepts `standby`, `complete`, `cancelled` and `error` only after the other idle checks pass. Hold new print
   submissions until the transaction finishes.
 
 ## 1. Build a package
 
 ```sh
-scripts/verify.sh                                  # manifest + syntax check
+bash scripts/verify.sh                             # manifest + syntax check
 export KOBRA_PYTHON311=/path/to/python3.11
-deploy/build-package.sh app --host-path /path/to/host/lvgl-binding --output-dir dist
+sh deploy/build-package.sh app --host-path /path/to/host/lvgl-binding --output-dir dist
 ```
 
 The builder copies the app tree and leaves out host tooling, caches, C sources and docs. It sets the executable
@@ -33,16 +35,18 @@ bits on `boot-player` and `hero_tint_worker`, checks the ARM ELF headers of the 
 CPython 3.11 bytecode and import-checks the exact extracted payload. The output is
 `dist/kobra-ui-<stamp>.tar` with an adjacent `.sha256`.
 
+`fx_snapshot.so` and `libinstant_fx.so` are optional. When present, the builder includes and verifies them.
+
 The stock Rinkhals LVGL is the default and recommended choice. To opt into a tuned LVGL build, stage
 `artifacts/tuned/lvgl/` in the app tree and pass `--with-tuned-lvgl --host-lvgl-so <host .so>`.
 
 ## 2. Deploy
 
 ```sh
-P=root@<printer-ip>
-PKG=dist/kobra-ui-<stamp>.tar
+P='root@<printer-ip>'
+PKG='dist/kobra-ui-<stamp>.tar'
 ssh $P 'mkdir -p /useremain/tmp/kobra-deploy'
-scp -O deploy/{deploy.sh,rollback.sh,stock-screen.sh,transaction.py,tree.py,journal.py,printer_idle.py} \
+scp -O deploy/{deploy.sh,rollback.sh,stock-screen.sh,transaction.py,tree.py,journal.py,printer_idle.py,stockload_idle.py} \
     "$PKG" "$PKG.sha256" $P:/useremain/tmp/kobra-deploy/
 run=$(ssh $P "cd /useremain/tmp/kobra-deploy && sh deploy.sh '$(basename "$PKG")'" |
       sed -n 's/^Trial started in background\. Results: //p')
@@ -52,16 +56,17 @@ echo "$run"
 The transaction runs **in the background on the printer**, so it survives an SSH disconnect. It works through
 these steps:
 
-1. **Preflight.** Moonraker must report an empty queue, `standby`/idle Klippy, zero heater targets and every
-   ACE dryer stopped. The panel lock must be free, and there must be enough flash and `MemAvailable`.
+1. **Preflight.** Moonraker must report an empty queue, an idle printer in an accepted state, zero heater targets,
+   and no ACE or MMU activity. The panel lock must be free, and there must be enough flash and `MemAvailable`.
 2. **Backup.** The live app is copied to a verified, journaled backup under
    `/useremain/home/rinkhals/.kobra-ui-backups/`, outside the Rinkhals app list. Thumbnail caches are excluded.
 3. **Stage.** The tarball is checked against its `.sha256`, extracted, and verified file by file.
 4. **Swap.** Everything is flushed to flash. One `renameat2(RENAME_EXCHANGE)` then swaps the live and staged
    trees together on ext4, so the live path always holds a complete tree.
-5. **Health trial.** This is a warm start. There must be exactly one deployed `main.py`, Home drawn, the
-   touchscreen grabbed by that PID, KMS active, no traceback, and more than 60 MiB `MemAvailable`, stable for 20 s
-   (`--health-seconds 30` extends it). A failure restores the previous build automatically and verifies it.
+5. **Health trial.** This is a warm start. The same deployed `main.py` PID must stay healthy for at least 20 s,
+   with Home drawn, a touch-grab marker for that PID, KMS active, and median `MemAvailable` above 60 MiB. The
+   trial rejects startup crashes. `--health-seconds 30` extends the window. A failure restores and verifies
+   the previous build automatically.
 
 Check the result. Repeat while it's pending:
 
@@ -83,26 +88,31 @@ ssh $P "cat '$run/run.log'; [ -f '$run/result.json' ] && cat '$run/result.json'"
 ```
 
 Look for `Rollback complete. Active build …`. Running it again reports `Already at build …; no rollback needed`.
-The journal keeps the two newest outgoing good builds. To go further back, read the journal and pass a sequence:
+The journal keeps two verified backups and protects the active and default rollback references. To select an
+older retained build, list the recorded sequences and pass a build number:
 
 ```sh
-ssh $P 'cat /useremain/home/rinkhals/.kobra-ui-backups/journal.json'
+ssh $P 'cd /useremain/tmp/kobra-deploy && sh rollback.sh --list'
 ssh $P 'cd /useremain/tmp/kobra-deploy && sh rollback.sh --to 2'
 ```
+
+If the journal or backup directory was lost, run `sh rollback.sh --rebuild-journal` from the same directory.
+After a healthy observation of the running app, this adopts it as build 1 and preserves surviving unindexed
+copies under `orphaned-*`. The next deployment creates a new verified rollback backup.
 
 ## Manual install
 
 Use this only when the transaction can't be used. Do it with the printer idle.
 
 ```sh
-ssh $P 'cd /useremain/home/rinkhals/apps && cp -a 90-kobra-ui 90-kobra-ui.bak-$(date +%Y%m%d%H%M) && touch 90-kobra-ui.bak-*/.disabled'
+ssh $P 'cd /useremain/home/rinkhals && mkdir -p .kobra-ui-manual-backups && cp -a apps/90-kobra-ui .kobra-ui-manual-backups/90-kobra-ui-$(date +%Y%m%d%H%M%S)'
 ssh $P 'cd /useremain/home/rinkhals/apps/90-kobra-ui && sh app.sh stop'
 scp -O -r app/. $P:/useremain/home/rinkhals/apps/90-kobra-ui/
 ssh $P 'cd /useremain/home/rinkhals/apps/90-kobra-ui && chmod 755 boot-player hero_tint_worker && sh app.sh start'
 ```
 
 Then confirm there's exactly one `python main.py`, Home is on screen, and both logs are free of tracebacks. To
-undo, stop the app, swap the backup directory back in, remove its `.disabled` marker, and start it.
+undo, stop the app, move the saved copy from `.kobra-ui-manual-backups/` back into place, and start it.
 
 ## If the screen stays blank
 
@@ -121,7 +131,7 @@ lock.
 ## Rehearse on the host
 
 ```sh
-KOBRA_PYTHON311=/path/to/python3.11 python3 -B deploy/dry-run.py
+KOBRA_PYTHON311=/path/to/python3.11 python3 -B deploy/tests/dry-run.py
 ```
 
 This builds packages and a fake printer root with a fake Moonraker on :7125 (the port must be free). It then
@@ -133,5 +143,6 @@ checks:
 - a failure or SIGKILL injected after every step, which must leave a complete live tree;
 - health-check rejections (traceback, not ready, no KMS), and a crash three seconds after Home triggering a
   verified rollback;
-- backup retention, flash-space thresholds and clock skew;
-- preflight blocks while printing, heating or drying, and preservation of a foreign lock.
+- backup retention, missing-journal recovery, flash-space thresholds and clock skew;
+- deploy and rollback in accepted terminal states, rejection of active ACE/MMU operations, and preservation of a
+  foreign lock.

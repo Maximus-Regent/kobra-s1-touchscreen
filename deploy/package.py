@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tree import MAGIC, MANIFEST, digest, extract, inventory, require
 
 TUNED = Path('artifacts/tuned')
-NATIVES = ('ui_transition.so', 'fx_snapshot.so', 'libinstant_fx.so')
+OPTIONAL_NATIVES = ('fx_snapshot.so', 'libinstant_fx.so')
 EXECUTABLES = {'boot-player', 'hero_tint_worker'}
 HOST_FILES = {'pack_turntable.py', 'setup.py', 'conftest.py', 'SHA256SUMS'}
 HOST_DIRS = {'__pycache__', 'cache', 'check', 'checks', 'test', 'tests', 'fixtures', 'testdata'}
@@ -71,9 +71,13 @@ def check_payload(root, tuned):
                  'fonts/Inter-Medium.ttf', 'fonts/Inter-SemiBold.ttf'):
         require((root / name).is_file() and (root / name).stat().st_size > 0,
                 f'Required package file missing or empty: {name}')
-    for name in NATIVES:
+    required = list(root.rglob('ui_transition.so'))
+    require(len(required) == 1, f'Expected one bundled ui_transition.so, got {len(required)}')
+    for name in OPTIONAL_NATIVES:
         matches = list(root.rglob(name))
-        require(len(matches) == 1, f'Expected one bundled {name}, got {len(matches)}')
+        require(len(matches) <= 1, f'Expected at most one bundled {name}, got {len(matches)}')
+        if not matches:
+            print(f'Note: optional {name} is absent; instant navigation uses its fallback.', flush=True)
     for path in root.rglob('*.so'):
         check_arm(path, executable=False)
     for name in EXECUTABLES:
@@ -101,7 +105,7 @@ def literal_import(node):
 def import_dependency(name, package, root):
     module = importlib.import_module(name, package)
     top = module.__name__.split('.')[0]
-    if top not in sys.stdlib_module_names and top != 'lvgl':
+    if top not in sys.stdlib_module_names and top not in {'lvgl', 'cffi'}:
         origin = getattr(module, '__file__', None)
         namespace = getattr(module, '__path__', ())
         require((origin is not None and Path(origin).resolve().is_relative_to(root))

@@ -126,15 +126,15 @@ Render packs and raw boot frames (~55 MB) are stored with **Git LFS**. Run `git 
 ## Install and rollback
 
 > [!IMPORTANT]
-> Deploy only while the printer is idle (`print_stats.state = standby`). The deploy tooling is a **release
+> Deploy only while the printer is idle and the ACE and MMU are inactive. The deploy tooling is a **release
 > candidate**. Read [docs/DEPLOY.md](docs/DEPLOY.md) first.
 
 ```sh
-git lfs install && git clone <this-repo> && cd kobra-s1-touchscreen
-scripts/verify.sh                                   # manifest + syntax check on the host
-deploy/build-package.sh app --host-path <lvgl-binding> --output-dir dist   # Python 3.11, see docs/DEPLOY.md
+git lfs install && git clone '<this-repo>' && cd kobra-s1-touchscreen
+bash scripts/verify.sh                              # manifest + syntax check on the host
+sh deploy/build-package.sh app --host-path /path/to/lvgl-binding --output-dir dist   # Python 3.11, see docs/DEPLOY.md
 # copy the tar, its .sha256 and the printer-side deploy tools to /useremain/tmp/kobra-deploy/, then on the printer:
-sh deploy.sh kobra-ui-<stamp>.tar                   # background trial: verified backup → atomic swap → health check
+sh deploy.sh 'kobra-ui-<stamp>.tar'                 # background trial: verified backup → atomic swap → health check
 sh rollback.sh                                      # restore the previous verified build
 ```
 
