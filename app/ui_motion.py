@@ -17,6 +17,12 @@ def spring_out(t):
     return 1 + 1.65 * u ** 3 + .65 * u ** 2
 
 
+def progress_ease(t):
+    # Progress moves only a few pixels at a time. Four paints keep its easing
+    # visible without drawing the same long strip at every panel refresh.
+    return ease_out(round(t * 4) / 4)
+
+
 # Motion tokens. Durations are seconds unless marked MS.
 FRAME_MS = 13  # Panel period at 76.22 Hz is 13.12 ms.
 PANEL_PERIOD_S = 1 / 76.22
@@ -46,6 +52,7 @@ HOLD_INSET_PX = 16
 HOLD_BOTTOM_PX = 10
 HOLD_HEIGHT_PX = 4
 PROGRESS_STEP_PX = 3
+LIVE_PROGRESS = .13, progress_ease
 SETTLE = .22, spring_out
 FLICK = .28, ease_out
 FLICK_SAMPLE_MS = 80
@@ -210,6 +217,45 @@ class LinearFill:
                     part.add_flag(self.hidden)
         self.width = width
         return True
+
+
+class EasedValue:
+    """Retarget a visible integer from its last painted value."""
+
+    def __init__(self, motion, owner, draw, visible):
+        self.motion, self.owner = motion, owner
+        self.draw, self.visible = draw, visible
+        self.value = self.target = None
+
+    def paint(self, value):
+        if value == self.value:
+            return False
+        self.draw(value)
+        self.value = value
+        return True
+
+    def set(self, target, *, snap=False):
+        if snap or self.value is None or not self.visible():
+            self.motion.stop(self.owner)
+            self.target = target
+            return self.paint(target)
+        if target == self.target:
+            return False
+        self.target = target
+        start = self.value
+        if abs(target - start) <= 1:
+            self.motion.stop(self.owner)
+            return self.paint(target)
+
+        def update(t):
+            if not self.visible():
+                self.motion.stop(self.owner)
+                self.target = self.value
+                return False
+            return self.paint(round(start + (target - start) * t))
+
+        self.motion.start(self.owner, update, LIVE_PROGRESS)
+        return False
 
 
 class Motion:

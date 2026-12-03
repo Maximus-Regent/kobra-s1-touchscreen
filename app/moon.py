@@ -7,6 +7,7 @@ Nothing here touches LVGL.
 import hashlib
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -49,6 +50,7 @@ VIEW_FIELDS = {
     'move': {'mmu': FILE_SLOTS, 'toolhead': ['homed_axes']},
     'print': {'print_stats': ['state', 'filename', 'print_duration', 'info', 'message'],
               'mmu': SLOTS + ['reason_for_pause'], 'gcode_move': ['speed_factor'],
+              'fan': ['speed'],
               **{obj: ['temperature', 'target'] for obj in TEMPERATURES}},
     'error': {'print_stats': ['state', 'filename', 'message']},
 }
@@ -94,6 +96,68 @@ def _merge_status(previous, patch, objects):
                 state = dict(previous)
             state[obj] = dict(before, **delta)
     return state
+
+
+def _live_status_change(previous, state, *, view=None):
+    """True for visible telemetry, False for sub-display jitter, None for other changes."""
+    if previous.keys() != state.keys():
+        return None
+    visible = False
+    for name, fields in state.items():
+        before = previous[name]
+        if fields is before:
+            continue
+        if name in CORE_HEATERS:
+            if before.keys() != fields.keys() or fields.get('target') != before.get('target'):
+                return None
+            current, old = fields.get('temperature'), before.get('temperature')
+            if current is None or old is None:
+                return None
+            target = _num(fields.get('target'))
+            current, old = _num(current), _num(old)
+            if not all(map(math.isfinite, (current, old, target))):
+                return True
+            if view == 'done' and name == 'heater_bed' and int(current) != int(old):
+                # Done truncates the bed reading. This also covers its 36° cooling threshold.
+                visible = True
+            # Holding, heating and cooling have their own thresholds within a degree.
+            visible |= (round(current) != round(old) or
+                        (bool(target) and ((current < target - 3) != (old < target - 3) or
+                                     (abs(current - target) < 3) != (abs(old - target) < 3))))
+        elif name in ('virtual_sdcard', 'display_status'):
+            current, old = _num(fields.get('progress')), _num(before.get('progress'))
+            if not math.isfinite(current) or not math.isfinite(old):
+                return True
+            # Sub-percent bar positions and the rounded text/arc have different boundaries.
+            visible |= (bool(current) != bool(old) or int(400 * current) != int(400 * old)
+                        or round(100 * current) != round(100 * old))
+        elif name == 'print_stats':
+            if any(fields.get(k) != before.get(k) for k in PAUSE_STATS):
+                return None
+            visible |= (fields.get('info') != before.get('info') or
+                        _num(fields.get('print_duration')) // 5 != _num(before.get('print_duration')) // 5)
+        elif name in ('fan', 'gcode_move'):
+            field = 'speed' if name == 'fan' else 'speed_factor'
+            if (fields.get(field) is None) != (before.get(field) is None):
+                return True
+            current, old = _num(fields.get(field)), _num(before.get(field))
+            if not math.isfinite(current) or not math.isfinite(old):
+                return True
+            visible |= round(current * 100) != round(old * 100)
+        elif name == 'mmu_machine':
+            current, old = fields.get('unit_0') or {}, before.get('unit_0') or {}
+            if not isinstance(current, dict) or not isinstance(old, dict):
+                return None
+            if current.get('dryer_status') != old.get('dryer_status'):
+                return None
+            if current.get('dryer_status') not in (None, 'stop', ''):
+                left, was_left = _num(current.get('dryer_remaining')), _num(old.get('dryer_remaining'))
+                visible |= (left > 0) != (was_left > 0) or left // 1 != was_left // 1
+                target = 'dryer_target_temp'
+                visible |= _num(current.get(target)) // 1 != _num(old.get(target)) // 1
+        else:
+            return None
+    return visible
 
 
 URGENT = ('pause', 'resume', 'cancel')   # never wait behind a slow start / refresh
@@ -334,6 +398,7 @@ def remember_metadata(cache, path, value):
 class Moon:
     def __init__(self, notify=lambda: None, defer_background=False):
         self.notify = notify
+        self.live_notify = None
         self.prefetch_notify = None
         self.prefetch_idle = None
         self.prefetch_visible = None
@@ -610,9 +675,10 @@ class Moon:
                     self._set_light(notice.get('status') == 'on')
                 elif method == 'notify_history_changed':
                     self._schedule_refresh('history')
-            if state.get('online') and state is not self.state and state != self.state:
+            if state.get('online') and state is not self.state:
                 self.last_online = state
                 self._publish_state(state)
+                state = self.state
 
 
     def _request_memory_shed(self):
@@ -622,11 +688,16 @@ class Moon:
     def _publish_state(self, state):
         # The watchdog's slow update can still revisit metadata and cache freshness.
         if self.state != state:
+            live = self.live_notify
+            change = _live_status_change(self.state, state, view=self._view) if live is not None else None
             self._observe_runout(state)
             self.state = state
             if state.get('online'):
                 self._initial_status_done.set()
-            self.notify()
+            if change is None:
+                self.notify()
+            elif change:
+                live()
 
     def _observe_runout(self, state):
         if not state.get('online') or state.get('stale'):

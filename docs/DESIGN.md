@@ -61,7 +61,7 @@ The motion tokens live in `app/ui_motion.py`.
 | Modal scrim | black at opacity 204 | Reaches its resting shade on the first frame and freezes live widgets underneath. |
 | Hold | `HOLD_SECONDS = 1.0` | A 4 px underline appears in the first pressed frame and grows across the button. `BAD` for destructive actions. |
 | Dim / wake | 280 ms down, 180 ms up | Wake reveals a completed frame. The wake contact is consumed through lift. |
-| Live progress | `PROGRESS_STEP_PX = 3` | The bar moves only when the change reaches 3 px |
+| Live progress | `PROGRESS_STEP_PX = 3`, `LIVE_PROGRESS` | Visible print progress eases over 130 ms, with a 3 px bar threshold. The Print warm-up bar moves in the same LEAN refresh as the temperature. |
 | Info banner | `BANNER_SECONDS = 6.0` | Dismissed on tap |
 | Files paging | `PAGE_SWIPE = 52`, `PAGE_DOMINANCE = 1.6`, `TAP_SLOP = 12`, `PAGE_JITTER_PX = 4` | A neighbouring page follows horizontal touch reports. Small jitter holds the last drawn position, and release can turn one page |
 | Scroll edges | `EDGE_TRAVEL_PX = 32`, `EDGE_GAIN = .55` | Clipped list and picker content follows the finger within bounds and resists at the edges |

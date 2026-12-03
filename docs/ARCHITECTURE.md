@@ -114,13 +114,17 @@ Gotchas the client works around:
 | Priority | nice 0 | nice 0 with confirmed idle telemetry, nice +10 with active or unknown state |
 | Transitions | animated slide or fade | cuts |
 | Hero | idle spin + drag | frozen idle motion, drag still works |
-| Live updates | full rate | 2 Hz |
+| General refreshes | full rate | 2 Hz |
 | Thumbnails | prefetch neighbouring pages | visible page only |
 | Caches | grow into free RAM | speculative work stops, releasable caches shed |
 
 The switch to LEAN drops priority at once. The visual switch and cache release wait for the current gesture or
 transition to finish, so nothing tears mid-animation. Attention changes (errors, runout) paint immediately in
 both modes. `gklib` runs at nice −5 and the UI never goes below 0.
+
+Both modes coalesce new display values over one LVGL frame. Moonraker keeps raw readings at full resolution.
+In LEAN, routine label refreshes run at most twice a second. Print attention and pending command changes can
+refresh immediately. A visible live view refreshes within five seconds even when the raw sample produces no wake.
 
 ## Memory
 

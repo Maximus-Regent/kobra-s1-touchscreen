@@ -28,6 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from ui_priority import Foreground, UiPriority, activity_mode
 from printmode import PrintMode
+from print_eta import PrintETA
 tuned_path = os.path.join(HERE, 'artifacts', 'tuned')
 tuned_package = os.path.join(tuned_path, 'lvgl')
 use_tuned = (os.environ.get('KOBRA_LVGL_STOCK') != '1' and
@@ -61,9 +62,10 @@ from kms_restore import backlight_can_ramp, set_backlight
 from queued_pointer import QueuedPointer  # noqa: E402
 from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_cache_name, files_image_source, thumbnail_paths, thumbnail_source
-from ui_events import FILES_SOURCES_CHANGED, GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, STOCK_PAUSED, WakePipe
+from ui_events import (FILES_SOURCES_CHANGED, GROWTH_INVALIDATED, GROWTH_READY, LIVE_STATUS, MEMORY_CHANGED,
+                       STOCK_PAUSED, WakePipe)
 from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
-from ui_motion import (Motion, LinearFill, ScrollSurface, SurfaceMotion,
+from ui_motion import (Motion, EasedValue, LinearFill, ScrollSurface, SurfaceMotion,
                        FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
                        PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK,
@@ -1215,25 +1217,37 @@ def pill(p, x, y, w, label, ic=None, cb=None, on=False, ic_color=None, disabled=
     return o, ref
 
 
-def bar(p, x, y, w, h, color, track=S2, marker=True):
+def bar(p, x, y, w, h, color, track=S2, marker=True, visible=None):
     holder = box(p, x, y, w, h, bg=track, r=h // 2)
     holder.add_flag(lv.OBJ_FLAG.IGNORE_LAYOUT)
     fill = LinearFill(lv, box, holder, 0, 0, h, color)
     mark = box(p, x, y - 6, 4, h + 12, bg=TX, r=2) if marker else None
     displayed = None
 
-    def change(pct, before=None):
-        nonlocal displayed
-        width = max(0, min(w, int(w * pct)))
-        if width == displayed:
-            return
-        if displayed is not None and width not in (0, w) and abs(width - displayed) < PROGRESS_STEP_PX:
-            return
-        if before is not None:
-            before(holder)
+    def draw(width):
         fill.set_width(width)
         if mark is not None:
             mark.set_x(x + max(0, min(w - 4, width - 2)))
+
+    motion = EasedValue(MOTION, holder, draw, visible) if visible is not None else None
+
+    def change(pct, before=None, *, snap=False):
+        nonlocal displayed
+        width = max(0, min(w, int(w * pct)))
+        if motion is not None and not visible():
+            snap = True
+        catching_up = motion is not None and (motion.target != displayed or (snap and motion.value != width))
+        if width == displayed and not catching_up:
+            return
+        if (not snap and not catching_up and displayed is not None and width not in (0, w)
+                and abs(width - displayed) < PROGRESS_STEP_PX):
+            return
+        if before is not None:
+            before(holder)
+        if motion is None:
+            draw(width)
+        else:
+            motion.set(width, snap=snap)
         displayed = width
 
     return fill, change
@@ -1364,6 +1378,7 @@ class App:
         status_started = time.monotonic()
         self.initial_status_deadline = status_started + OFFLINE_GRACE_S
         self.moon = Moon(notify=self.ui_wake.notify, defer_background=tab != 'start')
+        self.moon.live_notify = lambda: self.ui_wake.notify(LIVE_STATUS)
         if HOTPATH_TUNING:
             # Collect imports before the input device starts accepting touches.
             gc.collect()
@@ -1448,6 +1463,7 @@ class App:
         self.browse = False        # user left the print screen via Menu
         self.in_print = False
         self.print_seq = 0         # bumps each time a print starts (seen by us)
+        self.print_eta = PrintETA()
         self.done_seen = 0         # print_seq whose Done screen was dismissed
         self.err_seen = None       # print_seq whose print error was dismissed
         self.paused_by_user = False
@@ -1508,6 +1524,7 @@ class App:
         self.frame_pending = self.last_live_pending = None
         self.fails = []
         self.stock_watch = None
+        self.update_deadline = 0.0
         self.update_timer = lv.timer_create(safe(self.update_due), 0, None)
         _thumb_cache.enable_files(
             os.path.join(self.moon.cache_dir, 'files-xrgb-v1'),
@@ -2152,7 +2169,8 @@ class App:
             self.resume_warning = None
             res = ps if ps in ('complete', 'cancelled', 'error') else (
                 'complete' if self.cur.get('progress', 0) >= .995 else 'cancelled')
-            self.last_print = dict(self.cur, result=res, end=time.time())
+            duration = num(pst.get('print_duration'), self.cur.get('duration', 0))
+            self.last_print = dict(self.cur, duration=duration, result=res, end=time.time())
         if ps == 'error' and self.err_seen != self.print_seq:
             return 'error'
         if self.last_print and self.last_print['result'] in ('complete', 'cancelled') and self.done_seen != self.print_seq:
@@ -3161,6 +3179,7 @@ class App:
             self._state = None
 
     def request_update(self):
+        self.update_deadline = 0.0
         self.update_timer.ready()
 
     def handle_wake(self, events=None):
@@ -3188,8 +3207,19 @@ class App:
                         self.files_thumbs.retry_deadline() < self.update_deadline):
                     self.request_update()
             events = events.translate(None, GROWTH_READY + GROWTH_INVALIDATED + MEMORY_CHANGED)
-        if events:
+        if events.strip(LIVE_STATUS):
             self.request_update()
+        elif events and not self.dimmed:
+            # Keep an earlier deadline so a stream cannot postpone the frame.
+            now = time.monotonic()
+            delay = FRAME_MS
+            if self.printmode.lean:
+                delay = max(delay, math.ceil((self.printmode.live_at - now) * 1000))
+            live_due = now + delay / 1000
+            if live_due < self.update_deadline:
+                self.update_deadline = live_due
+                self.update_timer.set_period(delay)
+                self.update_timer.reset()
 
     def update_due(self, timer):
         # Also supply a slow retry if an unexpected exception escapes tick().
@@ -3215,6 +3245,9 @@ class App:
                     deadline = min(deadline, since + seconds)
         elif not self.dimmed and not modal and not self._state.get('stale'):
             deadline = min(deadline, now + 60 - wall % 60)
+            if self.view[0] in ('browse', 'print', 'done'):
+                # Raw telemetry can change without a wake when its rounded value stays the same.
+                deadline = min(deadline, now + 5)
         if self.pending is not None:
             p = self.pending
             deadline = min(deadline, p['t'] + (100 if p['kind'] == 'start' else 40))
@@ -3626,7 +3659,10 @@ class App:
                 self.setx('tb_t', tl, 'Retrying…' if st.get('stale') else clock())
             for key, label, obj in (('tb_n', nl, 'extruder'), ('tb_b', bl, 'heater_bed')):
                 temp = (st.get(obj) or {}).get('temperature')
-                self.setx(key, label, '' if temp is None else '%d°' % round(num(temp)))
+                if temp is None:
+                    self.setx(key, label, '')
+                else:
+                    self.set_formatted(key, label, round(num(temp)), '%d°')
             on = bool(self.moon.light)
             if sun is not None and self.cache.get('tb_l') != on:
                 self.cache['tb_l'] = on
@@ -3799,13 +3835,33 @@ class App:
         view.snapshot_busy = lambda: hero.boot_frozen or hero.phase != 'idle' or hero.timer is not None
         view.snapshot_key = lambda: (0 if front() else hero.frame, bool(self.moon.light), colour(),
                                      hero.ok and hero.image is not None, face_status())
+        face = None
+        face_job = None
+
+        def draw_arc(progress):
+            return hero.set_display_status((face[0], face[1], progress, face[3]))
+
+        arc = EasedValue(MOTION, view.root, draw_arc,
+                         lambda: self.live_motion_visible(view) and hero.shows_display_status)
+
+        def update_face():
+            nonlocal face, face_job
+            old, face = face, face_status()
+            snap = old is None or old[0] != face[0] or face_job != self.print_seq
+            face_job = self.print_seq
+            if face[0] not in ('printing', 'heating'):
+                MOTION.stop(view.root)
+                arc.value = arc.target = None
+                return hero.set_display_status(face)
+            changed = arc.set(face[2], snap=snap)
+            return draw_arc(arc.value) or changed  # A new caption or colour can share the current arc.
 
         def retain_hero():
             active = lv.screen_active()
             if self.modal_open() and active is not None and active._pointer == view.root._pointer:
                 return False
             changed = hero.update(colour(), allow_intro=False, front=front())
-            return (self.first_frame_rendered and hero.set_display_status(face_status())) or changed
+            return (self.first_frame_rendered and update_face()) or changed
 
         view.parts.append(retain_hero)
         next_tint = 0.0
@@ -3842,8 +3898,15 @@ class App:
             return getattr(self.screens.get(self.view), 'hero3d', None)
         return None
 
+    def live_motion_visible(self, view):
+        if self.current is not view or self.dimmed or self._wake_pending or self.modal_open():
+            return False
+        active = lv.screen_active()
+        return active is not None and active._pointer == view.root._pointer
+
     def scr_home(self):
         from hero_display import printer_face_status
+        view = self.current
 
         def face_status():
             state = self.st()
@@ -3873,6 +3936,7 @@ class App:
         self.strip(rx, by + ACT_H + G, rw)
         progress_label = progress_bar = start = None
         heating = False
+        bar_heating = None
         tx, tw = 160, rw - 176
 
         def draw_card(parent, fn, m, printing, starting, history, paused, color):
@@ -3894,7 +3958,8 @@ class App:
             meta_y = name.get_y() + name.get_height() + 4
             if printing:
                 progress_label = text(o, '', tx, meta_y, 'caption', TX2, width=tw + G, lines=2)
-                _, progress_bar = bar(o, tx, 136, tw, 8, WARN if paused else color, track=S3, marker=False)
+                _, progress_bar = bar(o, tx, 136, tw, 8, WARN if paused else color, track=S3, marker=False,
+                                      visible=lambda: self.live_motion_visible(view))
                 self.cache.pop('h_p', None)
             else:
                 text(o, 'STARTING' if starting else 'LAST PRINT' if history else 'NEWEST FILE', tx, 14, 'label', TX3, ls=1)
@@ -3940,6 +4005,7 @@ class App:
                                  fn, printing, starting, bool(hist), before=self.snapshot_widget_changing) or changed
 
         def live():
+            nonlocal bar_heating
             if progress_label is not None:
                 heat = self.heating_step() if heating else None
                 if heat:
@@ -3948,9 +4014,12 @@ class App:
                 else:
                     progress = self.progress()
                     caption = ('Preparing print…' if heating else
-                               '%d%% · %s left' % (progress * 100, dur(self.time_left())))
+                               '%d%% · %s left' % (round(progress * 100), dur(self.time_left())))
                 self.setx('h_p', progress_label, caption)
-                progress_bar(progress, self.snapshot_widget_changing)
+                showing_heat = heat is not None
+                progress_bar(progress, self.snapshot_widget_changing,
+                             snap=bar_heating != showing_heat or self.pstate() == 'paused')
+                bar_heating = showing_heat
             if start is not None:
                 self.update_starting_button(start)
 
@@ -4691,7 +4760,9 @@ class App:
             rows.append(row)
         detail = Region(root, 120, 358, 400, 24)
         dryer_width = 264
-        dryer_status = Region(root, x0 + w - dryer_width, 357, dryer_width, 26)
+        dryer_status = box(root, x0 + w - dryer_width, 357, dryer_width, 26)
+        dryer_glyph = icon(dryer_status, 'dry', 0, 1, IC_S, TX3)
+        dryer_label = text(dryer_status, '', 0, 1, 'caption', TX3, width=dryer_width, align='right')
         return_to_print = Region(root, 232, TOP_Y, 112, TOP_H)
         bw = (w - 2 * G) // 3
         feed = Region(root, x0, ACT_Y, 2 * bw + G, ACT_H)
@@ -4778,7 +4849,7 @@ class App:
             dbusy = self.moon.busy.get('dryer')
             changed = dry.update((drying, dbusy, bool(self.dry_started), gs),
                                  self.dryer_button, bw, drying, dbusy) or changed
-            return live() or changed
+            return changed
 
         def live():
             if self.touching():  # rebuilding the Region under a finger can glitch a press
@@ -4793,7 +4864,23 @@ class App:
                     status += ' · %s left' % dur(d['left'] * 60)
                 elif ds and (left := ds[1] * 60 - (time.time() - ds[0])) > 0:
                     status += ' · %s left' % dur(left)
-            return dryer_status.update((status, d['on']), self.filament_dryer_status, status, d['on'], dryer_width)
+            if self.cache.get('dryer_caption') != status:
+                self.setx('dryer_caption', dryer_label, status)
+                x = max(G + IC_S, dryer_width - measure(status, 'caption'))
+                if dryer_label.get_x() != x:
+                    self.snapshot_widget_changing(dryer_label)
+                    dryer_label.set_x(x)
+                    dryer_label.set_width(dryer_width - x)
+                if dryer_glyph.get_x() != x - G - IC_S:
+                    self.snapshot_widget_changing(dryer_glyph)
+                    dryer_glyph.set_x(x - G - IC_S)
+            if self.cache.get('dryer_on') != d['on']:
+                self.cache['dryer_on'] = d['on']
+                color = HEAT if d['on'] else TX3
+                self.snapshot_widget_changing(dryer_glyph)
+                recolor(dryer_glyph, color)
+                self.snapshot_widget_changing(dryer_label)
+                dryer_label.set_style_text_color(lv_color(color), 0)
 
         view.parts.append(refresh)
         view.upd.append(live)
@@ -4857,12 +4944,6 @@ class App:
 
     def filament_detail(self, parent, line):
         text(parent, line, 0, 0, 'caption', TX2, width=400)
-
-    def filament_dryer_status(self, parent, status, drying, width):
-        x = max(G + IC_S, width - measure(status, 'caption'))
-        color = HEAT if drying else TX3
-        icon(parent, 'dry', x - G - IC_S, 1, IC_S, color)
-        text(parent, status, x, 1, 'caption', color, width=width - x, align='right')
 
     def filament_buttons(self, parent, bw, locked, busy, can_load, can_unload, loaded, active, slot, recovered):
         if locked:
@@ -5271,6 +5352,9 @@ class App:
         return max(0.0, min(1.0, p))
 
     def time_left(self):
+        return self.print_eta_readout()[0]
+
+    def print_eta_readout(self):
         st = self.st()
         ps = st.get('print_stats') or {}
         el = num(ps.get('print_duration'))
@@ -5278,10 +5362,13 @@ class App:
         est = num((self.meta(self.cur_file()) or {}).get('time'))
         if est and p > 0:
             ratio = min(2.0, max(.5, el / (est * p))) if p > .05 and el > 60 else 1.0
-            return est * (1 - p) * ratio
-        if p > .02:
-            return el / p * (1 - p)
-        return est - el if est else 0
+            left = est * (1 - p) * ratio
+        elif p > .02:
+            left = el / p * (1 - p)
+        else:
+            left = est - el if est else 0
+        return self.print_eta.update(self.print_seq, (el, p, est), left, ps.get('state') == 'paused',
+                                     time.monotonic(), time.time())
 
     def cur_file(self):
         fn = (self.st().get('print_stats') or {}).get('filename') or ''
@@ -5377,6 +5464,7 @@ class App:
         pill(self.scr, x, y, 120, 'Menu', IC['menu'], cb=lambda: (setattr(self, 'browse', True), setattr(self, 'tab', 'home'), self.render()))
 
     def scr_print(self):
+        view = self.current
         self.topbar(FX, left=self.menu_pill, full=True)
         title = Region(self.scr, FX, BODY_Y, 480, 24)
         readout, tint_readout = hero_readout(self.scr, TX)
@@ -5389,8 +5477,10 @@ class App:
         filament = Region(self.scr, 528, 216 + lh('label') + 8, 256, 56)
         filament_warning = text(self.scr, '', 528, 184, 'caption', WARN, width=256)
         lay = text(self.scr, '', FX, 304, 'body', TX2, width=400)
+        fan = text(self.scr, '', FX + 400, 304, 'body', TX2, width=140, align='right')
         pct = text(self.scr, '', W - M - 200, 304, 'body_s', TX, width=200, align='right')
-        fill, move_bar = bar(self.scr, FX, 340, FW, 16, SILVER)
+        fill, move_bar = bar(self.scr, FX, 340, FW, 16, SILVER,
+                             visible=lambda: self.live_motion_visible(view))
         primary = Region(self.scr, FX, ACT_Y, 240, ACT_H)
         feed = Region(self.scr, 264, ACT_Y, 176, ACT_H)
         tune = button(self.scr, 448, ACT_Y, 160, ACT_H, 'Tune', 'n', 'tune', sub='Speed 100%', cb=self.tune)
@@ -5399,6 +5489,7 @@ class App:
         speed = 100
         eta_minute = None
         eta = ''
+        bar_phase = None
 
         def draw_thumb(parent, metadata):
             thumb_box(parent, 0, 0, 256, 136, metadata, r=R_CARD, outside=BG)
@@ -5454,7 +5545,7 @@ class App:
             return changed
 
         def live():
-            nonlocal speed, eta_minute, eta
+            nonlocal speed, eta_minute, eta, bar_phase
             st = self.st()
             ps = st.get('print_stats') or {}
             p = self.progress()
@@ -5462,7 +5553,8 @@ class App:
             cl, tl_ = int(num(info.get('current_layer'))), int(num(info.get('total_layer')))
             starting, heating = self.print_phase()
             overline = 'HEATING' if starting and heating else 'STARTING' if starting else 'PAUSED' if paused else 'PRINTING'
-            self.setx('print_overline', title.obj.get_child(0), overline)
+            if self.cache.get('print_overline') != overline:
+                self.setx('print_overline', title.obj.get_child(0), overline)
             if starting:
                 if heating:
                     name, actual, target = heating
@@ -5472,7 +5564,7 @@ class App:
                     readout('Starting')
                     sub = 'Leveling and loading filament'
             else:
-                left = self.time_left()
+                left, minute = self.print_eta_readout()
                 readout(dur(left))
                 if paused:
                     reason = self.pause_reason().replace("'", '\u2019')
@@ -5488,14 +5580,14 @@ class App:
                         reason = first + '\nLoad a new spool on the Filament screen,\nthen tap Resume.'
                     elif self.paused_by_user or reason.lower().rstrip('.') in ('paused on the screen', 'print paused from the screen'):
                         reason = 'Paused by you · time left after you resume'
-                    lines = fit_lines(status_lines(reason or 'Time left after you resume'), 496,
-                                      lambda value: measure(value, 'body'), 3)
-                    self.setx('pause_sub', pause_sub, '\n'.join(lines))
+                    if self.cache.get('pause_reason') != reason:
+                        self.cache['pause_reason'] = reason
+                        lines = fit_lines(status_lines(reason or 'Time left after you resume'), 496,
+                                          lambda value: measure(value, 'body'), 3)
+                        self.setx('pause_sub', pause_sub, '\n'.join(lines))
                 else:
-                    done_at = time.time() + left
-                    minute = int(done_at) // 60
                     if minute != eta_minute:
-                        eta_minute, eta = minute, 'Time left · Ends around ' + clock(done_at)
+                        eta_minute, eta = minute, 'Time left · Ends around ' + clock(minute * 60)
                     sub = eta
             if not paused:
                 warm = bool(starting and heating)
@@ -5512,17 +5604,28 @@ class App:
                     self.set_formatted('layers', lay, (cl, tl_), 'Layer %d / %d')
             else:
                 self.setx('layers', lay, 'Preparing…' if starting else '')
+            fan_speed = (st.get('fan') or EMPTY).get('speed')
+            if fan_speed is None:
+                self.setx('part_fan', fan, '')
+            else:
+                self.set_formatted('part_fan', fan, round(100 * num(fan_speed)), 'Fan %d%%')
             if starting and heating:
                 p = max(0, min(1, heating[1] / heating[2])) if heating[2] > 0 else 0
-                self.setx('pct', pct, '%d%% of target' % (p * 100))
+                self.set_formatted('target_pct', pct, int(p * 100), '%d%% of target')
+                self.cache.pop('pct', None)
             else:
-                self.setx('pct', pct, '%d%%' % (p * 100))
+                self.set_formatted('pct', pct, round(p * 100), '%d%%')
+                self.cache.pop('target_pct', None)
             sf = num((st.get('gcode_move') or {}).get('speed_factor'), 1.0) or 1.0
             percent = round(sf * 100)
             if speed != percent:
                 tune.subtitle.set_text('Speed %d%%' % percent)
                 speed = percent
-            move_bar(p)
+            phase = self.print_seq, starting, heating is not None, paused
+            # Keep the temperature readout and its bar in the same LEAN refresh during warm-up.
+            lean_heating = starting and heating is not None and self.printmode.lean
+            move_bar(p, snap=phase != bar_phase or paused or lean_heating)
+            bar_phase = phase
 
         self.current.parts.append(refresh)
         self.upd.append(live)
