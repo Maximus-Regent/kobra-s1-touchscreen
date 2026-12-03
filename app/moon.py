@@ -35,16 +35,17 @@ SLOTS = HOME_FILAMENT_FIELDS + ['gate_material', 'num_gates']
 FILE_SLOTS = SLOTS + ['ttg_map']
 PAUSE_STATS = ['state', 'filename', 'message']
 VIEW_FIELDS = {
-    # Files renders ttg_map. Keep it live on Home so both rail destinations
-    # can reuse fresh snapshots without a subscription refresh on navigation.
+    # Keep the retained Home spool strip and Files plan populated even while
+    # another rail tab is visible. A subscription reply replaces the state
+    # before the next view's subscription arrives.
     'home': {'mmu': FILE_SLOTS},
     'files': {'mmu': FILE_SLOTS},
     'start': {'mmu': FILE_SLOTS},
-    'filament': {'print_stats': PAUSE_STATS, 'mmu': SLOTS + ['reason_for_pause'],
+    'filament': {'print_stats': PAUSE_STATS, 'mmu': FILE_SLOTS + ['reason_for_pause'],
                  'mmu_machine': ['unit_0'], 'extruder': ['temperature', 'target']},
-    'settings': {'mmu': SLOTS},
-    'controls': {obj: ['temperature', 'target'] for obj in TEMPERATURES},
-    'move': {'toolhead': ['homed_axes']},
+    'settings': {'mmu': FILE_SLOTS},
+    'controls': {'mmu': FILE_SLOTS},
+    'move': {'mmu': FILE_SLOTS, 'toolhead': ['homed_axes']},
     'print': {'print_stats': ['state', 'filename', 'print_duration', 'info', 'message'],
               'mmu': SLOTS + ['reason_for_pause'], 'gcode_move': ['speed_factor'],
               **{obj: ['temperature', 'target'] for obj in TEMPERATURES}},
@@ -386,11 +387,16 @@ class Moon:
 
     def set_view(self, view):
         if self._view != view:
+            previous = self._view
             self._view = view
-            try:
-                self._signal.send(b'v')
-            except BlockingIOError:
-                pass  # A queued byte already wakes the worker.
+            # Browse rail views with the same fields already share a subscription.
+            # Controls gets both core heater targets through _subscription().
+            if ((previous == 'offline') != (view == 'offline')
+                    or VIEW_FIELDS.get(previous) != VIEW_FIELDS.get(view)):
+                try:
+                    self._signal.send(b'v')
+                except BlockingIOError:
+                    pass  # A queued byte already wakes the worker.
             if view in NET_VIEWS:
                 self._schedule_refresh('net')
             elif view in FILE_VIEWS:

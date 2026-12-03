@@ -7,8 +7,8 @@ from ui_motion import ease_out
 WIDTH, HEIGHT, CONTENT_WIDTH = 800, 480, 696
 STRIDE = WIDTH * 4
 PERIOD_NS = 13_120_000
-# Rail slides use the same eight vblanks (~105 ms) in either direction.
-STEPS = {'slide': 8, 'fade': 17}
+# Leave a vblank for repairing the destination before a rail slide.
+STEPS = {'slide': 7, 'fade': 17}
 
 
 class Neon:
@@ -20,11 +20,32 @@ class Neon:
             unsigned fx_dirty_rows(const uint8_t *, const uint8_t *, unsigned, uint8_t *);
             void fx_paint(uint8_t *, const uint8_t *, const uint8_t *, unsigned,
                           unsigned, unsigned, unsigned, unsigned, const uint8_t *);
+            struct fx_slide_frame {
+                uint64_t confirmed_ns, seen_ns, queued_ns, returned_ns;
+                uint64_t poll_begin_ns, poll_return_ns, cpu_ns, run_delay_ns;
+                uint32_t sequence, fb, slot;
+                unsigned schedstat_ok;
+            };
+            struct fx_slide_state {
+                uint8_t *pixels[3];
+                uint32_t fb[3];
+                int front, pending, prepared;
+                unsigned pending_slot, prepared_slot, next_slot, filled;
+                uint64_t queued_ns, returned_ns, deadline_ns;
+                uint64_t first_deadline_ns;
+                struct fx_slide_frame frames[7];
+                unsigned count;
+                int schedstat_fd;
+                unsigned first_timed_out;
+            };
+            int fx_slide(int, uint32_t, int, int, struct fx_slide_state *, const uint8_t *,
+                         const uint8_t *, unsigned, unsigned, const unsigned *);
         """)
         self.lib = self.ffi.dlopen(str(path))
         self.dirty_buffer = self.new_rows()
         self.classify_rows = self.lib.fx_dirty_rows
         self.paint = self.lib.fx_paint
+        self.slide = getattr(self.lib, 'fx_slide', None)
 
     def new_rows(self):
         return self.ffi.new('uint8_t[]', HEIGHT)
@@ -61,10 +82,10 @@ class FrameProducer:
         if page.pitch != STRIDE:
             raise ValueError('Expected packed XRGB8888 scanout rows')
         initial = page.fb_id not in self.filled_pages
-        eased = ease_out(slot / self.slots)
         remain = self.slots - slot
         fade = self.effect == 'fade'
         if fade:
+            eased = ease_out(slot / self.slots)
             progress = min(round(256 * eased), 256 - remain)
             if 1 < slot < self.slots and self.dirty == self.engine.ffi.NULL:
                 # The first frame is already queued. Classify rows before
@@ -72,10 +93,14 @@ class FrameProducer:
                 self.dirty = self.engine.dirty_buffer
                 self.engine.classify_rows(self.shadow, self.incoming, self.width, self.dirty)
         else:
-            progress = min(2 * round(self.width * eased / 2), self.width - 2 * remain)
+            progress = self.slide_shift(slot)
         self.engine.paint(page.pixels, self.shadow, self.incoming, self.width, fade,
                           progress, self.reverse, initial, self.dirty)
         if not remain:
             self.final_page = page
         self.filled_pages.add(page.fb_id)
         return page
+
+    def slide_shift(self, slot):
+        eased = ease_out(slot / self.slots)
+        return min(2 * round(self.width * eased / 2), self.width - 2 * (self.slots - slot))

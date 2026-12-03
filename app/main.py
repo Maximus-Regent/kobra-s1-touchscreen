@@ -1203,13 +1203,15 @@ def bar(p, x, y, w, h, color, track=S2, marker=True):
     mark = box(p, x, y - 6, 4, h + 12, bg=TX, r=2) if marker else None
     displayed = None
 
-    def change(pct):
+    def change(pct, before=None):
         nonlocal displayed
         width = max(0, min(w, int(w * pct)))
         if width == displayed:
             return
         if displayed is not None and width not in (0, w) and abs(width - displayed) < PROGRESS_STEP_PX:
             return
+        if before is not None:
+            before(holder)
         fill.set_width(width)
         if mark is not None:
             mark.set_x(x + max(0, min(w - 4, width - 2)))
@@ -1295,6 +1297,7 @@ class View:
         # Return a monotonic wake deadline or None. Due work runs in upd.
         self.wake_deadline = None
         self.upd = []
+        self.rail_labels = []
         self.cache = {}
         self.last_parts = None
         self.snapshot_revision = 0
@@ -1341,6 +1344,13 @@ class App:
         self.snapshots = None
         self.kms_loop_running = False
         self.rail_target = None
+        self.rail_prepare_s = 0.0
+        self.rail_prepare_reason = None
+        self.rail_prepare_phases = {}
+        self.rail_tap_ns = 0
+        self.rail_press = None
+        self.rail_files_pending = False
+        self.rail_moon_view = None
         self.snapshots_enabled = os.environ.get('KOBRA_INSTANT_NAV', '1') == '1'
         self.disp.get_refr_timer().set_period(FRAME_MS)
         lv.anim_get_timer().set_period(FRAME_MS)
@@ -1694,6 +1704,7 @@ class App:
 
     def observe_report(self, report):
         if report is None:
+            self.rail_press = None
             contact, self.contact = self.contact, None
             if contact is not None and contact.files_view is not None and self.shift_files(contact.files_view, 0):
                 MOTION.request_frame()
@@ -1715,6 +1726,7 @@ class App:
                 self.contact_timer.ready()
 
     def start_contact(self, x, y, us):
+        self.rail_press = None
         self.ui_priority.interaction()
         if not self.printmode.lean and (hero := self.active_home_hero()) is not None:
             hero.interaction(True)
@@ -1745,6 +1757,7 @@ class App:
         dragged = contact.dragged
         contact.move(x, y, us)
         if not dragged and contact.dragged:
+            self.rail_press = None
             cancel_contact_press()
 
     def release_contact(self, us):
@@ -1779,6 +1792,7 @@ class App:
         if self.finger:
             self._up()    # releasing outside a clickable target may not send RELEASED
         self.contact_timer.pause()
+        self.rail_press = None
         self.moon.set_touching(False)
         self.contact = None
         if not self.printmode.lean and (hero := self.active_home_hero()) is not None:
@@ -1954,14 +1968,107 @@ class App:
         self.render()
 
     def nav(self, k, *, rail=False):
+        self.cancel_rail_nav('superseded')
         self.tab = k
-        if rail and self.snapshots is not None:
+        if rail:
             self.rail_target = BROWSE_VIEWS[k]
-            self.render_pending = True
-            self.contact_timer.ready()
-            return
-        self.rail_target = None
+            self.rail_prepare_s = 0.0
+            self.rail_prepare_reason = None
+            self.rail_prepare_phases = {}
+            self.rail_tap_ns = time.monotonic_ns()
+            press = self.rail_press
+            if press is not None and press[:3] == (self.contact, self.current, self.rail_target):
+                phases = press[4]
+                self.rail_prepare_phases.update(('press_' + phase, value) for phase, value in phases.items())
+            if self.snapshots is not None:
+                self.render_pending = True
+                self.contact_timer.ready()
+                return
         self.render()
+
+    def note_rail_press(self, event, key):
+        rail = self.snapshots
+        if (rail is None or not rail.repair_enabled or rail.transition is not None or self.contact is None
+                or self.view not in rail.keys or self.view == key or rail.backend is None or self.guard(True)):
+            return
+        if event.get_current_target_obj()._pointer not in PRESSED_FILLS:
+            return
+        self.rail_press = (self.contact, self.current, key, time.monotonic(), {})
+
+    def lose_rail_press(self, _event):
+        self.rail_press = None
+
+    def service_rail_press(self):
+        press = getattr(self, 'rail_press', None)
+        if (press is None or press[4] or self.contact_released
+                or not self.touching() or self.pointer.reports.queue):
+            return
+        contact, source, key, pressed_at, phases = press
+        if contact is not self.contact or contact.dragged or source is not self.current:
+            self.rail_press = None
+            return
+        rail = self.snapshots
+        if (rail is None or (backend := rail.backend) is None or backend.busy
+                or not pressed_at < self.last_flush_at <= backend.last_scanout_at):
+            return
+        phases['total'] = 0.0  # Try once, after the pressed fill reaches scanout.
+        screen = self.screens.get(key)
+        if (screen is None or self.guard(True) or self.modal_open() or self.toast_obj is not None
+                or self.memory_pressure or self.printmode.lean_requested() or not rail.allow_effect()
+                or self.frame_pending is not None or self.moon.busy.get('filament')
+                or (key == BROWSE_VIEWS['controls'] and self.targets)
+                or (key == BROWSE_VIEWS['filament'] and (self.dry_started or self.dryer()['on']))):
+            return
+        state = self.st()
+        previous_state, self._state = self._state, state
+        started = time.monotonic()
+        try:
+            if (self.pstate() not in ('standby', 'complete') or self.in_print
+                    or (state.get('webhooks') or {}).get('state') not in (None, 'ready')
+                    or self.parts_changed(screen, thermals=True)
+                    or any(ptr in PRESS_RELEASES or ptr in PRESSED_FILLS for ptr in screen.rail_buttons)):
+                return
+            entry = rail.entries.get(key)
+            if (entry is None or entry.screen is not screen or entry.view_key != rail.view_key(screen)
+                    or entry.stamp != self.snapshot_stamp(screen) or entry.damage is None or entry.damage.blocked):
+                return
+            if not rail.candidate(source, screen, self.parts_changed, self.snapshot_stamp):
+                _, _, phases['result'] = rail.refresh_for_tap(
+                    screen, self.project_rail_labels, self.snapshot_stamp, self.parts_changed,
+                    started + rail.prepare_budget, phases)
+        except Exception:
+            log.exception('Cannot prepare pressed rail destination')
+        finally:
+            self._state = previous_state
+            phases['total'] = time.monotonic() - started
+
+    def cancel_rail_nav(self, reason):
+        if getattr(self, 'rail_target', None) is not None:
+            self.log_rail_nav(self.rail_target[1], 'cut', reason)
+            self.rail_target = None
+
+    def log_rail_nav(self, tab, effect, reason):
+        phases = getattr(self, 'rail_prepare_phases', {})
+        total = getattr(self, 'rail_prepare_s', 0) * 1000
+        if effect == 'slide':
+            scanout = getattr(self.snapshots, 'backend', None)
+            transition = getattr(scanout, '_transition', None)
+            trace = getattr(transition, 'trace', None)
+            if trace is not None:
+                trace.token = getattr(self, 'rail_tap_ns', 0)
+        # The panel's existing trace reader matches this message template.
+        log.info('rail nav tab=%s effect=%s reason=%s render_ms=%.2f', tab, effect, reason, total)
+        log.info('rail prep tab=%s effect=%s reason=%s tap_ns=%d fallback=%s '
+                 'projection_ms=%.3f clip_ms=%.3f sync_ms=%.3f full_ms=%.3f total_ms=%.3f '
+                 'projection_cpu_ms=%.3f press_result=%s press_projection_ms=%.3f '
+                 'press_projection_cpu_ms=%.3f press_clip_ms=%.3f press_sync_ms=%.3f press_total_ms=%.3f',
+                 tab, effect, reason, getattr(self, 'rail_tap_ns', 0), phases.get('fallback', 'none'),
+                 phases.get('projection', 0) * 1000, phases.get('clip', 0) * 1000,
+                 phases.get('sync', 0) * 1000, phases.get('full', 0) * 1000, total,
+                 phases.get('projection_cpu', 0) * 1000, phases.get('press_result', 'none'),
+                 phases.get('press_projection', 0) * 1000, phases.get('press_projection_cpu', 0) * 1000,
+                 phases.get('press_clip', 0) * 1000,
+                 phases.get('press_sync', 0) * 1000, phases.get('press_total', 0) * 1000)
 
     def desired_view(self):
         state = self.st()
@@ -2004,6 +2111,8 @@ class App:
         self.show_view(view)
 
     def show_view(self, view):
+        if self.rail_target is not None and view != self.rail_target:
+            self.cancel_rail_nav('destination-changed')
         if view == BOOT_VIEW:
             if self.view == BOOT_VIEW:
                 return
@@ -2018,40 +2127,51 @@ class App:
         elif self.view == BOOT_VIEW:
             self.screens.pop(BOOT_VIEW, None)
         name = view[1]
-        self.moon.set_view('move' if name == 'controls' and self.ctl_tab == 'move' else name)
+        moon_view = 'move' if name == 'controls' and self.ctl_tab == 'move' else name
         previous = self.current
         screen = self.screens.get(view)
         if screen is not previous:
             self.ui_priority.interaction()
         snapshots = self.snapshots
         entry = None
-        prepared_cut = False
+        projected = False
+        rail_tap = view == self.rail_target
+        defer_subscription = (rail_tap and screen is not previous and snapshots is not None
+                              and snapshots.repair_enabled)
+        if not defer_subscription:
+            self.rail_moon_view = None
+            self.moon.set_view(moon_view)
+        rail_reason = 'already-visible' if screen is previous else 'display-unavailable'
+        rail_effect = 'cut'
         if snapshots is not None:
             snapshots.waiting = False
-            if (view == self.rail_target and screen is not previous and self.toast_obj is None and
-                    not self.modal_open() and self.pstate() in ('standby', 'complete')):
-                cut = snapshots.effect == 'cut'
-                if (cut and self.frame_pending is None and not self.moon.busy.get('filament')
-                        and not self.printmode.lean_requested()
-                        and snapshots.cached_destination(previous, screen, self.snapshot_stamp) is not None
-                        and not any(key in PRESS_RELEASES or key in PRESSED_FILLS for key in screen.rail_buttons)):
-                    # Verify the actual destination widgets after projecting live state.
-                    try:
-                        self.prepare_snapshot(screen)
-                    except BootOwnershipError:
-                        raise
-                    except Exception:
-                        self.rail_target = None
-                        self.view_failed(view, screen, previous)
-                        return
-                    prepared_cut = True
-                if not cut or prepared_cut:
-                    entry = snapshots.candidate(previous, screen, self.parts_changed, self.snapshot_stamp)
+            if rail_tap and screen is not previous:
+                try:
+                    entry, projected, rail_reason = self.rail_destination(snapshots, previous, screen)
+                except BootOwnershipError:
+                    raise
+                except Exception:
+                    self.rail_target = None
+                    self.log_rail_nav(name, 'cut', 'projection-error')
+                    self.view_failed(view, screen, previous)
+                    return
                 if entry is not None and not snapshots.start(previous, entry):
                     if snapshots.backend is not None:
                         snapshots.waiting = self.render_pending = True
                         return
                     entry = None
+                    rail_reason = 'display-unavailable'
+                if entry is not None:
+                    if snapshots.transition is not None:
+                        rail_effect = snapshots.effect
+                        if (rail_effect == 'slide' and self.kms_loop_running
+                                and not self.pointer.reports.queue):
+                            self.display_pipeline.service_rail_slide(self.pointer.fd, self.ui_wake.fd,
+                                                                     during_commit=True)
+                            if snapshots.transition is None:
+                                entry, rail_effect, rail_reason = None, 'cut', 'display-unavailable'
+                    elif snapshots.effect != 'cut':
+                        rail_reason = 'compositor-fallback'
             if entry is None and screen is not previous:
                 snapshots.cancel()
                 if snapshots.pipelined_active:
@@ -2061,6 +2181,9 @@ class App:
                 snapshots.transition = None
         self.rail_target = None
         try:
+            if defer_subscription and rail_effect != 'slide':
+                self.rail_moon_view = None
+                self.moon.set_view(moon_view)
             if screen is not previous:
                 self.close_overlay()
                 if self.toast_modal:
@@ -2078,11 +2201,12 @@ class App:
             if entry is not None:
                 snapshots.activate(screen)
             changed = False
-            if not prepared_cut or (entry is None and self.parts_changed(screen)):
+            if not projected or (entry is None and self.parts_changed(screen)):
                 changed = self.refresh_parts()
                 self.refresh_labels()
             if entry is not None:
-                self.scr.update_layout()
+                if rail_effect != 'slide':
+                    self.scr.update_layout()
                 if snapshots.transition is None:
                     MOTION.request_frame()
             elif screen is not previous:
@@ -2093,12 +2217,21 @@ class App:
                 departed_files = self.view == BROWSE_VIEWS['files']
                 self.view = view
                 if name == 'files' or departed_files:
-                    self.request_files_window(shown=name == 'files')
+                    if rail_effect == 'slide':
+                        self.rail_files_pending = True
+                    else:
+                        self.request_files_window(shown=name == 'files')
             self.failed_view = None
             self.view_failure_count = 0
+            if defer_subscription and rail_effect == 'slide':
+                self.rail_moon_view = moon_view
+            if rail_tap:
+                self.log_rail_nav(name, rail_effect, rail_reason)
         except BootOwnershipError:
             raise
         except Exception:
+            if rail_tap:
+                self.log_rail_nav(name, 'cut', 'view-error')
             self.view_failed(view, screen, previous)
             return
         if previous is not None and previous is not screen:
@@ -2107,6 +2240,50 @@ class App:
                 self.screens.pop(previous.key, None)
             if previous not in self.screens.values():
                 delete_widgets(previous.root)
+
+    def rail_destination(self, snapshots, previous, screen):
+        from instant_nav import measure
+
+        if self.toast_obj is not None or self.modal_open():
+            return None, False, 'overlay'
+        if self.pstate() not in ('standby', 'complete') or self.frame_pending is not None:
+            return None, False, 'printer-state'
+        if previous is None or previous.key not in snapshots.keys or screen is None:
+            return None, False, 'cold-view'
+        if self.memory_pressure or self.printmode.lean_requested() or not snapshots.allow_effect():
+            return None, False, 'memory-or-lean'
+        if snapshots.sync_backend() is None:
+            return None, False, 'display-unavailable'
+        if snapshots.transition is not None:
+            return None, False, 'transition-busy'
+        if any(key in PRESS_RELEASES or key in PRESSED_FILLS for key in screen.rail_buttons):
+            return None, False, 'destination-pressed'
+
+        started = time.monotonic()
+        try:
+            if snapshots.effect == 'cut':
+                if (self.moon.busy.get('filament')
+                        or snapshots.cached_destination(previous, screen, self.snapshot_stamp) is None):
+                    return None, False, 'configured-cut'
+                measure(self.rail_prepare_phases, 'projection', self.prepare_snapshot, screen)
+                entry = snapshots.candidate(previous, screen, self.parts_changed, self.snapshot_stamp)
+                return entry, True, 'configured-cut'
+            deadline = started + snapshots.prepare_budget - self.rail_prepare_s
+            if started >= deadline:
+                return None, False, 'render-budget'
+            entry = snapshots.candidate(previous, screen, self.parts_changed, self.snapshot_stamp)
+            if entry is not None:
+                return entry, snapshots.repair_enabled, self.rail_prepare_reason or 'cached'
+            if snapshots.neon is None and snapshots.compose is None:
+                return None, False, 'compositor-unavailable'
+            prepare = self.prepare_rail_snapshot if snapshots.repair_enabled else self.prepare_snapshot
+            entry, projected, reason = snapshots.refresh_for_tap(
+                screen, prepare, self.snapshot_stamp, self.parts_changed, deadline,
+                self.rail_prepare_phases)
+            self.rail_prepare_reason = reason
+            return entry, projected, reason
+        finally:
+            self.rail_prepare_s += time.monotonic() - started
 
     def activate_view(self, screen):
         # Finish layout before activation so the first touch has valid hit targets.
@@ -2152,7 +2329,23 @@ class App:
         self.upd = screen.upd
         self.cache = screen.cache
 
-    def parts_changed(self, screen):
+    @staticmethod
+    def same_except_measured_temperature(old, new):
+        if old is None or new is None or old.keys() != new.keys():
+            return False
+        for name, value in old.items():
+            other = new[name]
+            if value is other:
+                continue
+            if name in ('extruder', 'heater_bed') and isinstance(value, dict) and isinstance(other, dict):
+                if value.keys() == other.keys() and all(
+                        field == 'temperature' or other[field] == data for field, data in value.items()):
+                    continue
+            if value != other:
+                return False
+        return True
+
+    def parts_changed(self, screen, *, thermals=False):
         # Most UI ticks fall between Moonraker polls. Skip structural checks
         # until a producer publishes new data. Explicit navigation always checks.
         moon = self.moon
@@ -2163,7 +2356,9 @@ class App:
         return (lamp_changed or (self.memory_budget is None and
                                  getattr(screen, 'files_read_ahead', read_ahead) != read_ahead) or
                 getattr(screen, 'files_ready', self.files_thumbs.ready_revision) != self.files_thumbs.ready_revision or
-                last is None or last[0] is not self._state or last[1] != self.frame_pending or
+                last is None or (last[0] is not self._state and
+                                 not (thermals and self.same_except_measured_temperature(last[0], self._state))) or
+                last[1] != self.frame_pending or
                 last[2] != moon.files_ver or last[3] != moon.meta_ver or last[4] is not moon.net or
                 last[5] != moon.busy.get('filament') or last[6] != moon.busy.get('move') or
                 last[7] != moon.busy.get('dryer') or
@@ -2234,14 +2429,32 @@ class App:
                     logged[update] = now + 30
                     log.exception('live label %s.%s failed', self.current.key[1], update.__qualname__)
 
-    def prepare_snapshot(self, screen):
+    def prepare_snapshot(self, screen, *, rail=False):
         previous = self.current
         if self.memory_budget is not None and screen is previous:
             return  # The onscreen root has already published its visible state.
         try:
             self.use_view(screen)
-            self.refresh_parts()
+            drying = (rail and screen.key == BROWSE_VIEWS['filament']
+                      and (self.dry_started or self.dryer()['on']))
+            if rail and not drying and not self.moon.busy.get('filament') and not self.parts_changed(screen, thermals=True):
+                screen.last_parts = (self._state, *screen.last_parts[1:])
+            else:
+                self.refresh_parts()
             self.refresh_labels()
+        finally:
+            self.use_view(previous)
+
+    def prepare_rail_snapshot(self, screen):
+        self.prepare_snapshot(screen, rail=True)
+
+    def project_rail_labels(self, screen):
+        previous = self.current
+        try:
+            self.use_view(screen)
+            for update in screen.rail_labels:
+                update()
+            screen.last_parts = (self._state, *screen.last_parts[1:])
         finally:
             self.use_view(previous)
 
@@ -2589,8 +2802,9 @@ class App:
     def request_update(self):
         self.update_timer.ready()
 
-    def handle_wake(self):
-        events = self.ui_wake.drain()
+    def handle_wake(self, events=None):
+        if events is None:
+            events = self.ui_wake.drain()
         if self.memory_budget is not None:
             if MEMORY_CHANGED in events:
                 self.service_pressure(self.pressure_timer)
@@ -2955,18 +3169,23 @@ class App:
         except Exception:
             pass
 
+    def snapshot_widget_changing(self, widget):
+        if self.snapshots is not None:
+            self.snapshots.widget_changing(self.current, widget)
+        self.current.snapshot_revision += 1
+
     def setx(self, key, label, value):
         """set_text only when changed (keeps redraws partial)."""
         if self.cache.get(key) != value:
+            self.snapshot_widget_changing(label)
             label.set_text(value)
             self.cache[key] = value
-            self.current.snapshot_revision += 1
 
     def set_formatted(self, key, label, value, template):
         if self.cache.get(key) != value:
+            self.snapshot_widget_changing(label)
             label.set_text(template % value)
             self.cache[key] = value
-            self.current.snapshot_revision += 1
 
     def meta(self, path):
         return self.moon.meta(path) if path else {}
@@ -2986,6 +3205,9 @@ class App:
             icon(it, ic, (88 - IC_L) // 2, 9, IC_L, c)
             text(it, lab, 0, 9 + IC_L + 4, 'label', c, width=88, align='center')
             tap(it, (lambda k=k: self.nav(k, rail=True)), S2)
+            widget_event(it, lambda e, key=BROWSE_VIEWS[k]: self.note_rail_press(e, key), lv.EVENT_CODE.PRESSED)
+            for code in (lv.EVENT_CODE.PRESS_LOST, lv.EVENT_CODE.INDEV_RESET):
+                widget_event(it, self.lose_rail_press, code)
             buttons.append(it._pointer)
 
     def topbar(self, x0, title=None, left=None, full=False, status=None, offline=False, parent=None, overline=None, overline_color=TX3):
@@ -3037,6 +3259,7 @@ class App:
                 self.current.snapshot_revision += 1
         u()
         self.upd.append(u)
+        self.current.rail_labels.append(u)
         return status_refs
 
     def toggle_light(self):
@@ -3305,9 +3528,10 @@ class App:
         self.setx('home_status', label, status[0])
         if self.cache.get('home_status_color', OK) != status[1]:
             self.cache['home_status_color'] = status[1]
+            self.snapshot_widget_changing(dot)
             set_fill(dot, status[1])
+            self.snapshot_widget_changing(label)
             label.set_style_text_color(lv_color(status[1]), 0)
-            self.current.snapshot_revision += 1
 
     def sorted_files(self):
         files = self.moon.files
@@ -4097,7 +4321,7 @@ class App:
         progress = max(progress, value)
         self.load_progress = progress, fed_at
         self.setx('filament_phase', button.subtitle, line)
-        button.busy_progress(progress)
+        button.busy_progress(progress, self.snapshot_widget_changing)
 
     def filament_tile(self, parent, i, g, status, runout):
         loaded = g['ok']
@@ -4303,6 +4527,7 @@ class App:
                     self.setx(sk, stl, line)
                     stl.set_style_text_color(lv.color_hex(TX3 if state == 'Heater off' else TX2), 0)
             self.upd.append(live)
+            self.current.rail_labels.append(live)
 
         box(parent, 0, 163, w, HAIR, bg=S2)
         note = text(parent, 'Printing locks presets\n−/+ still work', 0, 268, 'caption', TX3,
@@ -4956,8 +5181,14 @@ class App:
             button(parent, 376 + G, 0, FW - 376 - G, ACT_H, 'Files', 'n', 'folder',
                    cb=lambda: (setattr(self, 'err_seen', self.print_seq), self.nav('files')))
 
+    def rail_slide_active(self):
+        return (self.snapshots is not None and getattr(self.snapshots, 'pipelined_active', False)
+                and self.snapshots.effect == 'slide')
+
     def run(self):
         display = self.display_pipeline
+        deferred_wakes = set()
+        was_sliding = False
         previous_fd = signal.set_wakeup_fd(self.ui_wake.write_fd, warn_on_full_buffer=False)
         self.kms_loop_running = True
         try:
@@ -4965,6 +5196,10 @@ class App:
             while not _stop_requested:
                 self.ui_priority.service()
                 if display is not None:
+                    if self.rail_slide_active():
+                        was_sliding = True
+                        if not self.pointer.reports.queue:
+                            display.service_rail_slide(self.pointer.fd, self.ui_wake.fd)
                     display.service()
                 if (snapshots := self.snapshots) is not None:
                     snapshots.advance()
@@ -4977,15 +5212,31 @@ class App:
                         except Exception:
                             log.exception('Deferred render failed')
                             snapshots.waiting = False
-                            self.rail_target = None
+                            self.cancel_rail_nav('deferred-error')
                             display.resume_flushes()
                             self.request_update()
                 if self._wake_pending:
                     self._wake_pending = False
                     self.show_bright_frame()
-                delay_ms = lv.timer_handler()
+                sliding = self.rail_slide_active()
+                if not sliding:
+                    if (moon_view := getattr(self, 'rail_moon_view', None)) is not None:
+                        self.rail_moon_view = None
+                        self.moon.set_view(moon_view)
+                    if deferred_wakes:
+                        self.handle_wake(bytes(deferred_wakes))
+                        deferred_wakes.clear()
+                    if getattr(self, 'rail_files_pending', False):
+                        self.rail_files_pending = False
+                        self.request_files_window(shown=self.view == BROWSE_VIEWS['files'])
+                    if was_sliding:
+                        self.request_update()
+                was_sliding = sliding
+                delay_ms = FRAME_MS if sliding else lv.timer_handler()
                 if _stop_requested:
                     break
+                if not sliding and self.rail_slide_active():
+                    continue  # The release callback handed presentation back from native code.
                 if self.pointer.error is not None:
                     raise self.pointer.error
                 if self.idle_input_ready:
@@ -5007,10 +5258,20 @@ class App:
                 if drm_fd in ready and drm_fd == display.drm_fd:
                     if display.present(ready=True):
                         self.ui_priority.extend()
+                        if self.rail_slide_active():
+                            display.service()
                 if self.pointer.fd in ready:
                     self.touch.read()
                 if self.ui_wake.fd in ready:
-                    self.handle_wake()
+                    if self.rail_slide_active():
+                        events = self.ui_wake.drain()
+                        deferred_wakes.update(events)
+                        if (MEMORY_CHANGED in events or not self.moon.state.get('online')
+                                or self.pstate() not in ('standby', 'complete')):
+                            self.snapshots.cancel()
+                    else:
+                        self.handle_wake()
+                self.service_rail_press()
         finally:
             self.kms_loop_running = False
             if self.memory_budget is not None:
