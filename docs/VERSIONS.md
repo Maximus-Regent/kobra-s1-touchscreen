@@ -76,7 +76,7 @@ host, and, where noted in the [changelog](../CHANGELOG.md), checked on the panel
 | L17.5 | r4 memory headroom and eight-vblank slides | `e840fe899570` |
 | L17.6 | Render-then-slide: project and render a stale destination within 25 ms, then slide | `b695bc8c4ef8` |
 | L17.7 | Dirty repair r2 and idle telemetry mirror damage (dirty repair superseded by r4) | `f3632343b88b` |
-| L17.8 | Dirty repair r3 with press-time preparation and idle telemetry (dirty repair superseded by r4) | `b0ed76158338` |
+| L17.8 | Dirty repair r3 with press-time preparation and idle telemetry (dirty repair superseded by r4) | `b0ed7615833e` |
 | L17.9 | Dirty repair r4 with native rail pacing, on L17.6, plus idle telemetry | `1a5977370df1` |
 | L17.9-ART | ART-r4.1: hero pack `63aed96f15af…`, ACE pack `ce53f18d015a…`, r4.2 status faces, rebaked boot frames | `b5151d32ee26` |
 | **L17.9-REL** | **Growth deadline fix, then ART-r4.1 (release candidate)** | **`c8b339d03104`** |
