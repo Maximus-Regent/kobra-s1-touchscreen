@@ -325,6 +325,7 @@ class Scanout:
         self._painting_transition = False
         self._mirror_dirty = False
         self._mirror_at = None
+        self._mirror_damage = [FULL_FRAME]
         try:
             self._fb0 = ffi.from_buffer('uint8_t[]', framebuffer)
             shadow = pixel_buffer(len(framebuffer))
@@ -822,16 +823,23 @@ class Scanout:
         self._writable = None
 
     def _record_damage(self, page, damage, shadow_current=True):
+        self._accumulate_damage(self._mirror_damage, damage)
         for other, stale in self._stale.items():
             if other is page:
                 self._stale[other] = [] if shadow_current else [FULL_FRAME]
-            elif stale != [FULL_FRAME]:
-                for rectangle in damage:
-                    if rectangle == FULL_FRAME or len(stale) >= MAX_STALE_RECTS:
-                        self._stale[other] = [FULL_FRAME]
-                        break
-                    if rectangle not in stale:
-                        stale.append(rectangle)
+            else:
+                self._accumulate_damage(stale, damage)
+
+    @staticmethod
+    def _accumulate_damage(stale, damage):
+        if stale == [FULL_FRAME]:
+            return
+        for rectangle in damage:
+            if rectangle == FULL_FRAME or len(stale) >= MAX_STALE_RECTS:
+                stale[:] = [FULL_FRAME]
+                return
+            if rectangle not in stale:
+                stale.append(rectangle)
 
     def _mirror_front(self):
         self._mirror_at = None
@@ -839,8 +847,12 @@ class Scanout:
             return
         # The first confirmed completion is the earliest safe point to replace
         # the boot frame. The front may be an external frame absent from shadow.
-        source = self._pixels if self._stale.get(self._front) == [] and not self._damage else self._front.pixels
-        self._ffi.memmove(self._fb0, source, SIZE)
+        if self._stale.get(self._front) == [] and not self._damage:
+            for rectangle in self._mirror_damage:
+                self._copy(self._fb0, *rectangle)
+        else:
+            self._ffi.memmove(self._fb0, self._front.pixels, SIZE)
+        self._mirror_damage.clear()
         self._mirror_dirty = False
 
     def _copy(self, page, offset, width, height):
