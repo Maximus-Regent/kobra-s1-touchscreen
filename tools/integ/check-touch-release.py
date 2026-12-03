@@ -48,6 +48,7 @@ def start(obj):
     app.contact = ui.Contact(45, 42, 10_000, None)
     obj.send_event(lv.EVENT_CODE.PRESSED, None)
     assert obj._pointer in ui.PRESSED_FILLS
+    ui.MOTION.painted(None)
 
 
 def move(x, y):

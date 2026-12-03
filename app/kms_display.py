@@ -349,6 +349,7 @@ class Scanout:
             self.close(restore=False)
             raise
         self.last_scanout_at = 0.0
+        self.completed_flips = 0
 
     def _allocate_page(self):
         fb_id, handle, pitch, mapping = self._device.create_buffer()
@@ -375,6 +376,11 @@ class Scanout:
     @property
     def busy(self):
         return self._pending is not None or self._transition is not None
+
+    @property
+    def submitted_flips(self):
+        """Completion ordinal of the newest normal frame offered to KMS."""
+        return self.completed_flips + (self._pending is not None) + (self._prepared is not None)
 
     def allocate_snapshot(self):
         """Allocate one cacheable, directly scannable XRGB8888 snapshot."""
@@ -813,6 +819,7 @@ class Scanout:
                 transition.trace.stop()
             self._end_transition(True)
         self.last_scanout_at = time.monotonic()  # A real DRM completion was consumed.
+        self.completed_flips += 1
 
     def _queue(self, page):
         self._device.queue(page.fb_id)

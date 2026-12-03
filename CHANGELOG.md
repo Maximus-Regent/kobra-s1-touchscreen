@@ -15,6 +15,10 @@ Every PR updates the `Unreleased` section.
 - Fit UI icons at their native canvas sizes with consistent stroke weights. Give the Files empty state,
   offline card and inline matching checks native bitmaps, center the Start slot controls and bake sharper spool edges.
 
+- Present press feedback before dispatching a buffered release, including on the ACE bays, modal backdrops
+  and jog hints. Show hold progress in the first pressed frame and dispatch rail navigation as soon as LVGL
+  finishes the tap.
+
 - Ship the pinned ARM `fx_snapshot.so` (`b0cab191175b…`) in the app, with its LVGL source and build script.
   Stock LVGL lacks `lv_snapshot_take_to_draw_buf`, so without it the app fell back to normal rail navigation,
   with no slides or fades. Panel runs had staged the library separately. The deploy packager now requires

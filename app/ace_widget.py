@@ -162,7 +162,8 @@ class AceWidget:
     on_present receives half-open bounds in ACE-local coordinates.
     """
 
-    def __init__(self, parent, x, y, pack_dir, on_select=None, *, widget_event, delete_widgets, on_present=None):
+    def __init__(self, parent, x, y, pack_dir, on_select=None, *, widget_event, delete_widgets, on_present=None,
+                 bind_target=None):
         self.x, self.y = x, y
         self.delete_widgets = delete_widgets
         self._pack_dir = str(pack_dir)
@@ -190,7 +191,10 @@ class AceWidget:
                 target.remove_flag(lv.OBJ_FLAG.SCROLLABLE | lv.OBJ_FLAG.PRESS_LOCK)
                 target.set_pos(x0, y0)
                 target.set_size(x1 - x0, y1 - y0)
-                widget_event(target, lambda _, slot=slot: self._select(slot), lv.EVENT_CODE.CLICKED)
+                if bind_target is None:
+                    widget_event(target, lambda _, slot=slot: self._select(slot), lv.EVENT_CODE.CLICKED)
+                else:
+                    bind_target(target, lambda slot=slot: self._select(slot))
                 self._targets.append(target)
         self.set_interactive(True)
 
