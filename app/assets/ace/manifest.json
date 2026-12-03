@@ -22,149 +22,149 @@
    "file": "spool/s1.a8.z",
    "x": 36,
    "y": 39,
-   "w": 88,
+   "w": 90,
    "h": 135,
-   "bytes": 6278
+   "bytes": 5621
   },
   "2": {
    "file": "spool/s2.a8.z",
    "x": 40,
    "y": 39,
-   "w": 146,
+   "w": 147,
    "h": 135,
-   "bytes": 6523
+   "bytes": 5727
   },
   "3": {
    "file": "spool/s3.a8.z",
-   "x": 183,
-   "y": 39,
+   "x": 182,
+   "y": 38,
    "w": 146,
-   "h": 135,
-   "bytes": 6458
+   "h": 136,
+   "bytes": 5728
   },
   "4": {
    "file": "spool/s4.a8.z",
-   "x": 244,
+   "x": 242,
    "y": 39,
-   "w": 88,
+   "w": 90,
    "h": 135,
-   "bytes": 6300
+   "bytes": 5569
   }
  },
  "empty_patches": {
   "1": {
    "file": "spool/e1.argb.z",
-   "x": 25,
-   "y": 42,
-   "w": 282,
-   "h": 132,
-   "bytes": 13379
+   "x": 33,
+   "y": 57,
+   "w": 309,
+   "h": 117,
+   "bytes": 9977
   },
   "2": {
    "file": "spool/e2.argb.z",
-   "x": 57,
-   "y": 58,
-   "w": 190,
-   "h": 116,
-   "bytes": 11972
+   "x": 96,
+   "y": 60,
+   "w": 123,
+   "h": 113,
+   "bytes": 7175
   },
   "3": {
    "file": "spool/e3.argb.z",
-   "x": 60,
+   "x": 153,
    "y": 57,
-   "w": 251,
+   "w": 119,
    "h": 117,
-   "bytes": 12165
+   "bytes": 7471
   },
   "4": {
    "file": "spool/e4.argb.z",
-   "x": 133,
-   "y": 42,
-   "w": 210,
-   "h": 133,
-   "bytes": 12560
+   "x": 159,
+   "y": 60,
+   "w": 184,
+   "h": 114,
+   "bytes": 9866
   },
   "12": {
    "file": "spool/e12.argb.z",
-   "x": 25,
-   "y": 42,
-   "w": 282,
-   "h": 133,
-   "bytes": 20425
+   "x": 32,
+   "y": 57,
+   "w": 310,
+   "h": 118,
+   "bytes": 14853
   },
   "23": {
    "file": "spool/e23.argb.z",
-   "x": 37,
-   "y": 52,
-   "w": 278,
-   "h": 122,
-   "bytes": 20597
+   "x": 59,
+   "y": 60,
+   "w": 234,
+   "h": 114,
+   "bytes": 13728
   },
   "34": {
    "file": "spool/e34.argb.z",
-   "x": 60,
-   "y": 42,
-   "w": 283,
-   "h": 133,
-   "bytes": 20345
+   "x": 94,
+   "y": 60,
+   "w": 249,
+   "h": 115,
+   "bytes": 16370
   },
   "123": {
    "file": "spool/e123.argb.z",
-   "x": 25,
-   "y": 42,
-   "w": 290,
-   "h": 133,
-   "bytes": 26847
+   "x": 32,
+   "y": 57,
+   "w": 310,
+   "h": 118,
+   "bytes": 20030
   },
   "234": {
    "file": "spool/e234.argb.z",
-   "x": 35,
-   "y": 42,
-   "w": 308,
-   "h": 133,
-   "bytes": 26794
+   "x": 58,
+   "y": 60,
+   "w": 285,
+   "h": 115,
+   "bytes": 21071
   },
   "1234": {
    "file": "spool/e1234.argb.z",
-   "x": 25,
-   "y": 42,
-   "w": 318,
-   "h": 133,
-   "bytes": 32057
+   "x": 32,
+   "y": 57,
+   "w": 310,
+   "h": 118,
+   "bytes": 26242
   }
  },
  "leds": {
   "1": {
    "file": "led/l1.a8.z",
-   "x": 62,
-   "y": 155,
-   "w": 48,
-   "h": 48,
-   "bytes": 1069
+   "x": 49,
+   "y": 146,
+   "w": 69,
+   "h": 66,
+   "bytes": 2061
   },
   "2": {
    "file": "led/l2.a8.z",
-   "x": 116,
-   "y": 155,
-   "w": 52,
-   "h": 48,
-   "bytes": 1107
+   "x": 106,
+   "y": 146,
+   "w": 77,
+   "h": 66,
+   "bytes": 2088
   },
   "3": {
    "file": "led/l3.a8.z",
-   "x": 199,
-   "y": 155,
-   "w": 53,
-   "h": 48,
-   "bytes": 1112
+   "x": 185,
+   "y": 146,
+   "w": 76,
+   "h": 66,
+   "bytes": 2146
   },
   "4": {
    "file": "led/l4.a8.z",
-   "x": 258,
-   "y": 154,
-   "w": 48,
-   "h": 49,
-   "bytes": 1079
+   "x": 249,
+   "y": 146,
+   "w": 70,
+   "h": 66,
+   "bytes": 2097
   }
  },
  "bays": {
@@ -201,45 +201,114 @@
   "highlight_peak": 216.0,
   "led_strength": 80.0,
   "bloom": 1.5,
-  "halo": 0.4,
-  "halo_sigma": 7.0,
+  "halo": 0.7,
+  "halo_sigma": 10.0,
   "world_rot": 95.0,
   "lid_kick": 0.2,
   "lid_t": 0.45,
   "lid_haze": 0.02,
   "side_px": 22,
-  "fil_streak": 0.2,
-  "streak_mm": 3.0,
+  "lip": 0.85,
+  "lip_px": 2,
+  "fil_band": 0.08,
+  "band_mm": 2.0,
+  "fil_rough": 0.28,
+  "fil_aniso": 0.9,
+  "fil_coat": 0.12,
+  "flange": "#141518",
+  "flange_rough": 0.55,
+  "flange_bevel_mm": 0.8,
+  "fil_lead": 1,
+  "smooth_wind": 0,
+  "wind_depth_mm": 0.15,
+  "flange_key_only": 1,
+  "studio": {
+   "view": "AgX",
+   "look": "None",
+   "exposure": 0.0,
+   "rim_scale": 0.8,
+   "top_scale": 1.0,
+   "strip": 0.0,
+   "world": 0.3,
+   "glass_ior": 1.3,
+   "glass_rough": 0.03,
+   "door_t": 0.34,
+   "screen_strength": 1.6,
+   "screen_f0_level": 0.19,
+   "screen_rough": 0.4,
+   "chamber_k": [
+    1.0,
+    0.9,
+    0.78
+   ],
+   "chamber_led": 20.0,
+   "chamber_fill": 14.0,
+   "chamber_fill_low": 6.0,
+   "key": {
+    "loc": [
+     -2.5,
+     -2.9,
+     2.7
+    ],
+    "size": [
+     3.0,
+     2.0
+    ],
+    "w": 300.0,
+    "color": [
+     1.0,
+     0.98,
+     0.95
+    ]
+   },
+   "fill": {
+    "loc": [
+     2.9,
+     -2.1,
+     1.3
+    ],
+    "size": [
+     2.6,
+     2.6
+    ],
+    "w": 40.0,
+    "color": [
+     0.95,
+     0.97,
+     1.0
+    ]
+   }
+  },
   "times_s": {
-   "base": 11.7,
-   "ref": 6.6,
-   "s1": 6.6,
-   "s2": 6.5,
-   "s3": 6.7,
-   "s4": 6.7,
-   "e1": 6.5,
-   "e2": 6.5,
-   "e3": 6.5,
-   "e4": 6.5,
-   "e12": 6.5,
-   "e23": 6.4,
-   "e34": 6.5,
-   "e123": 6.6,
-   "e234": 6.5,
-   "e1234": 6.4,
-   "l1": 6.6,
-   "l2": 6.6,
-   "l3": 6.6,
-   "l4": 6.5
+   "base": 20.9,
+   "ref": 8.3,
+   "s1": 10.2,
+   "s2": 10.6,
+   "s3": 9.4,
+   "s4": 8.7,
+   "e1": 13.6,
+   "e2": 11.3,
+   "e3": 16.4,
+   "e4": 8.7,
+   "e12": 8.7,
+   "e23": 9.2,
+   "e34": 9.1,
+   "e123": 8.8,
+   "e234": 14.5,
+   "e1234": 10.9,
+   "l1": 15.7,
+   "l2": 9.5,
+   "l3": 9.0,
+   "l4": 8.8
   }
  },
  "dither6": {
   "method": "bayer4x4, frame-anchored",
   "encode": "(q<<2)|(q>>4)",
   "layers": "bases + NORMAL patch RGB (masks / LEDs / alpha linear)",
-  "zlib_growth_pct": -45.6
+  "zlib_growth_pct": -46.4
  },
- "base_bytes": 63269,
+ "base_bytes": 53972,
  "mask_format": "a8-zlib",
  "patch_format": "argb8888-zlib",
  "formats": {
@@ -247,6 +316,6 @@
   "a8-zlib": "zlib(level 9) of the cropped 8-bit mask (w*h bytes); the runtime expands it into the alpha of an ARGB8888 buffer pre-filled with 0xFF, recolour = the colour, recolor_opa 255, ADDITIVE",
   "argb8888-zlib": "zlib(level 9) of the cropped patch as ARGB8888 (B,G,R,A, straight alpha, RGB = 0 where A = 0), blend NORMAL, drawn before the masks"
  },
- "pack_id": "06b5baa9d74382a5eba302977bc0faa6d7f792b6da7272aa9d752326583d33bd",
+ "pack_id": "ce53f18d015ae8dd2257b34299b8ed52acaef4f1d40cb91fb1d9ee366e610b61",
  "packed_from": "../ace_master"
 }

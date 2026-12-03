@@ -78,6 +78,28 @@ and no banding. A bake-time 6-bit ordered dither matches the panel glass.
   empty-bay patches for every run of adjacent empty slots, and per-slot tray-LED glows (`app/assets/ace/`).
 - **Boot frames.** The same turntable baked into panel-native boot frames by `native/boot_player/build_frames.py`.
 
-A re-render with softer studio lighting (`model3d/blender/kobra/studio.py`) is in progress. It keeps the printer's
-own touchscreen legible in the render. Swapping in new stills is a file replacement in `docs/media/renders/`
-(see [media/README.md](media/README.md)). New runtime packs also need a matching boot-asset rebake.
+### Hero r4.1 and live status faces
+
+The runtime packs are the r4.1 printer pack (`63aed96f…`) and the v5 ACE pack (`ce53f18d…`). The printer was
+re-rendered with softer studio lighting and a low-reflectance cover on the door and the display, so the printer's
+own screen stays legible. The chamber lamp in the model follows the printer's real light. The strand renders with a
+minimal-alpha patch, so every filament colour, including black and white, stays visible against the empty tube.
+
+![Home hero before and after r4.1](media/renders/home-r41-before-after.jpg)
+
+The base frames render the display off. On the 36 frames where it faces the camera, the pack carries a per-frame
+gain and uv layer, and `libhero_display.so` composites a 200×120 status face onto it: Ready, Printing, Paused,
+Heating, Error, Runout or Offline. When the screen faces away, Home shows a compact status in the top bar instead.
+During a print only the display tile is re-composited. The angle, lamp pose and base frames stay fixed.
+
+![Status faces on the hero's screen](media/renders/status-faces-r41-states.jpg)
+
+The r4.2 faces widen the progress ring to 14 px with round caps, put it on a darker track, and give Heating its own
+`HEAT` hue so it no longer reads like Printing. Printing keeps the filament accent. The other faces are unchanged.
+
+![Printing and Heating faces, r4.1 and r4.2](media/renders/status-faces-r42-progress.png)
+
+The boot frames in `app/boot-assets/` are rebaked from the same pack, so the boot-to-Home handoff still matches pixel
+for pixel. The stills in the table above predate r4.1. Swapping in new stills is a file replacement in
+`docs/media/renders/` (see [media/README.md](media/README.md)). New runtime packs also need a matching boot-asset
+rebake.

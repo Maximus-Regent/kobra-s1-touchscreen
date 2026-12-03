@@ -106,7 +106,7 @@ input path, PrintMode, memory policy, thumbnails and the boot player.
 | SoC | Rockchip RV1106: one Cortex-A7 core with NEON, ~218 MB RAM, no GPU |
 | Panel | 800×480, mounted rotated 180°, capacitive touch on `/dev/input/event0` |
 | Base | [Rinkhals](https://github.com/rinkhals-community/Rinkhals) `20261123_01_test`, Klipper (`gklib`), [Moonraker](https://github.com/Arksine/moonraker) |
-| UI | Python 3.11 and the Rinkhals [LVGL 9](https://github.com/lvgl/lvgl) binding, plus four small native helpers in C |
+| UI | Python 3.11 and the Rinkhals [LVGL 9](https://github.com/lvgl/lvgl) binding, plus five small native helpers in C |
 | 3D | Blender 5.3 Cycles, procedural scene built from code ([model3d/](model3d/)) |
 
 ## Repository layout
@@ -114,7 +114,7 @@ input path, PrintMode, memory policy, thumbnails and the boot player.
 | Path | Contents |
 |---|---|
 | [`app/`](app/) | The deployable Rinkhals app (`90-kobra-ui`): Python sources, supervisor, fonts, render packs, ARM binaries |
-| [`native/`](native/) | C sources and build scripts for `ui_transition.so`, `snapshot_repair.so`, `hero_tint_worker` and `boot-player` |
+| [`native/`](native/) | C sources and build scripts for `ui_transition.so`, `snapshot_repair.so`, `libhero_display.so`, `hero_tint_worker` and `boot-player` |
 | [`deploy/`](deploy/) | Packaging, atomic deploy and rollback tooling (release candidate) |
 | [`tools/`](tools/) | Fake-Moonraker test harness, touch injector, icon pipeline, asset packers |
 | [`model3d/`](model3d/) | Procedural Blender scene and render scripts for the hero and ACE assets |
@@ -168,8 +168,8 @@ Open before 1.0. The full list is in [docs/RUNBOOK.md#open-items](docs/RUNBOOK.m
   measured precursor builds.
 - A supervised real print: start, pause, resume, stop and complete with the stock UI paused.
 - The physical boot-to-Home handoff timing and a one-hour soak on the panel.
-- A hero re-render with softer studio lighting and a legible on-device screen is in progress. The
-  [media layout](docs/media/README.md) makes it a drop-in swap.
+- The README stills and turntable still show the earlier render. The app's hero pack already uses the r4.1 studio
+  lighting with a live on-device screen. The [media layout](docs/media/README.md) makes the stills a drop-in swap.
 
 ## Credits
 

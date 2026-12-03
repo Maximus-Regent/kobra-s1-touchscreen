@@ -1529,6 +1529,7 @@ class App:
         if home:
             startup_event('home rendered')
             self.disp.remove_event_cb_with_user_data(self.startup_frame, None)
+            self.request_update()
 
     def create_display_pipeline(self):
         try:
@@ -2354,7 +2355,8 @@ class App:
         read_ahead = self.files_thumbs.allow_read_ahead
         hero = getattr(screen, 'hero3d', None)
         lamp_changed = hero is not None and not hero.boot_frozen and hero.variant != bool(moon.light)
-        return (lamp_changed or (self.memory_budget is None and
+        face_pending = hero is not None and self.first_frame_rendered and hero.display_status is None
+        return (lamp_changed or face_pending or (self.memory_budget is None and
                                  getattr(screen, 'files_read_ahead', read_ahead) != read_ahead) or
                 getattr(screen, 'files_ready', self.files_thumbs.ready_revision) != self.files_thumbs.ready_revision or
                 last is None or (last[0] is not self._state and
@@ -3375,7 +3377,7 @@ class App:
         return 'Slot %d isn\'t %s' % (r['g'] + 1, r['want'])
 
     # ---------------------------------------------------------------- screens: browse
-    def mount_home_hero(self, view):
+    def mount_home_hero(self, view, face_status):
         from hero3d import Hero3D, loaded_filament_color
         from rich_tints import RichTints
 
@@ -3403,8 +3405,13 @@ class App:
         view.wake_deadline = hero.wake_deadline
         view.snapshot_busy = lambda: hero.boot_frozen or hero.phase != 'idle' or hero.timer is not None
         view.snapshot_key = lambda: (hero.frame, bool(self.moon.light), colour(),
-                                     hero.ok and hero.image is not None)
-        view.parts.append(lambda: hero.update(colour(), allow_intro=False))
+                                     hero.ok and hero.image is not None, face_status())
+
+        def retain_hero():
+            changed = hero.update(colour(), allow_intro=False)
+            return (self.first_frame_rendered and hero.set_display_status(face_status())) or changed
+
+        view.parts.append(retain_hero)
         next_tint = 0.0
 
         def update_hero():
@@ -3420,6 +3427,7 @@ class App:
             hero.update(color, allow_intro=safe)
 
         view.upd.append(update_hero)
+        return hero
 
     def mount_static_hero(self, view):
         try:
@@ -3435,9 +3443,34 @@ class App:
         return None
 
     def scr_home(self):
-        self.mount_home_hero(self.current)
+        from hero_display import printer_face_status
+
+        def face_status():
+            state = self.st()
+            face = printer_face_status(state, target=self.heater('extruder')[1], runout=paused_runout(state)[0])
+            if face[0] in ('printing', 'heating'):
+                return (*face[:3], accent(self._feed_color()))
+            return face
+
+        view = self.current
+        hero = self.mount_home_hero(view, face_status)
         self.rail()
         dot, label = self.topbar(X0, 'Kobra S1', status=('Ready', OK))
+
+        def display_visibility(visible):
+            # The callback can run during a retained snapshot projection.
+            # Always invalidate the label on the View that owns it.
+            loading = (self.moon.busy.get('filament') or '').startswith('Loading')
+            hide = (hero is not None and hero.boot_frozen) or (visible and self.frame_pending != 'start' and not loading)
+            if label.has_flag(lv.OBJ_FLAG.HIDDEN) == hide:
+                return
+            if self.snapshots is not None:
+                self.snapshots.widget_changing(view, label)
+            view.snapshot_revision += 1
+            files_hidden(label, hide)
+
+        if hero is not None:
+            hero.on_display_visibility = display_visibility
         rx, rw = STATUS_X, STATUS_W
         by = BODY_Y + 160 + G
         card = Region(self.scr, rx, BODY_Y, rw, 160)
@@ -3490,7 +3523,8 @@ class App:
         def refresh():
             ps = self.pstate()
             printing, starting = ps in ACTIVE, self.frame_pending == 'start'
-            self.home_status(dot, label, ps, starting)
+            self.home_status(dot, label, ps, starting, face_status())
+            display_visibility(hero is not None and hero.shows_display_status)
             recent = self.moon.files
             hist = next((j for j in self.moon.history if j.get('exists', True)), None)
             last = hist['filename'] if hist else (recent[0]['path'] if recent else None)
@@ -3516,21 +3550,21 @@ class App:
         self.current.parts.append(refresh)
         self.upd.append(live)
 
-    def home_status(self, dot, label, ps, starting):
+    def home_status(self, dot, label, ps, starting, face):
+        from hero_display import display_status_text
+
         if not self.st().get('online'):
             status = 'Connecting…', TX3
         elif starting:
             status = 'Starting…', TX
         elif (self.moon.busy.get('filament') or '').startswith('Loading'):
             status = 'Loading filament…', TX
-        elif ps == 'printing':
-            status = 'Printing', accent(self._feed_color())
-        elif ps == 'cancelled' and self.done_seen == self.print_seq:
-            status = 'Ready', OK
-        elif ps == 'error' and self.err_seen == self.print_seq:
-            status = 'Ready', OK
         else:
-            status = HOME_STATUS.get(ps, ('Ready', OK))
+            kind, _, _, color = face
+            default = HOME_STATUS.get(ps, ('Ready', OK))[1]
+            color = {'runout': WARN, 'heating': color, 'printing': color,
+                     'error': BAD, 'offline': TX3}.get(kind, default)
+            status = display_status_text(face, compact=True), color
         self.setx('home_status', label, status[0])
         if self.cache.get('home_status_color', OK) != status[1]:
             self.cache['home_status_color'] = status[1]

@@ -9,6 +9,9 @@ drop-in replacement with no Markdown edits.
 | `renders/turntable.webp` | README | `device/kobra_printer_master/light_on/f000–f071.png`, 12 fps loop | animated WebP, ≤ 2 MB |
 | `renders/ace.png` | README, DESIGN | `composite.py` preview of the ACE with real slot colours | PNG |
 | `renders/{front_right,front_left,rear_right,front_right_light_off,front_right_red}.png` | DESIGN | `render_stills.py` 2× stills | PNG, ≤ 500 KB each |
+| `renders/home-r41-before-after.jpg` | DESIGN | Home hero pack `c52b0a1b…` against r4.1 `63aed96f…` with the r5 Home on the display layer, f000 and f036, lamp on and off | JPEG, ≤ 500 KB |
+| `renders/status-faces-r41-states.jpg` | DESIGN | The seven status faces on the hero's screen at f000, f012 and f066, lamp on and off, at 1:1 and 3× (r4.1 faces) | JPEG, 1600 px wide, ≤ 500 KB |
+| `renders/status-faces-r42-progress.png` | DESIGN | Printing and Heating faces, r4.1 against r4.2 | PNG, 1:1, ≤ 500 KB |
 | `screens/*.png` | README, DESIGN | 800×480 panel or host captures of the app | PNG |
 
 ## Swapping in a new render

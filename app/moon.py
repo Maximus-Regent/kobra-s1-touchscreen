@@ -28,12 +28,12 @@ CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cache')
 # duration while active even when browsing, so Done can report the final job.
 # Keep the loaded filament colour current for the retained Home hero on any view.
 HOME_FILAMENT_FIELDS = ['filament', 'gate', 'gate_status', 'gate_color']
-COMMON_FIELDS = {'print_stats': ['state', 'filename'], 'webhooks': ['state', 'state_message'],
+PAUSE_STATS = ['state', 'filename', 'message']
+COMMON_FIELDS = {'print_stats': PAUSE_STATS, 'webhooks': ['state', 'state_message'],
                  'mmu': HOME_FILAMENT_FIELDS}
 TEMPERATURES = {'extruder': ['temperature'], 'heater_bed': ['temperature']}
 SLOTS = HOME_FILAMENT_FIELDS + ['gate_material', 'num_gates']
-FILE_SLOTS = SLOTS + ['ttg_map']
-PAUSE_STATS = ['state', 'filename', 'message']
+FILE_SLOTS = SLOTS + ['ttg_map', 'reason_for_pause']
 VIEW_FIELDS = {
     # Keep the retained Home spool strip and Files plan populated even while
     # another rail tab is visible. A subscription reply replaces the state
@@ -41,7 +41,7 @@ VIEW_FIELDS = {
     'home': {'mmu': FILE_SLOTS},
     'files': {'mmu': FILE_SLOTS},
     'start': {'mmu': FILE_SLOTS},
-    'filament': {'print_stats': PAUSE_STATS, 'mmu': FILE_SLOTS + ['reason_for_pause'],
+    'filament': {'print_stats': PAUSE_STATS, 'mmu': FILE_SLOTS,
                  'mmu_machine': ['unit_0'], 'extruder': ['temperature', 'target']},
     'settings': {'mmu': FILE_SLOTS},
     'controls': {'mmu': FILE_SLOTS},
