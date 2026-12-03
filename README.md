@@ -159,23 +159,74 @@ input path, PrintMode, memory policy, thumbnails and the boot player.
 
 Render packs and raw boot frames (~55 MB) are stored with **Git LFS**. Run `git lfs install` before cloning.
 
-## Install and rollback
+## Quick start
+
+Allow **10–15 minutes** with Wi-Fi, Rinkhals and the computer tools in place. The times below are estimates. For first-time Rinkhals
+setup, Windows/macOS/Linux requirements, updates and recovery, see the [full install guide](docs/INSTALL.md).
 
 > [!IMPORTANT]
-> Deploy only while the printer is idle and the ACE and MMU are inactive. The deploy tooling is a **release
-> candidate**. Read [docs/DEPLOY.md](docs/DEPLOY.md) first.
+> Install only while the printer is idle, the queue is empty, the heaters are off and cool, and the ACE and
+> MMU are inactive. Hold new print submissions. Kobra screen and its deploy tooling are a **release candidate**.
 
-```sh
-git lfs install && git clone '<this-repo>' && cd kobra-s1-touchscreen
-bash scripts/verify.sh                              # manifest + syntax check on the host
-sh deploy/build-package.sh app --host-path /path/to/lvgl-binding --output-dir dist   # Python 3.11, see docs/DEPLOY.md
-# copy the tar, its .sha256 and the printer-side deploy tools to /useremain/tmp/kobra-deploy/, then on the printer:
-sh deploy.sh 'kobra-ui-<stamp>.tar'                 # background trial: verified backup → atomic swap → health check
-sh rollback.sh                                      # restore the previous verified build
-```
+1. **Check your setup (1 min).** Use a Kobra S1 Combo with stock firmware **2.7.2.7** and Rinkhals
+   **`20261123_01_test`**. On Windows, enter the Ubuntu shell from PowerShell with
+   `wsl -d Ubuntu-24.04 --cd ~`. Follow the [prerequisites](docs/INSTALL.md#1-prepare-the-printer-and-computer)
+   if you need Rinkhals or the computer tools.
+2. **Connect to the printer (2 min).** Replace `<printer-ip>` with the address from the printer's Wi-Fi
+   settings. Keep the same terminal for the rest of setup. You should see the firmware and Rinkhals versions
+   above, Python 3.11, and at least 150 MiB available on `/useremain`. See the
+   [SSH access instructions](docs/INSTALL.md#2-check-ssh-access-about-2-minutes) for the password source.
 
-To return to the stock screen for one boot, long-press **Settings → Stock screen**. To keep the stock screen,
-disable *Kobra screen* in the Rinkhals Apps manager. See [docs/RUNBOOK.md](docs/RUNBOOK.md).
+   ```sh
+   P='root@<printer-ip>'
+   ssh -o ConnectTimeout=5 "$P" \
+     'cat /useremain/dev/version /useremain/rinkhals/.current/.version; python -V; df -k /useremain'
+   ```
+
+3. **Download the touchscreen (2 min).** This installs the current `main` branch. If the repository is private,
+   [set up GitHub access](docs/INSTALL.md#if-the-repository-is-private) first. You should get a checkout
+   with the LFS assets.
+
+   ```sh
+   git lfs install &&
+   GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch main https://github.com/Maximus-Regent/kobra-s1-touchscreen.git &&
+   cd kobra-s1-touchscreen &&
+   git lfs pull --include='app/**,docs/media/**' --exclude=''
+   ```
+
+4. **Check and pack the download (1 min).** Expect the checks to pass and the tar file to appear in your
+   checkout. Use GNU tar as `gtar` on macOS and `tar` on Linux or WSL.
+
+   ```sh
+   git rev-parse HEAD &&
+   bash scripts/verify.sh &&
+   "$(command -v gtar || command -v tar)" --owner=0 --group=0 -cf kobra-ui-first-install.tar -C app .
+   ```
+
+5. **Copy and enable Kobra screen (3 min).** Run the two blocks in
+   [Copy and enable the app](docs/INSTALL.md#4-copy-and-enable-the-app-about-3-minutes). You should see
+   **Kobra screen is enabled for the next boot.** If Kobra screen is already present, use the
+   [update procedure](docs/INSTALL.md#updating).
+6. **Restart and check Home (up to 4 min).** Run the guarded reboot below. It checks the idle and ACE
+   state again. Expect the custom startup art followed by Home with live temperatures. Tap **Settings** and **Home** to confirm touch, then check the log
+   for `home rendered` and `touch grabbed pid=…`. See the
+   [first-boot walkthrough](docs/INSTALL.md#5-restart-and-verify-budget-up-to-4-minutes).
+
+   ```sh
+   ssh "$P" 'cd /useremain/home/rinkhals/apps/90-kobra-ui &&
+     sync && python -I -B reboot_guard.py panel-check && reboot'
+   ```
+
+   After the printer comes back online, check the app log.
+
+   ```sh
+   ssh "$P" 'tail -60 /tmp/kobra-ui.log'
+   ```
+
+7. **Know how to get back (1 min to review).** While idle, hold **Settings → Stock screen** for one stock boot.
+   To keep the Anycubic display, disable Kobra screen over SSH and reboot while idle.
+   The [recovery instructions](docs/INSTALL.md#return-to-the-stock-screen) also cover a blank screen,
+   loss of SSH, and rolling back an app update.
 
 ## Safety
 

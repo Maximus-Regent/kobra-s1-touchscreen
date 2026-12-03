@@ -5,9 +5,9 @@
 > a fake printer root (`deploy/tests/dry-run.py`). Always deploy with the printer idle, and keep the verified backup
 > until the new build has been through a cold boot and a print.
 
-The app installs as the Rinkhals app `90-kobra-ui` at `/useremain/home/rinkhals/apps/90-kobra-ui/`. The Rinkhals
-app manager starts it at boot when it's enabled. See the [owner guide](../deploy/README.md) for the quick
-deploy, cold-boot check, and emergency recovery steps.
+This procedure updates an **enabled, running** Rinkhals app at `/useremain/home/rinkhals/apps/90-kobra-ui/`.
+The first install uses [Install Kobra screen](INSTALL.md). See the [owner guide](../deploy/README.md) for
+the concise update, cold-boot check and emergency recovery commands.
 
 ## Prerequisites
 
