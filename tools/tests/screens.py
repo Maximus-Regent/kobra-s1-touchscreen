@@ -244,6 +244,7 @@ class Renderer:
                                  'detail': f'Home title is at y={title.get_y()}, expected y=16'})
         self.cases[name] = {'findings': findings, **metrics}
         print(f'{name}: {len(findings)} findings', flush=True)
+        return image
 
     def matrix(self):
         app, moon = self.app, self.app.moon
@@ -334,7 +335,13 @@ class Renderer:
         self.state(printer_state('paused'))
         self.shot('print-paused', 'print')
         self.state(printer_state('paused', runout=True))
-        self.shot('print-runout', 'print')
+        runout = self.shot('print-runout', 'print')
+        app.resume_warning = (1, True)
+        app.render()
+        guarded = self.shot('print-runout-with-thumbnail', 'print', labels=('Slot 2 still empty',))
+        right_column = (528, 216, 784, 332)
+        if runout.crop(right_column).tobytes() != guarded.crop(right_column).tobytes():
+            raise RuntimeError('The runout resume warning shifted the filament or progress readout')
         self.state(printer_state('complete'))
         self.shot('print-done', 'done')
 

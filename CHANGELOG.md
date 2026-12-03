@@ -25,8 +25,9 @@ Every PR updates the `Unreleased` section.
 
 ### Improved
 
-- Use the largest supported plate preview in Files, Start and Print. Scale on the thumbnail worker
-  with consistent alpha compositing, read ahead while Files is idle, and reuse the final-size pixels.
+- Use the largest supported plate preview in Files, Start and Print, with a larger crop in Home's
+  Newest file card. Cache final-size pixels and read ahead while Files is idle. On Print, the runout
+  resume warning takes the thumbnail's place when it is active.
 
 ### Fixed
 

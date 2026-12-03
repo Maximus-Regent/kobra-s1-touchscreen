@@ -474,8 +474,8 @@ bound decode time). Never the `_small` image.
 1. Decode the PNG in pure Python (zlib + unfilter; the printer has no PIL), RGBA.
 2. Crop to the alpha bounding box of the object, pad 6 % on each side, fit the aspect of the slot (of W × (H −
    BAND) when a band is set; the band is filled with `WELL` and the corners still round the full W × H).
-3. If object samples average below 20% luma, apply gamma 0.7 and bring object pixels to a minimum luma of
-   18% before alpha flattening onto `WELL`.
+3. If object samples average below 20% luma, apply gamma 0.7 and a minimum luma of 18% to the
+   covered colour at final size. Preserve resampled alpha coverage when compositing onto `WELL`.
 4. Downscale with FFmpeg `scale=flags=area` (the printer's own `/ac_lib/lib/third_bin/ffmpeg`) to exactly W×H.
    Never upscale: a smaller crop is centered at 1:1 on the well.
 5. Bake the rounded corners: anti-aliased against `OUTSIDE` (the surface the thumbnail sits on: `S` in cards and

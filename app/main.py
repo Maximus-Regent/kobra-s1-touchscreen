@@ -61,7 +61,7 @@ from kms_restore import backlight_can_ramp, set_backlight
 from queued_pointer import QueuedPointer  # noqa: E402
 from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_cache_name, files_image_source, thumbnail_paths, thumbnail_source
-from ui_events import GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, STOCK_PAUSED, WakePipe
+from ui_events import FILES_SOURCES_CHANGED, GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, STOCK_PAUSED, WakePipe
 from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
 from ui_motion import (Motion, LinearFill, ScrollSurface, SurfaceMotion,
                        FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
@@ -1255,10 +1255,14 @@ def thumbnail_key(metadata):
 def draw_thumbnail(o, w, h, m, small, bg=WELL, r=R_IN, outside=S, band=0):
     size = min(IC_L, h // 2)
     placeholder = icon(o, 'image-off', (w - size) // 2, (h - band - size) // 2, size, TXOFF)
-    source = thumbnail_source(m or EMPTY)
+    if m is None:
+        files_hidden(placeholder, True)
+        return
+    source = thumbnail_source(m)
     if source and _thumb_cache is not None:
         if PROFILE_STARTUP:
             before = time.monotonic()
+        files_hidden(placeholder, True)
         im = lv.image(o)
         attached = _thumb_cache.apply(im, *source, w, h, radius=r, background=bg, outside=outside,
                                       band=band, placeholder=placeholder,
@@ -1269,6 +1273,7 @@ def draw_thumbnail(o, w, h, m, small, bg=WELL, r=R_IN, outside=S, band=0):
             im.center()
         else:
             delete_widgets(im)
+            files_hidden(placeholder, False)
 
 
 def thumb_box(p, x, y, w, h, m, small=False, bg=WELL, r=R_IN, outside=S, band=0):
@@ -1504,8 +1509,10 @@ class App:
         self.update_timer = lv.timer_create(safe(self.update_due), 0, None)
         _thumb_cache.enable_files(
             os.path.join(self.moon.cache_dir, 'files-xrgb-v1'),
-            idle=lambda: not self.finger and time.monotonic() - self.last_touch >= .15)
+            idle=self.growth_input_idle, quiet=IDLE_TOUCH_GAP)
         self.files_thumbs = _thumb_cache.files
+        self.files_flip_backend = None
+        self.files_flip_receipts = {}
         self.files_cache_lean = self.printmode.lean_requested()
         self.files_thumbs.set_lean(self.files_cache_lean)
         if self.memory_budget is not None:
@@ -2766,13 +2773,39 @@ class App:
                 break
         return root == lv.screen_active()._pointer
 
+    def thumbnail_frame_presented(self, page, timestamp):
+        if _thumb_cache.trace is not None:
+            _thumb_cache.trace.complete(page, timestamp)
+        entries = self.files_flip_receipts.pop(page, None)
+        if (entries is not None and self.view == BROWSE_VIEWS['files'] and
+                self.files_thumbs.presented(entries)):
+            self.request_update()
+
     def note_flush(self, _event):
         self.last_flush_at = time.monotonic()
+        files = getattr(self, 'files_thumbs', None)
+        entries = files.drawn if files is not None and self.view == BROWSE_VIEWS['files'] else None
         trace = _thumb_cache.trace if _thumb_cache is not None else None
-        if trace is not None and lv._lvgl.lv_display_flush_is_last(self.disp._pointer):
-            pipeline = self.display_pipeline
-            if pipeline is None or not pipeline._paused:
-                trace.flush(pipeline.scanout if pipeline is not None else None)
+        if not (entries or trace) or not lv._lvgl.lv_display_flush_is_last(self.disp._pointer):
+            return
+        pipeline = self.display_pipeline
+        if pipeline is not None and pipeline._paused:
+            return
+        scanout = pipeline.scanout if pipeline is not None else None
+        if trace is not None:
+            trace.flush(scanout)
+        if scanout is not self.files_flip_backend:
+            self.files_flip_backend = scanout
+            self.files_flip_receipts.clear()
+        if scanout is None:
+            if entries is not None and files.presented(entries):
+                self.request_update()
+        else:
+            page = scanout._prepared or scanout._pending
+            if page is not None:
+                if entries is not None:
+                    self.files_flip_receipts[page] = entries
+                scanout.frame_observer = self.thumbnail_frame_presented
 
     def idle_work_deadline(self):
         pipeline = self.display_pipeline
@@ -2851,7 +2884,8 @@ class App:
         return not self.finger and time.monotonic() >= self.last_touch + IDLE_TOUCH_GAP
 
     def growth_metadata_allowed(self):
-        idle = (self.files_thumbs.idle() if self.view == BROWSE_VIEWS['files'] else self.growth_input_idle())
+        idle = (self.files_thumbs.visible_prefetch_ready() if self.view == BROWSE_VIEWS['files']
+                else self.growth_input_idle())
         return (idle and not self.files_cache_lean and not self.memory_budget.level
                 and self.memory_budget.growth_blocked_at is None)
 
@@ -2863,8 +2897,8 @@ class App:
 
     def notify_prefetched_metadata(self, published):
         if published and self.view == BROWSE_VIEWS['files']:
-            self.moon.meta_ver += 1
-            self.ui_wake.notify()
+            self.ui_wake.notify(FILES_SOURCES_CHANGED)
+            return
         if self.growth_pending:
             self.ui_wake.notify(GROWTH_READY)
         elif published:
@@ -3135,6 +3169,10 @@ class App:
             self.scr.invalidate()
             lv.layer_top().invalidate()
             MOTION.request_frame()
+        if FILES_SOURCES_CHANGED in events:
+            if self.view == BROWSE_VIEWS['files']:
+                self.request_files_window(shown=True, growth=True)
+            events = events.replace(FILES_SOURCES_CHANGED, b'')
         if self.memory_budget is not None:
             if MEMORY_CHANGED in events:
                 self.service_pressure(self.pressure_timer)
@@ -3144,6 +3182,9 @@ class App:
                 _thumb_cache.resume_ready()
                 self.files_thumbs.pump()
                 self.schedule_growth()
+                if (self.view == BROWSE_VIEWS['files'] and
+                        self.files_thumbs.retry_deadline() < self.update_deadline):
+                    self.request_update()
             events = events.translate(None, GROWTH_READY + GROWTH_INVALIDATED + MEMORY_CHANGED)
         if events:
             self.request_update()
@@ -3938,12 +3979,12 @@ class App:
         read_ahead = self.files_thumbs.allow_read_ahead
         if self.memory_budget is None:
             expanded = not self.printmode.lean_requested() and read_ahead
-            if expanded:
+            if expanded and shown:
                 wanted = current + files[start + size:start + 2 * size] + files[max(0, start - size):start]
             retain_window = shown or not self.printmode.lean_requested()
         else:
             expanded = self.files_thumbs.allow_page_prefetch and (shown or self.growth_files_page == page)
-            if expanded:
+            if expanded and shown:
                 wanted = current + files[start + size:start + 2 * size] + files[max(0, start - size):start]
             retain_window = shown or expanded
         if self.memory_budget is None:
@@ -3961,7 +4002,8 @@ class App:
             key = file_revision(record)
             metadata = self.moon.file_metadata(key)
             rows[key] = metadata
-        sources = {key: thumbnail_key(m) or None for key, m in rows.items()} if retain_window else {}
+        sources = {key: thumbnail_key(m) if m is not None or self.moon.prefetch_settled((key,)) else None
+                   for key, m in rows.items()} if retain_window else {}
         if self.memory_budget is not None and shown and not growth:
             visible = tuple(sources.items())[:len(current)]
             if any(source and key not in self.files_thumbs.ready for key, source in visible):
@@ -4075,6 +4117,7 @@ class App:
             nonlocal previous
             ready_revision = self.files_thumbs.ready_revision
             ready = self.files_thumbs.ready
+            failures = self.files_thumbs.failures
             read_ahead = self.files_thumbs.allow_read_ahead
             rows, visible = self.request_files_window(shown=self.view == view.key)
             total = len(self.moon.files)
@@ -4095,6 +4138,8 @@ class App:
             for i, tile in enumerate(view.files_tiles):
                 key = visible_keys[i] if i < visible else None
                 changed = self.refresh_file_tile(tile, key, rows.get(key), ready.get(key), gates, mapping) or changed
+            if self.view == view.key:
+                self.files_thumbs.page_drawn(visible_keys, ready, failures, ready_revision)
             view.files_ready = ready_revision
             view.files_read_ahead = read_ahead
             return changed
@@ -4185,7 +4230,13 @@ class App:
             changed = True
         if path is None:
             return changed
-        files_hidden(tile.no_image, pixels is not None)
+        sources = thumbnail_key(metadata)
+        unavailable = (not sources and (metadata is not None or self.moon.prefetch_settled((key,))) or
+                       bool(sources) and self.files_thumbs.failures.get(key) == sources)
+        hidden = pixels is not None or not unavailable
+        if hidden != tile.no_image.has_flag(lv.OBJ_FLAG.HIDDEN):
+            files_hidden(tile.no_image, hidden)
+            changed = True
         plan = (key, metadata, gates, mapping, self.overrides.get(path))
         if plan == tile.file_plan:
             return changed

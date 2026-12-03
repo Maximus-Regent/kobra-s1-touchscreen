@@ -155,10 +155,12 @@ sheet and active Print screen share one nice +19 worker. It decodes with libpng,
 the destination well before downsampling with the vendor Lanczos scaler, and hands LVGL only
 final-size XRGB pixels. Small previews keep their original resolution.
 
-Files keeps the visible page and can read ahead one page in each direction when idle in RICH.
+Files keeps the visible page and can read ahead one page in each direction in RICH. Read-ahead starts
+after the visible thumbnail batch reaches scanout and the display has been quiet for two seconds.
+Input cancels speculative work at decode and conversion checkpoints.
 A 16 MiB flash LRU serves final-size grid and preview pixels, with mapped pages faulted in on the
 worker. Preview residency is capped at 4 MiB. LEAN or adaptive pressure drops off-page tiles and
-unpinned previews. The visible wells use a fixed placeholder until their pixels are ready.
+unpinned previews. Wells stay plain during loading and show the unavailable icon for absent or failed previews.
 
 ## Boot and handoff
 

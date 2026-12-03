@@ -20,6 +20,8 @@ from zipfile import ZipFile
 
 from PIL import Image, ImageDraw
 
+from host_app import host_lvgl, stage_app
+
 
 def fixture(path, index):
     image = Image.new('RGBA', (512, 512), (11, 242, 255, 0))
@@ -28,6 +30,13 @@ def fixture(path, index):
     draw.polygon([(74, 203), (285, 62), (445, 183), (232, 332)], fill=color)
     draw.polygon([(74, 203), (232, 332), (232, 469), (74, 342)], fill=(36, 54, 83))
     draw.polygon([(232, 332), (445, 183), (445, 310), (232, 469)], fill=(79, 127, 186))
+    if index == 0:
+        # Near-black PLA with three subtly different surfaces and a soft edge.
+        draw.polygon([(74, 203), (285, 62), (445, 183), (232, 332)], fill=(38, 39, 44))
+        draw.polygon([(74, 203), (232, 332), (232, 469), (74, 342)], fill=(14, 16, 20))
+        draw.polygon([(232, 332), (445, 183), (445, 310), (232, 469)], fill=(24, 26, 32))
+        image.save(path)
+        return
     for line in range(16):
         offset = line * 6
         draw.line([(96 + offset, 206 + offset), (298 + offset, 78 + offset)],
@@ -43,7 +52,7 @@ def summarize(samples):
     return {stage: stats(values) for stage, values in samples.items() if values}
 
 
-def run(base, output, repeats):
+def run(base, output, repeats, prefetch, native_scaler):
     checks_path = Path(__file__).with_name('check-growth-deadline.py')
     spec = importlib.util.spec_from_file_location('growth_checks', checks_path)
     checks = importlib.util.module_from_spec(spec)
@@ -51,12 +60,12 @@ def run(base, output, repeats):
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='kobra-thumb-host-', ignore_cleanup_errors=True) as directory:
         work = Path(directory)
-        checks.stage_app(work, base)
+        stage_app(work, base)
         os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_HERO_TINT_WORKER='0', KOBRA_INSTANT_NAV='0',
                           KOBRA_ADAPTIVE_RAM='1', KOBRA_PRINTMODE='0', KOBRA_UI_BOOST='0',
                           KOBRA_MOONRAKER='http://127.0.0.1:1',
                           KOBRA_THUMB_TRACE=str(output / 'candidate-trace.jsonl'))
-        main, moon, lv = checks.host_lvgl(work)
+        main, moon, lv = host_lvgl(work)
         moon.CACHE = str(work / 'cache')
         main.ICONS = str(work / 'assets/lucide-sub.ttf')
         import files_thumb_pixels as pixels
@@ -66,7 +75,10 @@ def run(base, output, repeats):
         from kms_display import Scanout
 
         pixels.VENDOR_LIB = os.environ['KOBRA_HOST_SWSCALE']
-        assert pixels.native_scaler().scale is not None
+        if native_scaler:
+            assert pixels.native_scaler().scale is not None
+        else:
+            pixels.native_scaler().scale = None
         headroom = 100_000
         policy.available_kib = thumbs.available_kib = lambda: headroom
         policy.rss_kib = lambda: 28 * 1024
@@ -111,6 +123,18 @@ def run(base, output, repeats):
             a = convert(transparent_a + red + transparent_a)
             assert a == convert(transparent_b + red + transparent_b) and a.count(red) == 1
             assert thumbs.thumbnail_paths(meta[files[0]['path']])[0].endswith('preview-0.png')
+            if hasattr(pixels, 'DARK_GAMMA'):
+                dim = bytes((20, 24, 30, 255)) * (128 * 128)
+                rendered = pixels.convert(dim, 128, 128, visible=lambda: True)
+                offset = ((pixels.HEIGHT - pixels.BAND) // 2 * pixels.WIDTH + pixels.WIDTH // 2) * 4
+                assert min(rendered[offset:offset + 3]) >= 40
+                checkpoints = iter((True, True, False))
+                try:
+                    pixels.convert(dim, 128, 128, checkpoint=lambda: next(checkpoints))
+                except pixels.FallbackPaused:
+                    pass
+                else:
+                    raise AssertionError('Touch did not abort speculative pixel work')
 
         class FixtureMoon(moon.Moon):
             def __init__(self, **kwargs):
@@ -136,12 +160,27 @@ def run(base, output, repeats):
         app = main.App()
         cache = main._thumb_cache
         window = app.files_thumbs
+        gated = hasattr(window, 'page_drawn')
+        if gated and not prefetch:
+            window.idle = lambda: False
         original = app.refresh_file_tile
         tiles = {}
         present, publish = {}, {}
         page_seen = None
         samples = defaultdict(list)
         events = []
+        prefetch_starts = []
+        if gated:
+            decode = window._decode_tile
+
+            def observe_decode(sources, wanted_now, foreground, name):
+                if not foreground and window.visible_entries() and sources:
+                    assert window._presented is not None
+                    assert time.monotonic() >= window._prefetch_at
+                    prefetch_starts.append(time.monotonic_ns())
+                return decode(sources, wanted_now, foreground, name)
+
+            window._decode_tile = observe_decode
 
         def timed(fn, stage, *, hits_only=False):
             def call(*args, **kwargs):
@@ -162,6 +201,8 @@ def run(base, output, repeats):
             changed = original(tile, key, metadata, backing, *args)
             if app.current.key == app.view == ('browse', 'files'):
                 tiles[tile] = key, backing is not None
+                if gated and key is not None and backing is None and metadata and metadata.get('thumb') and not window.failures.get(key):
+                    assert tile.no_image.has_flag(lv.OBJ_FLAG.HIDDEN), 'Loading must show a plain well'
                 if backing is not None and key not in publish:
                     done = time.monotonic_ns()
                     publish[key] = done
@@ -262,8 +303,11 @@ def run(base, output, repeats):
             visit(0, 'cold-first-page', lambda: app.nav('files'))
             if trial == 0:
                 screenshot('files')
-            dwell(.30)
-            visit(1, 'forward-300ms', lambda: app.files_turn(1))
+            dwell(2.30 if gated else .30)
+            if gated and not native_scaler:
+                next_keys = [moon.file_revision(file) for file in files[6:12]]
+                assert not any(key in window.failures for key in next_keys), 'Skipped prefetch was marked failed'
+            visit(1, 'forward-after-quiet', lambda: app.files_turn(1))
             seed_flash(folder)
             dwell(.06)
             visit(0, 'return-after-60ms', lambda: app.files_turn(-1))
@@ -301,7 +345,12 @@ def run(base, output, repeats):
             assert set(cache.entries) <= active and any(key.height == 136 for key in cache.entries)
             window.set_lean(True)
             assert len(window.ready) <= 6
-            assert any(event['mode'] == 'forward-300ms' and event['ready_at_turn'] == 6 for event in events)
+            if gated:
+                assert bool(prefetch_starts) == prefetch
+                if prefetch and native_scaler:
+                    assert any(event['mode'] == 'forward-after-quiet' and event['ready_at_turn'] == 6 for event in events)
+                for event in events:
+                    assert not any(event['start_ns'] <= stamp <= event['first_frame_ns'] for stamp in prefetch_starts)
         log = (work / 'app.log').read_text()
         assert 'Traceback' not in log, log[-10000:]
         rss = int(next(line.split()[1] for line in Path('/proc/self/status').read_text().splitlines()
@@ -319,5 +368,7 @@ if __name__ == '__main__':
     parser.add_argument('app', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--repeats', type=int, default=24)
+    parser.add_argument('--no-prefetch', action='store_true')
+    parser.add_argument('--no-native-scaler', action='store_true')
     args = parser.parse_args()
-    run(args.app.resolve(), args.output.resolve(), args.repeats)
+    run(args.app.resolve(), args.output.resolve(), args.repeats, not args.no_prefetch, not args.no_native_scaler)
