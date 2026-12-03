@@ -48,6 +48,32 @@ same LVGL commit and `lv_conf.h`. Point `KOBRA_HOST_LVGL` at the directory that 
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-growth-deadline.py all
 ```
 
+### Screenshot matrix
+
+From the repository root in Linux or WSL, run the current checkout and compare it with a local ref such as
+`origin/main`. Use the [host LVGL build](design/host/README.md), Python with Pillow 10.1 or newer, `cc`, and
+Git LFS with the app assets already in the local cache. The baseline checkout uses that cache offline.
+
+```sh
+KOBRA_HOST_LVGL=/home/z/design-host/pylv /home/z/venv-design/bin/python -B tools/tests/screens.py --baseline origin/main
+```
+
+The command prints a report directory. Open `contact-sheet.html` for baseline, current and diff panels with
+the changed pixel count and percentage for each case. Magenta marks any RGB difference. The PNG sheets use
+4× nearest-neighbour tiles for changed cases. The `baseline/` and `current/` directories keep the 800×480
+originals, layout audits, renderer logs and app logs. Pass `--output PATH` to choose a new directory.
+
+Omit `--baseline` to audit only the current checkout. The matrix uses a fixed clock, synthetic thumbnails and
+printer telemetry, and the same headless LVGL build for both refs. It uses the Error, Offline and Startup
+views when those states take over from Home. Each Home browse state is captured with both lamp settings.
+
+The audit checks text fit and truncation, 18 px text, 64×64 px touch targets and 16 px top-bar gaps. It also
+reports peak host RSS and checks the app log for tracebacks. A baseline run exits 1 on new or worse layout
+findings or on an app traceback. Without a baseline it exits 1 on any layout finding or traceback. Pixel
+changes are reported for review. Add `--max-diff-percent 0` to require pixel-identical frames or
+`--max-rss-mib N` to enforce a host RSS budget. Render and setup failures exit 2. Host RSS does not measure
+printer memory or scanout performance.
+
 ## Archived sprint tooling
 
 `perf/`, `retirement/`, `design/`, `design3d/`, `integ/`, `review/`, `ux/` and `dev/` hold the scripts the tracks
