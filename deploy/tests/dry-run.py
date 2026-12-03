@@ -157,8 +157,8 @@ class Moonraker(http.server.BaseHTTPRequestHandler):
         else:
             assert self.path.startswith('/printer/objects/query?print_stats=state')
             result = {'status': {'print_stats': {'state': self.state}, 'idle_timeout': {'state': 'Idle'},
-                                 'webhooks': {'state': 'ready'}, 'heater_bed': {'target': 0},
-                                 'extruder': {'target': 220 if self.fault == 'heater' else 0},
+                                 'webhooks': {'state': 'ready'}, 'heater_bed': {'target': 0, 'temperature': 25},
+                                 'extruder': {'target': 220 if self.fault == 'heater' else 0, 'temperature': 25},
                                  'heaters': {} if self.fault == 'heater-discovery' else heaters,
                                  'mmu': mmu, 'mmu_machine': {'num_units': 1, 'unit_0': stopped},
                                  'filament_hub': raw}}
