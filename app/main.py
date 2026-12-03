@@ -66,6 +66,7 @@ from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDT
 from ui_motion import (Motion, LinearFill, FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
                        PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK, PAGE_TRAVEL_PX)
+from ui_type import FIGURE_SPACE, GlyphWarmup, create_font
 from touch_gesture import Contact
 if PROFILE_STARTUP:
     _startup_profile.append(('imports loaded', time.monotonic()))
@@ -174,8 +175,7 @@ def font(size, w='m'):
     if k not in _fonts:
         path = (LUCIDE if w == 'i' else CJK if w == 'cjk' else
                 os.path.join(HERE, 'fonts', 'Inter-%s.ttf' % WEIGHTS[w]))
-        _fonts[k] = (lv.tiny_ttf_create_file_ex(path, size, lv.FONT_KERNING.NORMAL, 20)
-                     if k == T['hero'][:2] else lv.tiny_ttf_create_file(path, size))
+        _fonts[k] = create_font(path, size, w)
     return _fonts[k]
 
 
@@ -357,9 +357,12 @@ def slot_match(want, color, gate):
     return 'match' if colors_match(color, gate['c']) else 'different_color'
 
 
-def clock(t=None):
+def clock(t=None, pad_hour=False):
     lt = time.localtime(t or time.time())
-    return '%d:%02d %s' % (lt.tm_hour % 12 or 12, lt.tm_min, 'AM' if lt.tm_hour < 12 else 'PM')
+    hour = str(lt.tm_hour % 12 or 12)
+    if pad_hour:
+        hour = hour.rjust(2, FIGURE_SPACE)
+    return '%s:%02d %s' % (hour, lt.tm_min, 'AM' if lt.tm_hour < 12 else 'PM')
 
 
 def duration_minutes(sec):
@@ -375,12 +378,15 @@ if HOTPATH_TUNING:
     format_minutes = lru_cache(maxsize=128)(format_minutes)
 
 
-def dur(sec):
+def dur(sec, fixed=False):
     sec = max(0, int(num(sec)))
-    if HOTPATH_TUNING:
+    if HOTPATH_TUNING and not fixed:
         return format_minutes(sec // 60)
     h, m = sec // 3600, (sec % 3600) // 60
-    return '%dh %02dm' % (h, m) if h else '%dm' % m
+    value = str(h or m)
+    if fixed:
+        value = value.rjust(2, FIGURE_SPACE)
+    return '%sh %02dm' % (value, m) if h else value + 'm'
 
 
 _TAIL = re.compile(r'(_plate\(\d+\))?(_[A-Za-z][A-Za-z0-9+\-]*)?_\d+(\.\d+)?(mm)?_(\d+d)?(\d+h)?(\d+m)?(\d+s)?$')
@@ -777,7 +783,7 @@ def wrap(p, s, x, y, t, color, width, max_lines):
     return l
 
 
-def hero_readout(parent, color):
+def hero_readout(parent, color, fixed_time=False):
     """Update a fixed group of baseline-aligned digits and smaller units."""
     chunks = [text(parent, '', 0, baseline(205, token), token, color)
               for token in ('hero', 'display', 'hero', 'display')]
@@ -794,6 +800,8 @@ def hero_readout(parent, color):
         x = FX - 2
         for i, label in enumerate(chunks):
             part = parts[i] if i < len(parts) else ''
+            if fixed_time and part.isascii() and part.isdigit():
+                part = part.rjust(2, FIGURE_SPACE)
             label.set_text(part)
             label.set_x(x)
             if part:
@@ -804,15 +812,6 @@ def hero_readout(parent, color):
             label.set_style_text_color(lv.color_hex(color), 0)
 
     return update, set_color
-
-
-def warm_hero_font():
-    face = font(*T['hero'][:2])._pointer
-    dsc = lv.ffi.new('lv_font_glyph_dsc_t *')
-    for char in '0123456789°':
-        if lv._lvgl.lv_font_get_glyph_dsc(face, dsc, ord(char), 0):
-            lv._lvgl.lv_font_get_glyph_bitmap(dsc, lv.ffi.NULL)
-            lv._lvgl.lv_font_glyph_release_draw_data(dsc)
 
 
 ERROR_COPY = (
@@ -1047,10 +1046,12 @@ def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=N
     if iconless:
         col.set_flex_align(lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
     if label:
-        size, wt, _ = T['label' if size == 18 else t]
+        size, wt, track = T['label' if size == 18 else t]
         lt = o.title = lv.label(col)
         lt.set_text(label)
         lt.set_style_text_font(font(size, wt), 0)
+        if track:
+            lt.set_style_text_letter_space(track, 0)
         lt.set_style_text_color(lv.color_hex(fg), 0)
     if sub:
         t2 = o.subtitle = lv.label(col)
@@ -1344,7 +1345,7 @@ class App:
         lv.init()
         global MOTION, _thumb_cache, ICONS_
         ICONS_ = Icons()
-        warm_hero_font()
+        self.glyph_warmup = GlyphWarmup(_fonts, font)
         self.disp = lv.linux_fbdev_create()
         lv.linux_fbdev_set_file(self.disp, '/dev/fb0')
         self.disp.set_rotation(lv.DISPLAY_ROTATION._180)
@@ -2793,8 +2794,10 @@ class App:
         level = self.memory_budget.level
         settled_print = self.printmode.lean and self.view is not None and self.view[0] == 'print'
         cache_lean = self.printmode.lean_requested()
-        if not level and not cache_lean:
-            return
+        if not level:
+            self.glyph_warmup.shed_for_pressure = False
+            if not cache_lean:
+                return
         if finger or self.modal_open():
             return False
         pipeline = self.display_pipeline
@@ -2803,6 +2806,8 @@ class App:
             return False
         if level:
             _thumb_cache.shed_unpinned()
+            if self.glyph_warmup.shed():
+                self.heap_trim.request(after_shed=True)
         if self.snapshots is not None and cache_lean:
             if not self.snapshots.shed_snapshots(limit=0):
                 self.scr.invalidate()
@@ -2969,6 +2974,7 @@ class App:
         if not finger and not modal and not self.dimmed and not self._wake_pending:
             if self.memory_budget is None or self.view == BROWSE_VIEWS['files']:
                 deadline = min(deadline, self.files_thumbs.retry_deadline())
+            deadline = min(deadline, self.glyph_warmup_at(now))
             idle_at = self.idle_work_deadline()
             if self.memory_budget is None and not self.printmode.lean_requested(now) and now < idle_at:
                 deadline = min(deadline, idle_at)
@@ -2984,6 +2990,18 @@ class App:
                 if dryer['on'] and not dryer['left']:
                     deadline = min(deadline, now + left % 60 + .001)
         return min(deadline, self.printmode.deadline(now, busy=finger or modal or self.dimmed))
+
+    def glyph_warmup_at(self, now):
+        budget = self.memory_budget
+        if (self.glyph_warmup.jobs is None or not self.first_frame_rendered or self.boot_player_pending
+                or self.memory_pressure or (budget is not None and budget.level)
+                or self.frame_pending is not None or self.view not in BROWSE_TABS
+                or self.current is not self.screens.get(self.view)
+                or self.printmode.lean_requested(now)):
+            return math.inf
+        if budget is not None and (budget.previous is None or budget.previous[1] < GROW_KIB + GROW_MARGIN_KIB):
+            return math.inf
+        return max(self.glyph_warmup.next_at, self.last_touch + IDLE_TOUCH_GAP)
 
     def update_priority(self, *, command_pending=False):
         now = time.monotonic()
@@ -3060,8 +3078,12 @@ class App:
             self.memory_pressure = available_kib() < threshold
             if self.memory_pressure:
                 _thumb_cache.shed_unpinned()
+                if self.glyph_warmup.shed():
+                    self.heap_trim.request(after_shed=True)
                 if self.snapshots is not None:
                     self.snapshots.shed_snapshots()
+            else:
+                self.glyph_warmup.shed_for_pressure = False
         self.moon.set_touching(finger)
         want = self.desired_view()
         pk = self.frame_pending = self.pending_kind()
@@ -3109,6 +3131,13 @@ class App:
                     return
                 if HOTPATH_TUNING and self.printmode.speculative:
                     self.collect_idle_garbage(now)
+                if now >= self.glyph_warmup_at(now):
+                    scanout = getattr(self.display_pipeline, 'scanout', None)
+                    if (MOTION.tracks or self.idle_input_pending() or getattr(scanout, 'busy', False)
+                            or (self.snapshots is not None and self.snapshots.transition is not None)):
+                        self.glyph_warmup.next_at = now + .2
+                    else:
+                        self.glyph_warmup.step()
         if (self.memory_budget is None and not finger and not self.dimmed and not self._wake_pending
                 and not self.modal_open() and want != BROWSE_VIEWS['files']):
             if not self.files_cache_lean and want[0] == 'browse':
@@ -3326,15 +3355,15 @@ class App:
         if not offline:
             light, sun = pill(parent, rx - 12, TOP_Y, 124, 'Light', 'sun', cb=self.toggle_light)
             light_label = light.get_child(1)
-        clock_right = rx - 16
+        clock_right = rx - 12 - M
         tl = None if offline else text(parent, '', clock_right - 112, baseline(40, 'body'), 'body', TX2,
                                        width=112, align='right')
         bx = rx - M - 112 - 24 - 76           # bed block 444..520
         nx = bx - 16 - 76                      # nozzle block 352..428
-        icon(parent, 'bed', bx, cy - IC_S // 2, IC_S, TX3)
-        bl = text(parent, '', bx + IC_S + 4, baseline(40, 'body_s'), 'body_s', TX3 if offline else TX, width=48, align='right')
-        icon(parent, 'nozzle', nx, cy - IC_S // 2, IC_S, TX3)
-        nl = text(parent, '', nx + IC_S + 4, baseline(40, 'body_s'), 'body_s', TX3 if offline else TX, width=48, align='right')
+        icon(parent, 'bed', bx - 4, cy - IC_S // 2, IC_S, TX3)
+        bl = text(parent, '', bx + IC_S, baseline(40, 'body_s'), 'body_s', TX3 if offline else TX, width=52, align='right')
+        icon(parent, 'nozzle', nx - 4, cy - IC_S // 2, IC_S, TX3)
+        nl = text(parent, '', nx + IC_S, baseline(40, 'body_s'), 'body_s', TX3 if offline else TX, width=52, align='right')
 
         def u():
             st = self.moon.last_online if offline else self.st()
@@ -3654,7 +3683,8 @@ class App:
                     caption, progress = 'Heating ' + name, temp / target if target > 0 else 0
                 else:
                     progress = self.progress()
-                    caption = 'Preparing print…' if heating else '%d%% · %s left' % (progress * 100, dur(self.time_left()))
+                    percent = str(int(progress * 100)).rjust(3, FIGURE_SPACE)
+                    caption = 'Preparing print…' if heating else '%s%% · %s left' % (percent, dur(self.time_left(), fixed=True))
                 self.setx('h_p', progress_label, caption)
                 progress_bar(progress, self.snapshot_widget_changing)
             if start is not None:
@@ -4450,13 +4480,13 @@ class App:
             if feed_button is not None:
                 self.update_filament_progress(feed_button)
             d = self.dryer()
-            status = 'Drying %d°' % d['target'] if d['on'] else 'Dryer off'
+            status = 'Drying %s°' % str(int(d['target'])).rjust(2, FIGURE_SPACE) if d['on'] else 'Dryer off'
             if d['on']:
                 ds = self.dry_started
                 if d['left'] > 0:
-                    status += ' · %s left' % dur(d['left'] * 60)
+                    status += ' · %s left' % dur(d['left'] * 60, fixed=True)
                 elif ds and (left := ds[1] * 60 - (time.time() - ds[0])) > 0:
-                    status += ' · %s left' % dur(left)
+                    status += ' · %s left' % dur(left, fixed=True)
             return dryer_status.update((status, d['on']), self.filament_dryer_status, status, d['on'])
 
         view.parts.append(refresh)
@@ -4650,7 +4680,7 @@ class App:
         for k, (obj, name, pre, cmd, cap) in enumerate(rows):
             y = k * 176
             text(parent, name, 0, y, 'title')
-            cur = text(parent, '', -2, y + lh('title'), 'display')
+            cur = text(parent, '', -2, y + lh('title'), 'display', width=144, align='right')
             stl = text(parent, '', 0, y + lh('title') + lh('display'), 'caption', TX2, width=200)
             rx, rw = 224, w - 224
             button(parent, rx, y, 72, 72, '−', cb=(lambda obj=obj, cmd=cmd, cap=cap: self.bump(obj, cmd, -5, cap)), t='headline')
@@ -4974,7 +5004,8 @@ class App:
             name, current, goal = heat
             temp, target = self.heater('heater_bed' if name == 'bed' else 'extruder')
             progress = min(.95, self.thermal_progress('start', name, temp, target))
-            step, line = 'Heating ' + name, '%d\u00b0 \u2192 %d\u00b0' % (current, goal)
+            actual = str(current).rjust(len(str(goal)), FIGURE_SPACE)
+            step, line = 'Heating ' + name, '%s° → %d°' % (actual, goal)
         else:
             state = self.st()
             action = (state.get('mmu') or EMPTY).get('action') or ''
@@ -5015,7 +5046,7 @@ class App:
     def scr_print(self):
         self.topbar(FX, left=self.menu_pill, full=True)
         title = Region(self.scr, FX, BODY_Y, 480, 24)
-        readout, tint_readout = hero_readout(self.scr, TX)
+        readout, tint_readout = hero_readout(self.scr, TX, fixed_time=True)
         run_sub = text(self.scr, '', FX, 236, 'body', TX2, width=496)
         pause_sub = text(self.scr, '', FX, 224, 'body', WARN, width=496, lines=3)
         pause_sub.set_long_mode(lv.LABEL_LONG_MODE.CLIP)
@@ -5084,8 +5115,13 @@ class App:
             overline = 'HEATING' if starting and heating else 'STARTING' if starting else 'PAUSED' if paused else 'PRINTING'
             self.setx('print_overline', title.obj.get_child(0), overline)
             if starting:
-                readout('%d° → %d°' % heating[1:] if heating else 'Starting')
-                sub = 'Heating ' + heating[0] if heating else 'Leveling and loading filament'
+                if heating:
+                    name, actual, target = heating
+                    readout('%d°' % target)
+                    sub = 'Heating %s · %s° → %d°' % (name, str(actual).rjust(len(str(target)), FIGURE_SPACE), target)
+                else:
+                    readout('Starting')
+                    sub = 'Leveling and loading filament'
             else:
                 left = self.time_left()
                 readout(dur(left))
@@ -5106,7 +5142,7 @@ class App:
                     done_at = time.time() + left
                     minute = int(done_at) // 60
                     if minute != eta_minute:
-                        eta_minute, eta = minute, 'left · done ' + clock(done_at)
+                        eta_minute, eta = minute, 'left · done ' + clock(done_at, pad_hour=True)
                     sub = eta
             if not paused:
                 warm = bool(starting and heating)
@@ -5117,7 +5153,10 @@ class App:
             if tl_:
                 pair = self.cache.get('layers')
                 if not isinstance(pair, tuple) or pair[0] != cl or pair[1] != tl_:
-                    self.set_formatted('layers', lay, (cl, tl_), 'Layer %d / %d')
+                    current = str(cl).rjust(len(str(tl_)), FIGURE_SPACE)
+                    self.snapshot_widget_changing(lay)
+                    lay.set_text('Layer %s / %d' % (current, tl_))
+                    self.cache['layers'] = cl, tl_
             else:
                 self.setx('layers', lay, 'Preparing…' if starting else '')
             if starting and heating:
@@ -5128,7 +5167,7 @@ class App:
             sf = num((st.get('gcode_move') or {}).get('speed_factor'), 1.0) or 1.0
             percent = round(sf * 100)
             if speed != percent:
-                tune.subtitle.set_text('Speed %d%%' % percent)
+                tune.subtitle.set_text('Speed %s%%' % str(percent).rjust(3, FIGURE_SPACE))
                 speed = percent
             move_bar(p)
 
@@ -5284,8 +5323,8 @@ class App:
         def live():
             temp = num((self.st().get('heater_bed') or {}).get('temperature'))
             cool = temp < 36
-            line = 'Bed %d° · ready to remove' if cool else 'Bed %d° · cooling to 35° for removal'
-            self.setx('bed', bed, line % temp)
+            line = 'Bed %s° · ready to remove' if cool else 'Bed %s° · cooling to 35° for removal'
+            self.setx('bed', bed, line % str(int(temp)).rjust(3, FIGURE_SPACE))
             if self.cache.get('bed_cool') != cool:
                 self.cache['bed_cool'] = cool
                 bed.set_style_text_color(lv.color_hex(OK if cool else TX), 0)

@@ -37,6 +37,10 @@ it has to be cheap enough to draw at the panel's 76 Hz on one Cortex-A7.
 
 <p align="center"><img src="media/screens/icon-rendering.png" width="960" alt="Before and after crops of panel icons at 1× and 4× nearest-neighbour"></p>
 
+The Medium, SemiBold and ExtraBold font files map digits to Inter's tabular glyphs for tiny_ttf. The live
+readouts use fixed-width fields or reserve digit columns with a figure space. To rebuild the font mappings,
+run `python3 tools/assets/tabular_inter.py` with fontTools installed.
+
 <p align="center"><img src="media/screens/home-old.png" width="49%" alt="Earlier app, Home"> <img src="media/screens/home.png" width="49%" alt="Current Home"></p>
 <p align="center"><em>Home before (left) and after (right).</em></p>
 
