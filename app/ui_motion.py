@@ -23,7 +23,10 @@ DIALOG_OUT = 0.0
 BANNER_IN = 0.0
 BANNER_OUT = 0.0
 BANNER_SECONDS = 6.0
-WAKE_SWALLOW_S = .4
+BACKLIGHT_STEP_MS = 20
+BACKLIGHT_DIM_S = .28
+BACKLIGHT_WAKE_S = .18
+WAKE_FRAME_TIMEOUT_S = 1.
 HOLD_SECONDS = 1.0
 HOLD_INSET_PX = 16
 HOLD_BOTTOM_PX = 10
@@ -117,6 +120,49 @@ class ScrollSurface:
         elif self.minimum < 0 and abs(speed) >= FLICK_MIN_PX_S:
             rebound = None if end == self.clamp(end) else lambda: self.release(motion, 0, True)
             motion.start(self.content, lambda t: self.pull(start + (end - start) * t), FLICK, done=rebound)
+
+
+class BrightnessRamp:
+    """Write at most one PWM level per tick, with no timer running at rest."""
+
+    def __init__(self, lv, write, can_ramp):
+        self.write = write
+        self.can_ramp = can_ramp
+        self.supported = None
+        self.level = self.target = 255
+        self.timer = lv.timer_create(self.step, BACKLIGHT_STEP_MS, None)
+        self.timer.pause()
+
+    def fade_to(self, target, duration):
+        if self.supported is None:
+            self.supported = self.can_ramp()
+        self.target = target
+        if not self.supported or self.level == target:
+            self.timer.pause()
+            self.set_level(target)
+            return
+        self.origin = self.level
+        self.started = time.monotonic()
+        self.duration = duration
+        self.timer.reset()
+        self.timer.resume()
+
+    def set_level(self, level):
+        if self.write(level) is False:
+            return False
+        self.level = level
+        return True
+
+    def step(self, timer):
+        progress = min(1., (time.monotonic() - self.started) / self.duration)
+        eased = progress * progress * (3 - 2 * progress)
+        level = round(self.origin + (self.target - self.origin) * eased)
+        if level != self.level and not self.set_level(level):
+            self.supported = False
+            self.set_level(self.target)
+            timer.pause()
+        elif progress == 1.:
+            timer.pause()
 
 
 class LinearFill:

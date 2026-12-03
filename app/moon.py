@@ -342,9 +342,8 @@ class Moon:
         self.prefetch_idle = None
         self.prefetch_visible = None
         self._background = threading.Event()
+        self._initial_status_done = threading.Event()
         self._retry_subscription = threading.Event()
-        if not defer_background:
-            self.start_background()
         self.state = {'online': False, 'booting': True}
         self.light = None
         self.files = []            # [{'path','modified','size'}], newest first
@@ -388,13 +387,22 @@ class Moon:
         self._priority_lock = threading.Lock()
         self.priority_until = 0.0
         self._last_files = self._last_files_request = float('-inf')
-        for fn, arg in ((self._subscribe, None), (self._refresh_loop, None), (self._job_loop, self._jobs), (self._job_loop, self._urgent),
-                        (self._job_loop, self._long), (self._meta_loop, None)):
-            threading.Thread(target=fn, args=(arg,) if arg is not None else (), daemon=True).start()
+        if not defer_background:
+            self.start_background()
+        threading.Thread(target=self._subscribe, daemon=True).start()
+
+    def wait_initial_status(self, timeout):
+        self._initial_status_done.wait(timeout)
 
     # ---------- subscription ----------
     def start_background(self):
+        if self._background.is_set():
+            return
         self._background.set()
+        threading.Thread(target=self._refresh_loop, daemon=True).start()
+        threading.Thread(target=self._meta_loop, daemon=True).start()
+        for jobs in (self._jobs, self._urgent, self._long):
+            threading.Thread(target=self._job_loop, args=(jobs,), daemon=True).start()
 
     def retry_connection(self):
         self._retry_subscription.set()
@@ -480,7 +488,10 @@ class Moon:
     def _subscribe(self):
         _lower_worker_priority()
         if not self._background.is_set():
-            self._initial_status()
+            try:
+                self._initial_status()
+            finally:
+                self._initial_status_done.set()
             self._background.wait()
         while True:
             ws = None
@@ -617,6 +628,8 @@ class Moon:
         if self.state != state:
             self._observe_runout(state)
             self.state = state
+            if state.get('online'):
+                self._initial_status_done.set()
             self.notify()
 
     def _observe_runout(self, state):

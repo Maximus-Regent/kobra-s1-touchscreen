@@ -90,6 +90,11 @@ first Home frame matched the player's last frame on all 384,000 pixels. Physical
 - `KOBRA_PERF=1` enables the bounded perf CSV hook (`app/perfmon.py`, output `KOBRA_PERF_PATH`, default
   `/tmp/kobra-perf/perf.csv`).
 - `KOBRA_INSTANT_NAV_TRACE=1` traces snapshot hits, misses and transitions. `KOBRA_PROFILE_STARTUP=1` traces startup.
+- For a warm start, use the process start, first complete frame and input dispatch markers in the startup trace.
+  Set `PYTHONPROFILEIMPORTTIME=1` in a separate run for per-module import costs.
+- `KOBRA_PROFILE_WAKE=1` logs time from the evdev report when available (otherwise from UI dispatch) to the
+  interactive frame and the full-brightness write. Use the known-safe `actual_brightness` attribute or an optical
+  sample when verifying physical brightness.
 - For interactive measurements, run the app against the fake Moonraker ([tools/fakemoon](../tools/fakemoon/))
   and inject touches with `ktouch.py`. Measure idle CPU over 60 s windows using only the app's own PIDs and TIDs.
   Keep `MemAvailable` above 60 MiB throughout.

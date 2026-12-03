@@ -87,6 +87,7 @@ class QueuedPointer:
 
         self.reports = TouchReports()
         self.error = None
+        self.press_timestamp_us = None
         self.on_report = None
         self.reject_press = None
         self.defer_read = None
@@ -127,6 +128,7 @@ class QueuedPointer:
                         x, y, down, us = sample
                         was_down = self.physical_down
                         if down and not was_down:
+                            self.press_timestamp_us = us if self.monotonic_reports else None
                             self.swallow = wake_on_press()
                             if self.reject_press is not None:
                                 self.swallow |= self.reject_press(us)

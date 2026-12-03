@@ -56,7 +56,7 @@ The motion tokens live in `app/ui_motion.py`.
 | Rail transition | slide, 22 frames (~289 ms) / fade, 17 frames (~223 ms) | Primed NEON composite at 76.22 Hz. LEAN mode uses cuts. |
 | Modal scrim | black at opacity 204 | Freezes live widgets underneath. Queued rebuilds apply on dismiss. |
 | Hold | `HOLD_SECONDS = 1.0` | A 4 px underline appears in the first pressed frame and grows across the button. `BAD` for destructive actions. |
-| Wake | `WAKE_SWALLOW_S = 0.4` | The wake touch never triggers an action |
+| Dim / wake | 280 ms down, 180 ms up | Wake reveals a completed frame. The wake contact is consumed through lift. |
 | Live progress | `PROGRESS_STEP_PX = 3` | The bar moves only when the change reaches 3 px |
 | Info banner | `BANNER_SECONDS = 6.0` | Dismissed on tap |
 | Files paging | `PAGE_SWIPE = 52`, `PAGE_DOMINANCE = 1.6`, `TAP_SLOP = 12`, `PAGE_JITTER_PX = 4` | A neighbouring page follows horizontal touch reports. Small jitter holds the last drawn position, and release can turn one page |

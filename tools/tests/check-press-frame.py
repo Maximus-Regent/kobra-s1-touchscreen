@@ -65,6 +65,7 @@ app.rail_target = app.contact = None
 app.contact_released = False
 app.observes_reports = True
 app.dimmed = False
+app._wake_pending = False
 app.view = ('browse', 'home')
 app.moon = SimpleNamespace(state={'online': True})
 ui.GUARD[0] = app.guard

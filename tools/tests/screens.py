@@ -153,7 +153,10 @@ class Renderer:
         main.available_kib = lambda: 100_000
         main.shutil.disk_usage = lambda _: SimpleNamespace(free=64_200_000_000)
 
+        import concurrent.futures
         import thumb_cache
+        # Current thumb_cache imports the executor lazily; older baselines bind it at import.
+        concurrent.futures.ThreadPoolExecutor = InlineExecutor
         thumb_cache.ThreadPoolExecutor = InlineExecutor
         thumb_cache.lower_worker_priority = quiet
 
