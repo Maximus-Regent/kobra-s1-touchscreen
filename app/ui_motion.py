@@ -38,6 +38,7 @@ FLICK_MIN_PX_S = 450
 TAP_SLOP = 12               # Euclidean displacement also arms dragging.
 PAGE_SWIPE = 52
 PAGE_DOMINANCE = 1.6
+PAGE_JITTER_PX = 4
 EDGE_TRAVEL_PX = 32
 EDGE_GAIN = .55
 

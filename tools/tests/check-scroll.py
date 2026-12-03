@@ -21,7 +21,7 @@ TRACES = runpy.run_path(str(HERE.parent / 'perf/touch-feel/traces.py'))['traces'
 
 def check_model():
     from touch_gesture import Contact
-    from ui_motion import EDGE_TRAVEL_PX, rubber_band
+    from ui_motion import EDGE_TRAVEL_PX, PAGE_JITTER_PX, rubber_band
 
     for interval in (4, 8, 13):
         contact = Contact(300, 100, 0, 'files')
@@ -30,8 +30,8 @@ def check_model():
         vx, vy = contact.velocity(contact.us + 2000)
         assert abs(vx + 1000) < 1 and 50 < vy < 110, (vx, vy)
         assert contact.release(contact.us + 2000)[:2] == ('fling', 1)
-        assert contact.visual_offset(True) == contact.x - contact.x0
-        assert -EDGE_TRAVEL_PX < contact.visual_offset(False) < 0
+        assert abs(contact.visual_offset(True, 672) - (contact.x - contact.x0)) <= PAGE_JITTER_PX
+        assert -EDGE_TRAVEL_PX < contact.visual_offset(False, 672) < 0
         assert contact.release(contact.us + 90_000)[:2] == ('drag', 0)
     assert 0 < rubber_band(40) < rubber_band(100) < EDGE_TRAVEL_PX
     assert rubber_band(-100) == -rubber_band(100)
@@ -118,19 +118,27 @@ def run(base, work, baseline, shots):
             app.touch.read()
             lv.timer_handler()
 
+    def framebuffer():
+        pipeline = app.display_pipeline
+        pipeline.present(wait_all=True)
+        pipeline.scanout._mirror_front()
+        return pipeline.mapping[:]
+
     def shot(name):
         if shots is None:
             return
         from PIL import Image
 
-        pipeline = app.display_pipeline
-        pipeline.present(wait_all=True)
-        pipeline.scanout._mirror_front()
-        image = Image.frombytes('RGB', (800, 480), pipeline.mapping[:], 'raw', 'BGRX')
+        image = Image.frombytes('RGB', (800, 480), framebuffer(), 'raw', 'BGRX')
         image = image.transpose(Image.Transpose.ROTATE_180)
         name = ('base-' if baseline else 'scroll-') + name
         image.save(shots / (name + '.png'))
         image.resize((3200, 1920), Image.Resampling.NEAREST).save(shots / (name + '-4x.png'))
+
+    def crop(x, y, width, height):
+        pixels = framebuffer()
+        start = (480 - y - height) * 3200 + (800 - x - width) * 4
+        return b''.join(pixels[i:i + width * 4] for i in range(start, start + height * 3200, 3200))
 
     advance(50)
     app.nav('files')
@@ -221,15 +229,83 @@ def run(base, work, baseline, shots):
                     trace.target, int(trace.kind == 'tap'), 0), trace
     print(f'Files: {flings}/{fling_count} short flings, {accidental}/60 accidental opens')
     if not baseline:
+        for direction in (1, -1):
+            original = int(direction < 0)
+            app.files_page = original
+            app.render()
+            advance(40)
+            origin = 730 if direction > 0 else 130
+            report(origin, 196)
+            for distance in range(10, 601, 10):
+                advance(10)
+                report(origin - direction * distance, 196)
+                if distance in (300, 600):
+                    advance(14)
+                    assert page.files_drag_x == -direction * distance
+                    assert page.files_preview_delta == direction
+                    pixels = crop(120, 180, 664, 1)
+                    assert sum(bool(pixels[i:i + 3].strip(b'\0')) for i in range(0, len(pixels), 4)) > 620
+                    shot(f'files-{direction}-drag{distance}')
+            before = crop(120, 128, 664, 336)
+            outgoing, incoming = page.files_grid, page.files_preview
+            report(origin - direction * 600, 196, False)
+            assert app.files_page == original + direction
+            assert page.files_grid is incoming and page.files_preview is outgoing
+            assert page.files_drag_x == direction * (page.files_pitch - 600)
+            assert crop(120, 128, 664, 336) == before
+            shot(f'files-{direction}-release0')
+            advance(52)
+            shot(f'files-{direction}-release52')
+            advance(240)
+            assert page.files_drag_x == 0 and page.files_preview is None
+            shot(f'files-{direction}-settled')
+        assert not clicks
+
+        # Small reversals on a noisy drag move the grid, then a held finger
+        # with the same noise envelope produces no changed offset or flush.
+        report(620, 196)
+        noise = (0, 2, -1, -2, 1)
+        for index, step in enumerate(range(8, 161, 8)):
+            advance(10)
+            report(620 - step + noise[index % len(noise)], 196)
+        advance(50)
+        held = page.files_drag_x
+        assert abs(held + 160) <= 4
+        frames.clear()
+        damage.clear()
+        for jitter in noise * 6:
+            advance(10)
+            report(460 + jitter, 196)
+        advance(14)
+        assert page.files_drag_x == held and not damage, (held, frames, damage)
+        report(460, 196, False)
+        advance(30)
+        report(450, 196)
+        caught_at = page.files_drag_x
+        advance(30)
+        assert caught_at and page.files_drag_x == caught_at and not clicks
+        report(450, 196, False)
+        advance(320)
+        assert page.files_drag_x == 0 and page.files_preview is None and not clicks
+        report(450, 196)
+        report(450, 196, False)
+        advance(40)
+        assert len(clicks) == 1
+        print('Files 600 px drags, pixel-continuous release, stationary jitter and settle catch passed')
+
         for tab in ('settings', 'controls'):
             app.nav(tab)
             advance(40)
             scroll = app.current.list_scroll
+            footer = crop(120, 352, 664, 24) if tab == 'settings' else None
             report(687, 200)
             advance(20)
             report(687, 262)
             advance(14)
             assert 0 < scroll.position < 32, (tab, scroll.position)
+            if footer is not None:
+                assert crop(120, 352, 664, 24) == footer
+                shot('settings-pull')
             report(687, 262, False)
             advance(260)
             assert scroll.position == 0 and not app.moon.commands, (tab, scroll.position, app.moon.commands)
@@ -262,7 +338,9 @@ def run(base, work, baseline, shots):
         app.pick_slot(path, app.plan(path, app.meta(path))[0])
         advance(40)
         strip = app.overlay_scroll
-        assert strip.minimum == -600 and strip.position == 0
+        assert strip.minimum == -536 and strip.position == 0
+        assert 10 < strip.span - strip.content.get_child(4).get_x() < 64
+        shot('slot-picker-peek')
         report(590, 210)
         for x in range(570, 349, -20):
             advance(10)
@@ -292,6 +370,8 @@ def run(base, work, baseline, shots):
         report(625, 210, False)
         advance(40)
         assert app.overlay is None and app.overrides == {path: {0: 7}}, app.overrides
+        app.pick_slot(path, app.plan(path, app.meta(path))[0])
+        assert app.overlay_scroll.position == app.overlay_scroll.minimum
         print('Settings and both Controls tabs, moving-strip catch, and extended slot picker passed')
     assert not errors, errors
     if app.display_pipeline is not None:

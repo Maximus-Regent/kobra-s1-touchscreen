@@ -2,7 +2,7 @@
 from collections import deque
 
 from ui_motion import (FLICK_MIN_PX_S, FLICK_SAMPLE_MS, FLICK_SAMPLES, FLICK_STALE_MS,
-                       PAGE_DOMINANCE, PAGE_SWIPE, TAP_SLOP, flick_travel, rubber_band)
+                       PAGE_DOMINANCE, PAGE_JITTER_PX, PAGE_SWIPE, TAP_SLOP, flick_travel, rubber_band)
 
 
 class Contact:
@@ -11,6 +11,8 @@ class Contact:
         self.x, self.y = x, y
         self.us = us
         self.files_view = files_view
+        self.page_x = x
+        self.caught = False
         self.scroll = scroll
         self.scroll_origin = scroll.drag_origin() if scroll is not None else 0
         self.dragged = False
@@ -36,16 +38,20 @@ class Contact:
                 self.samples.pop()
             self.samples.append((us, x, y))
         self.x, self.y, self.us = x, y, us
+        # Ignore small reversals at a held point without delaying deliberate motion.
+        if self.files_view is not None and abs(x - self.page_x) > PAGE_JITTER_PX:
+            self.page_x = x
 
     def horizontal(self):
         dx, dy = self.x - self.x0, self.y - self.y0
         return self.dragged and dx != 0 and abs(dx) >= PAGE_DOMINANCE * abs(dy)
 
-    def visual_offset(self, can_turn):
+    def visual_offset(self, can_turn, pitch):
         if self.axis != 'x':
             return 0
-        distance = self.x - self.x0
-        return distance if can_turn else round(rubber_band(distance))
+        distance = self.page_x - self.x0
+        edge = max(-pitch, min(pitch, distance)) if can_turn else 0
+        return round(edge + rubber_band(distance - edge))
 
     def scroll_position(self):
         distance = self.x - self.x0 if self.axis == 'x' else self.y - self.y0

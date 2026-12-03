@@ -1776,8 +1776,8 @@ class App:
             cancel_contact_press()
             contact, self.contact = self.contact, None
             if contact is not None:
-                if contact.files_view is not None and self.shift_files(contact.files_view, 0):
-                    MOTION.request_frame()
+                if contact.files_view is not None:
+                    self.reset_files_motion(contact.files_view)
                 if contact.scroll is not None and self.active_scroll() is contact.scroll:
                     contact.scroll.release(MOTION, 0, False)
             self.contact_timer.ready()
@@ -1823,12 +1823,11 @@ class App:
                 if area.x1 <= x <= area.x2 and area.y1 <= y <= area.y2:
                     view = self.current
                     caught = MOTION.stop(surface)
-                    if self.shift_files(view, 0):
-                        MOTION.request_frame()
             elif (active := self.active_scroll()) is not None and active.contains(self.scroll_area, x, y):
                 scroll = active
                 caught = MOTION.stop(scroll.content)
         self.contact = Contact(x, y, us, view, scroll)
+        self.contact.caught = caught
         self.contact.dragged = caught    # A touch that stops motion cannot activate a button.
         self.contact_released = False
         self.moon.set_touching(True)
@@ -1853,10 +1852,6 @@ class App:
         if contact is not None and contact.dragged and (contact.files_view is not None or contact.scroll is not None):
             self.scroll_releases.append((contact, us))
 
-    def files_drag_offset(self, contact):
-        delta = 1 if contact.x < contact.x0 else -1
-        return contact.visual_offset(delta in contact.files_view.files_arrows)
-
     def files_tap(self):
         return self.contact is None or not self.contact.dragged
 
@@ -1867,6 +1862,38 @@ class App:
         view.files_drag_surface.set_style_translate_x(offset, 0)
         return True
 
+    def clear_files_preview(self, view):
+        if view.files_preview is not None:
+            delete_widgets(view.files_preview)
+            view.files_preview = None
+            view.files_preview_tiles = ()
+            view.files_preview_delta = 0
+
+    def reset_files_motion(self, view):
+        MOTION.stop(view.files_drag_surface)
+        self.clear_files_preview(view)
+        if self.shift_files(view, 0):
+            MOTION.request_frame()
+
+    def prepare_files_preview(self, view, delta):
+        if delta == view.files_preview_delta:
+            return
+        pitch = view.files_pitch
+        if view.files_preview is None:
+            view.files_preview = box(view.files_drag_surface, 0, 0, pitch - G, 336)
+            view.files_preview_tiles = [self.make_file_tile(view.files_preview, i) for i in range(FILES_PAGE_SIZE)]
+        view.files_preview.set_x(pitch * (1 + delta))
+        view.files_preview_delta = delta
+        start = (self.files_page + delta) * FILES_PAGE_SIZE
+        files = self.sorted_files()[start:start + FILES_PAGE_SIZE]
+        ready = self.files_thumbs.ready if self.files_thumbs.allow_read_ahead else EMPTY
+        gates = self.gates()
+        mapping = (self.st().get('mmu') or EMPTY).get('ttg_map')
+        for i, tile in enumerate(view.files_preview_tiles):
+            key = file_revision(files[i]) if i < len(files) else None
+            metadata = self.moon.file_metadata(key) if key is not None else None
+            self.refresh_file_tile(tile, key, metadata, ready.get(key), gates, mapping)
+
     def finish_contact(self, _):
         if self.touch_pressed():
             self.sample_contact()
@@ -1874,7 +1901,14 @@ class App:
             if contact is not None and not self.guard():
                 scroll = contact.scroll
                 if (contact.files_view is not None and self.current is contact.files_view and not self.modal_open()):
-                    self.shift_files(contact.files_view, self.files_drag_offset(contact))
+                    view = contact.files_view
+                    if not contact.caught:
+                        delta = 1 if contact.page_x < contact.x0 else -1
+                        can_turn = delta in view.files_arrows
+                        offset = contact.visual_offset(can_turn, view.files_pitch)
+                        if offset and can_turn:
+                            self.prepare_files_preview(view, delta)
+                        self.shift_files(view, offset)
                 elif scroll is not None and self.active_scroll() is scroll and contact.axis == scroll.axis:
                     scroll.pull(contact.scroll_position())
                 # LVGL schedules the damaged viewport at its normal refresh cadence.
@@ -1894,8 +1928,7 @@ class App:
         for contact, us in releases:
             if contact.files_view is not None and self.current is contact.files_view and not self.modal_open():
                 if self.guard():
-                    if self.shift_files(contact.files_view, 0):
-                        MOTION.request_frame()
+                    self.reset_files_motion(contact.files_view)
                     continue
                 self.snap_files(contact, us)
             elif (scroll := contact.scroll) is not None and self.active_scroll() is scroll:
@@ -1919,26 +1952,31 @@ class App:
 
     def snap_files(self, contact, us):
         animate = self.printmode.speculative
-        kind, delta, travel = contact.release(us)
+        _, delta, _ = contact.release(us)
         view = contact.files_view
-        surface = view.files_drag_surface
-        offset = getattr(view, 'files_drag_x', 0)
+        offset = view.files_drag_x
         spec = SETTLE
-        if delta in view.files_arrows:
+        turn = not contact.caught and delta in view.files_arrows
+        if turn:
             if animate:
-                arrow = view.files_arrows[delta]
-                show_press(arrow)
-                release_press(arrow)
+                self.prepare_files_preview(view, delta)
+                pitch = view.files_pitch
+                # Rebase both grids around the incoming page without moving either on screen.
+                view.files_grid.set_x(pitch * (1 - delta))
+                view.files_preview.set_x(pitch)
+                view.files_grid, view.files_preview = view.files_preview, view.files_grid
+                view.files_tiles, view.files_preview_tiles = view.files_preview_tiles, view.files_tiles
+                view.files_preview_delta = -delta
+                offset += delta * pitch
+                self.shift_files(view, offset)
+                if offset * delta > 0:
+                    spec = FLICK
             self.files_turn(delta, swipe=True)
-            distance = max(abs(offset), min(view.files_viewport_span, abs(travel)), 16)
-            offset = delta * distance
-            if kind == 'fling':
-                spec = FLICK
-        if not animate:
-            if self.shift_files(view, 0):
-                MOTION.request_frame()
-        elif offset:
-            MOTION.start(surface, lambda t: self.shift_files(view, round(offset * (1 - t))), spec)
+        if animate and offset:
+            MOTION.start(view.files_drag_surface, lambda t: self.shift_files(view, round(offset * (1 - t))),
+                         spec, done=lambda: self.clear_files_preview(view), after_paint=turn)
+        else:
+            self.reset_files_motion(view)
 
     def backlight(self, v):
         set_backlight(v)
@@ -2223,6 +2261,8 @@ class App:
         self.show_view(view)
 
     def show_view(self, view):
+        if self.view == BROWSE_VIEWS['files'] and view != self.view:
+            self.reset_files_motion(self.current)
         if self.rail_target is not None and view != self.rail_target:
             self.cancel_rail_nav('destination-changed')
         if view == BOOT_VIEW:
@@ -3742,6 +3782,8 @@ class App:
         pages = max(1, (len(self.moon.files) + FILES_PAGE_SIZE - 1) // FILES_PAGE_SIZE)
         page = max(0, min(self.files_page + delta, pages - 1))
         if self.files_page != page:
+            if not swipe:
+                self.reset_files_motion(self.current)
             self.files_page = page
             self.render()
 
@@ -3849,6 +3891,7 @@ class App:
         count = text(self.scr, '', X0 + 164, ty(96, 'caption'), 'caption', TX3, width=120)
 
         def change_sort():
+            self.reset_files_motion(view)
             self.sort = 'name' if self.sort == 'new' else 'new'
             self.files_page = 0
             self.render()
@@ -3870,16 +3913,22 @@ class App:
         text(empty, 'No print files yet', 0, 64, 26, 'b', width=664, align='center')
         text(empty, 'Slice in OrcaSlicer or Anycubic Slicer Next\nand send it to the printer.',
              0, 102, 18, 'm', TX2, width=664, align='center', lines=2)
-        viewport = scroll_clip(self.scr, 120, 128, 664, 336)
-        grid = box(viewport, 0, 0, 664, 336)
-        grid.add_flag(lv.OBJ_FLAG.CLICKABLE)
+        width = 664
+        pitch = width + G
+        viewport = scroll_clip(self.scr, 120, 128, width, 336)
+        strip = box(viewport, -pitch, 0, 3 * pitch, 336)
+        grid = box(strip, pitch, 0, width, 336)
         view = self.current
-        view.files_drag_surface = grid
+        view.files_drag_surface = strip
+        view.files_grid = grid
         view.files_drag_x = 0
-        view.files_viewport_span = 664
+        view.files_pitch = pitch
+        view.files_preview = None
+        view.files_preview_tiles = ()
+        view.files_preview_delta = 0
         view.files_arrows = {delta: item[0] for delta, item in arrows.items()}
         view.files_ready = None
-        tiles = [self.make_file_tile(grid, i) for i in range(FILES_PAGE_SIZE)]
+        view.files_tiles = [self.make_file_tile(grid, i) for i in range(FILES_PAGE_SIZE)]
         previous = None
 
         def refresh():
@@ -3903,7 +3952,7 @@ class App:
             gates = self.gates()
             mapping = (self.st().get('mmu') or {}).get('ttg_map')
             visible_keys = list(rows)[:visible]
-            for i, tile in enumerate(tiles):
+            for i, tile in enumerate(view.files_tiles):
                 key = visible_keys[i] if i < visible else None
                 changed = self.refresh_file_tile(tile, key, rows.get(key), ready.get(key), gates, mapping) or changed
             view.files_ready = ready_revision
@@ -4298,7 +4347,7 @@ class App:
         def draw_choices(parent, gates, selected, want, color):
             nonlocal first_choices
             columns = min(4, len(gates))
-            bw = (592 - G * (columns - 1)) // columns
+            bw = 134 if len(gates) > 4 else (592 - G * (columns - 1)) // columns
             pitch = bw + G
             scroll.resize(MOTION, len(gates) * pitch - G + 6)
             if first_choices and selected is not None and selected >= columns:
@@ -4883,8 +4932,8 @@ class App:
         self.settings_row(content, 0, 84, cw, 'storage', 'Storage', storage)
         self.settings_row(content, cw + G, 84, cw, 'stock', 'Screen', 'Dims after ' + dim_after)
         about = Region(content, 0, 168, CW, 76)
-        text(content, 'Stock screen restarts the printer into the Anycubic interface.',
-             0, 352 - BODY_Y, 'caption', TX3, width=CW)
+        text(self.scr, 'Stock screen restarts the printer into the Anycubic interface.',
+             X0, 352, 'caption', TX3, width=CW)
         bw = (CW - 2 * G) // 3
         button(self.scr, X0, ACT_Y, bw, ACT_H, 'Restart screen', 'n', 'restart', cb=lambda: self.hard_exit(3))
         system = Region(self.scr, X0 + bw + G, ACT_Y, 2 * bw + G, ACT_H)
