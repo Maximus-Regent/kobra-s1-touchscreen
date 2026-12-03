@@ -26,6 +26,8 @@ Every PR updates the `Unreleased` section.
   walkthrough evidence and keep original-size captures available alongside the larger copies.
 - Coalesce Moonraker readings into one live frame, animate progress when it changes, and steady the print ETA.
   Print shows the part fan speed, and pause, resume and completion bypass the live frame delay.
+- Add clickable 4K galleries to the README, refresh eight screen captures, and check documentation media for
+  private metadata during repository verification.
 
 ### Improved
 
