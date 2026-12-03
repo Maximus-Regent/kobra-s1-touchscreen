@@ -1,0 +1,67 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Home v8 · printer hero</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700;750;800&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;background:#000}
+.ks{--bg:#000;--s:#1c1f24;--s2:#2b2f36;--tx:#fff;--tx2:#b9bec6;--tx3:#8a9099;--pri:#f2f3f5;--ok:#4fd88a;
+ width:800px;height:480px;overflow:hidden;display:grid;grid-template-columns:104px 1fr;background:var(--bg);color:var(--tx);position:relative;
+ font-family:"Inter",-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.15px;font-size:18px;line-height:1.25}
+.ks *{box-sizing:border-box}
+svg.i{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.rail{background:#0a0b0d;display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:4px}
+.ri{width:92px;height:76px;border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--tx3);font-size:18px;font-weight:600;letter-spacing:-.3px}
+.ri svg.i{width:30px;height:30px;stroke-width:2}
+.ri.on{background:var(--s);color:var(--tx)}.ri.sp{flex:1;height:auto}
+.body{position:relative;min-width:0}
+.tb{position:absolute;left:18px;right:18px;top:0;height:60px;display:flex;align-items:center;justify-content:space-between;font-size:20px;color:var(--tx2);font-weight:500;white-space:nowrap;z-index:2}
+.tb .l,.tb .r{display:flex;align-items:center;gap:16px}
+.tb .v{color:var(--tx);font-weight:600;display:flex;align-items:center;gap:5px}
+.tb .v svg.i{width:22px;height:22px;color:var(--tx3)}
+.tb .ttl{color:var(--tx);font-weight:650;font-size:22px}
+.pill{height:48px;padding:0 16px 0 12px;border-radius:14px;background:var(--s);display:flex;align-items:center;gap:8px;color:var(--tx);font-weight:650;font-size:18px}
+.mut{color:var(--tx2)}
+.b{border-radius:16px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:650;font-size:20px;background:var(--s);color:var(--tx);height:64px;white-space:nowrap}
+.b.pri{background:var(--pri);color:#000}
+.b svg.i{width:26px;height:26px;stroke-width:2.4}
+.tile{background:var(--s);border-radius:16px}
+/* hero: the pre-rendered printer frame, 1:1 pixels, on true black */
+.hero{position:absolute;left:4px;top:62px;width:304px;height:404px;image-rendering:auto}
+.hint{position:absolute;left:4px;width:304px;top:452px;display:flex;justify-content:center;gap:6px}
+.hint i{width:6px;height:6px;border-radius:3px;background:#3a3e45;display:block}.hint i.on{width:18px;background:#8a9099}
+.right{position:absolute;left:318px;right:18px;top:62px;bottom:16px;display:flex;flex-direction:column;gap:10px}
+.last{flex:1;min-height:0;border-radius:16px;background:#121418;position:relative;display:flex;align-items:center;justify-content:center}
+.slot{display:flex;align-items:center;gap:10px;padding:0 12px;height:60px;border-radius:16px;background:var(--s)}
+.slot .m{font-size:19px;font-weight:700;line-height:1.1}.slot .s{font-size:18px;color:var(--tx2)}
+</style></head><body>
+<div class="ks" id="ks"></div>
+<script>
+const IC={sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+ home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',fil:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/>',
+ files:'<path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
+ set:'<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+ tune:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+ wifi:'<path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/>',
+ noz:'<path d="M7 3h10v5H7zM9 8h6l-1.6 5h-2.8zM12 16v.5M12 20v.5"/>',bed:'<path d="M3 16h18M5 16v3M19 16v3M8 12c0-1.6 1.6-1.6 1.6-3.2S8 7.2 8 5.6M12 12c0-1.6 1.6-1.6 1.6-3.2S12 7.2 12 5.6M16 12c0-1.6 1.6-1.6 1.6-3.2S16 7.2 16 5.6"/>',
+ again:'<path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/>'};
+const I=(k,st)=>`<svg class="i" viewBox="0 0 24 24" ${st?`style="${st}"`:''}>${IC[k]}</svg>`;
+const q=new URLSearchParams(location.search);
+const LIGHT=q.get('light')==='on';
+const HERO=q.get('hero')||'hero_frame.png';
+/* the real loaded spools, slot 1..4 */
+const SL=[{c:'#F2F2EE',m:'PETG',n:'White',g:610,r:.61},{c:'#9EA6B4',m:'PLA',n:'Grey',g:420,r:.42},{c:'#212721',m:'PLA',n:'Charcoal',g:780,r:.78},{c:'#0086D6',m:'PLA',n:'Blue',g:350,r:.35}];
+const ring=c=>{const n=parseInt(c.slice(1),16),l=((n>>16&255)*.3+(n>>8&255)*.59+(n&255)*.11)/255;return l<.3?'#9aa0a8':c};
+function spool(c,s,rem){const R=s/2,w=Math.max(4,s*.1),ro=R-w/2,ri=ro-w/2-2,C=2*Math.PI*ro;
+ return `<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}" style="flex:none;display:block"><circle cx="${R}" cy="${R}" r="${ro}" stroke="#30353c" stroke-width="${w}" fill="none"/><circle cx="${R}" cy="${R}" r="${ro}" stroke="${ring(c)}" stroke-width="${w}" fill="none" stroke-linecap="round" stroke-dasharray="${C*rem} ${C}" transform="rotate(-90 ${R} ${R})"/><circle cx="${R}" cy="${R}" r="${ri*.86}" fill="${c}"/><circle cx="${R}" cy="${R}" r="${ri*.86}" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="1.5"/><circle cx="${R}" cy="${R}" r="${ri*.3}" fill="#000"/></svg>`}
+const NAV=[['home','Home'],['fil','Filament'],['files','Files'],['tune','Controls']];
+const rail=`<div class="rail">${NAV.map((n,i)=>`<div class="ri${i===0?' on':''}">${I(n[0])}${n[1]}</div>`).join('')}<div class="ri sp"></div><div class="ri">${I('set')}Settings</div></div>`;
+const thumb=`<svg width="150" height="150" viewBox="0 0 100 100"><defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfe3f0"/><stop offset="1" stop-color="#9ec2db"/></linearGradient><linearGradient id="l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0078c2"/><stop offset="1" stop-color="#005a92"/></linearGradient><linearGradient id="r" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#004d7d"/><stop offset="1" stop-color="#003a5e"/></linearGradient></defs><ellipse cx="50" cy="86" rx="34" ry="6" fill="rgba(0,0,0,.35)"/><path d="M14 46 L50 64 L86 46 L50 28Z" fill="#3ca6e6"/><path d="M14 46 L14 62 Q14 66 18 68 L50 84 L50 64Z" fill="url(#l)"/><path d="M50 64 L86 46 L86 62 Q86 66 82 68 L50 84Z" fill="url(#r)"/><ellipse cx="50" cy="46" rx="9" ry="4.5" fill="#00365a"/><path d="M38 38 L38 18 L50 12 L62 18 L62 38 L50 44Z" fill="#e4e4df"/><path d="M38 18 L50 24 L62 18 L50 12Z" fill="#fbfbf8"/><path d="M50 24 L62 18 L62 38 L50 44Z" fill="#bdbdb6"/></svg>`;
+document.getElementById('ks').innerHTML = rail + `<div class="body">
+ <div class="tb"><div class="l"><span class="ttl">Kobra S1</span><span style="color:var(--ok);font-weight:700">Ready</span></div>
+  <div class="r"><span class="v">${I('noz')}24°</span><span class="v">${I('bed')}23°</span>${I('wifi','width:22px;height:22px')}<span>4:05 PM</span><div class="pill">${I('sun',LIGHT?'fill:currentColor':'')}Light</div></div></div>
+ <img class="hero" src="${HERO}">
+ <div class="right">
+  <div class="last">${thumb}<div style="position:absolute;left:14px;bottom:10px;right:14px;display:flex;align-items:baseline;gap:10px"><span style="font-size:22px;font-weight:800;letter-spacing:-.5px">cable-clip-v3</span><span class="mut">3h 14m</span></div><div style="position:absolute;left:14px;top:10px" class="mut">Last print</div></div>
+  <div class="b pri">${I('again')}Print again</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${SL.map(s=>`<div class="slot">${spool(s.c,40,s.r)}<div><div class="m">${s.m}</div><div class="s">${s.g} g</div></div></div>`).join('')}</div>
+ </div></div>`;
+</script></body></html>
