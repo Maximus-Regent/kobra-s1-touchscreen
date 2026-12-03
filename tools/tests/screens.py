@@ -1,0 +1,625 @@
+#!/usr/bin/env python3
+"""Render and compare the touchscreen matrix using the headless LVGL host build."""
+
+import argparse
+from collections import defaultdict, deque
+from concurrent.futures import Future
+from contextlib import contextmanager
+import faulthandler
+import fcntl
+from html import escape
+from importlib.util import module_from_spec, spec_from_file_location
+import json
+import os
+from pathlib import Path
+import resource
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
+
+from screens_layout import Layout
+
+
+SCRIPT = Path(__file__).resolve()
+ROOT = SCRIPT.parents[2]
+SIZE = (800, 480)
+WORKER_TIMEOUT = 150
+BASELINE_PREFIX = '.screens-baseline-'
+EPOCH = 1_790_767_800
+JOB = 'Lift handle.gcode.3mf'
+LONG_JOB = 'Storage compartment with reinforced mounting brackets and extra long hinges - revised production sample.gcode.3mf'
+MMU = {
+    'action': 'Idle', 'num_gates': 4, 'gate': -1, 'filament': 'unloaded', 'ttg_map': [0, 1, 2, 3],
+    'gate_status': [1, 1, 1, 1], 'gate_color': ['e53935', 'eeeeee', '40464e', '5078dc'],
+    'gate_material': ['PLA', 'PLA', 'PETG', 'PLA'],
+}
+
+
+def printer_state(state='standby', *, heating=False, runout=False, **extra):
+    active = state in ('printing', 'paused', 'complete')
+    progress = 0 if heating else 1 if state == 'complete' else .38 if active else 0
+    return {
+        'online': True, 'webhooks': {'state': 'ready'}, 'idle_timeout': {'state': 'Printing' if active else 'Idle'},
+        'heaters': {'available_heaters': ['extruder', 'heater_bed']}, 'toolhead': {'homed_axes': 'xyz'},
+        'extruder': {'temperature': 145 if heating else 220 if active else 24, 'target': 220 if active else 0},
+        'heater_bed': {'temperature': 60 if active else 22, 'target': 60 if active else 0},
+        'print_stats': {'state': state, 'filename': JOB if active else '', 'print_duration': 30 if heating else 2040,
+                        'info': {'current_layer': 48 if progress else 0, 'total_layer': 123},
+                        'message': 'Filament ran out on slot 2.' if runout else 'The sample print failed.'},
+        'display_status': {'progress': progress}, 'virtual_sdcard': {'progress': progress},
+        'gcode_move': {'speed_factor': 1.25},
+        'mmu': {**MMU, 'gate': 1 if active else -1, 'filament': 'loaded' if active else 'unloaded',
+                'gate_status': [1, 0, 1, 1] if runout else MMU['gate_status']},
+        **extra,
+    }
+
+
+def make_thumbnails(directory):
+    paths = []
+    for number, color in enumerate(('#e46765', '#d8dce0', '#617389', '#7f9ced')):
+        image = Image.new('RGBA', (320, 200))
+        draw = ImageDraw.Draw(image)
+        draw.polygon([(49, 103), (145, 42), (274, 65), (177, 132)], fill=color)
+        draw.polygon([(49, 103), (177, 132), (177, 165), (49, 136)], fill='#515963')
+        draw.polygon([(177, 132), (274, 65), (274, 99), (177, 165)], fill='#323941')
+        draw.ellipse((123, 71, 197, 95), fill='#323941')
+        path = directory / f'plate-{number}.png'
+        image.save(path)
+        paths.append(str(path))
+    return paths
+
+
+class Clock:
+    """Synthetic elapsed time drives the Python state machine and LVGL together."""
+
+    def __init__(self):
+        self.ms = 0
+
+    def monotonic(self):
+        return 100 + self.ms / 1000
+
+    def wall(self):
+        return EPOCH + self.ms / 1000
+
+
+class InlineExecutor:
+    """Publish real thumbnail worker results in a reproducible pump order."""
+
+    def __init__(self, **_kwargs):
+        pass
+
+    def submit(self, work, *args):
+        future = Future()
+        try:
+            future.set_result(work(*args))
+        except Exception as error:
+            future.set_exception(error)
+        return future
+
+
+def quiet(*_args, **_kwargs):
+    pass
+
+
+class Renderer:
+    def __init__(self, output):
+        self.output = output
+        self.cases = {}
+        self.clock = Clock()
+        self.network_attempts = []
+
+    def block_network(self, event, _args):
+        if event in ('socket.connect', 'socket.getaddrinfo', 'socket.sendto', 'socket.gethostbyname'):
+            self.network_attempts.append(event)
+            raise RuntimeError(f'Network access in screenshot fixture ({event})')
+
+    def install(self, source, work):
+        # Use the tested in-process framebuffer and app staging from the growth test.
+        spec = spec_from_file_location('growth_deadline', SCRIPT.with_name('check-growth-deadline.py'))
+        fixtures = module_from_spec(spec)
+        spec.loader.exec_module(fixtures)
+        fixtures.stage_app(work, source / 'app')
+        self.thumbnails = make_thumbnails(work)
+        for key in tuple(os.environ):
+            if key.startswith('KOBRA_') and key != 'KOBRA_HOST_LVGL':
+                del os.environ[key]
+        os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_HERO_TINT_WORKER='0', KOBRA_INSTANT_NAV='0',
+                          KOBRA_CACHE=str(work / 'cache'), KOBRA_MOONRAKER='http://127.0.0.1:1',
+                          KOBRA_ADAPTIVE_RAM='0', KOBRA_PRINTMODE='0', TZ='UTC')
+        hero_source = source / 'native/hero_display/hero_display.c'
+        if hero_source.is_file():
+            library = work / 'host-hero-display.so'
+            subprocess.run(['cc', '-O3', '-shared', '-fPIC', str(hero_source), '-o', str(library)], check=True)
+            os.environ['KOBRA_HERO_DISPLAY_LIB'] = str(library)
+
+        time.time = self.clock.wall
+        time.monotonic = self.clock.monotonic
+        time.monotonic_ns = lambda: 100_000_000_000 + self.clock.ms * 1_000_000
+        sys.addaudithook(self.block_network)
+        main, moon, lv = fixtures.host_lvgl(work)
+        self.main, self.moon, self.lv = main, moon, lv
+        self.framebuffer = fixtures.host_lvgl.keep[0]
+        self.layout = Layout(lv, main)
+        main.ICONS = str(work / 'assets/lucide-sub.ttf')
+        main.App.create_display_pipeline = quiet  # FULL buffer as in design/host/sim.py
+        main.App.create_pointer = lambda app: SimpleNamespace(
+            indev=lv.evdev_create(lv.INDEV_TYPE.POINTER, None), reports=SimpleNamespace(queue=()))
+        main.Foreground.set_nice = quiet
+        main.available_kib = lambda: 100_000
+        main.shutil.disk_usage = lambda _: SimpleNamespace(free=64_200_000_000)
+
+        import thumb_cache
+        thumb_cache.ThreadPoolExecutor = InlineExecutor
+        thumb_cache.lower_worker_priority = quiet
+
+        class FixtureMoon(moon.Moon):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self.state = self.last_online = printer_state()
+                self.light = False
+                self.net = {'ssid': 'Workshop', 'ip': '192.0.2.20', 'signal': -49}
+                self.versions = '2.7.2.7', '20261123_01_test'
+
+            _subscribe = _initial_status = _refresh_loop = _job_loop = _meta_loop = request_versions = quiet
+
+        main.Moon = FixtureMoon
+        self.app = main.App()
+        self.files([JOB, 'Cable guide.gcode.3mf', 'Bench tray.gcode.3mf'])
+
+    def files(self, paths):
+        moon = self.app.moon
+        items = [{'path': path, 'modified': EPOCH - 60 * i, 'size': 400_000 + i} for i, path in enumerate(paths)]
+        moon.files, moon.files_ready = items, True
+        moon.files_ver += 1
+        moon._by_path = {record['path']: record for record in items}
+        moon._meta = {
+            record['path']: {'_revision': self.moon.file_revision(record), 'time': 3264 + i * 600, 'weight': 49 + i,
+                             'layers': 123, 'swaps': 2, 'thumb': self.thumbnails[i % len(self.thumbnails)],
+                             'tools': [{'t': 0, 'type': 'PLA', 'color': 0xe53935},
+                                       {'t': 1, 'type': 'PLA', 'color': 0xeeeeee}]}
+            for i, record in enumerate(items)
+        }
+        self.app.files_page = 0
+        self.app.request_update()
+
+    def state(self, state):
+        moon = self.app.moon
+        if state.get('online'):
+            moon.last_online = state
+            moon.offline_since = None
+        else:
+            moon.offline_since = self.clock.monotonic() - 46
+        moon._publish_state(state)
+        self.app.render()
+
+    def pump(self, frames=18):
+        for _ in range(frames):
+            self.clock.ms += 16
+            self.lv.tick_inc(16)
+            self.app.handle_wake()
+            self.lv.timer_handler()
+
+    def shot(self, name, view, *, labels=(), overlay=False):
+        app, lv = self.app, self.lv
+        self.pump()
+        actual_view = app.view[1]
+        if actual_view != view or lv.screen_active()._pointer != app.scr._pointer or app.failed_view:
+            raise RuntimeError(f'{name}: wanted {view}, got {app.view!r} (failed view {app.failed_view!r})')
+        if overlay and not app.modal_open():
+            raise RuntimeError(f'{name}: expected an open overlay')
+        lv._lvgl.lv_refr_now(lv.ffi.NULL)
+        pixels = bytes(lv.ffi.buffer(self.framebuffer))
+        image = Image.frombytes('RGB', SIZE, pixels, 'raw', 'BGRX')
+        image.save(self.output / f'{name}.png', compress_level=1)
+        observed, findings, metrics = self.layout.check(app, image)
+        for expected in labels:
+            if not any(expected in text for text in observed):
+                findings.append({'check': 'scenario label', 'subject': expected, 'severity': 1,
+                                 'detail': f'Expected {expected!r} is absent from the capture'})
+        if view == 'home':
+            title = next((obj for obj in self.layout.children(app.scr)
+                          if isinstance(obj, lv.label) and obj.get_text() == 'Kobra S1'), None)
+            if title is not None and title.get_y() != 16:
+                findings.append({'check': 'scenario layout', 'subject': 'Home title',
+                                 'severity': abs(title.get_y() - 16),
+                                 'detail': f'Home title is at y={title.get_y()}, expected y=16'})
+        self.cases[name] = {'findings': findings, **metrics}
+        print(f'{name}: {len(findings)} findings', flush=True)
+
+    def matrix(self):
+        app, moon = self.app, self.app.moon
+        for name, state in (
+            ('ready', printer_state()),
+            ('heating', printer_state('printing', heating=True)),
+            ('printing', printer_state('printing')),
+            ('paused', printer_state('paused')),
+            ('runout', printer_state('paused', runout=True)),
+        ):
+            self.state(state)
+            app.browse = True  # Menu from the active print, including before its first layer.
+            app.nav('home')
+            for light in (False, True):
+                moon.light = light
+                app.render()
+                lamp = 'on' if light else 'off'
+                self.shot(f'home-{name}-light-{lamp}', 'home', labels=('Kobra S1', f'Light {lamp}'))
+
+        self.state(printer_state('error'))
+        for lamp in ('off', 'on'):
+            moon.light = lamp == 'on'
+            app.render()
+            self.shot(f'home-error-light-{lamp}', 'error', labels=(f'Light {lamp}',))
+        moon.light = False
+        self.state(printer_state(webhooks={'state': 'startup'}))
+        self.shot('home-startup', 'offline', labels=('Almost ready',))
+        self.state({'online': False})
+        self.shot('home-offline', 'offline', labels=('Printer offline',))
+
+        self.state(printer_state(mmu={**MMU, 'gate': 0, 'filament': 'loaded'}))
+        app.nav('filament')
+        self.shot('filament-loaded', 'filament', labels=('Loaded',))
+        self.state(printer_state(mmu={**MMU, 'gate_status': [0, 0, 0, 0]}))
+        self.shot('filament-empty', 'filament', labels=('Empty',))
+        self.state(printer_state('printing'))
+        app.browse = True
+        app.nav('filament')
+        app.sel_slot = 1
+        app.render()
+        self.shot('filament-active', 'filament', labels=('Feeding',))
+        self.state(printer_state(mmu_machine={'unit_0': {'dryer_status': 'running', 'dryer_temp': 39,
+                                                         'dryer_target_temp': 45, 'dryer_remaining': 132}}))
+        app.done_seen = app.print_seq
+        app.nav('filament')
+        self.shot('filament-dryer', 'filament', labels=('Drying 45°',))
+
+        for name, paths in (
+            ('empty', []), ('one-page', [JOB, 'Cable guide.gcode.3mf', 'Bench tray.gcode.3mf']),
+            ('many-pages', [JOB, *(f'Workshop part {i:02}.gcode.3mf' for i in range(1, 19))]),
+            ('long-names', [LONG_JOB, JOB]),
+        ):
+            self.files(paths)
+            app.nav('files')
+            if name == 'many-pages':
+                app.files_turn(1)
+            self.shot(f'files-{name}', 'files', labels={
+                'empty': ('No print files',), 'one-page': ('Lift handle',),
+                'many-pages': ('2 /', 'Workshop part 06'), 'long-names': ('Storage compartment',),
+            }[name])
+
+        app.open_start(JOB)
+        self.shot('start', 'start', labels=('Lift handle',))
+        app.pick_slot(JOB, app.plan(JOB, moon.meta(JOB))[0])
+        self.shot('start-slot-picker', 'start', overlay=True, labels=('Slot 1', 'Slot 4'))
+        app.close_overlay()
+
+        app.nav('controls')
+        self.shot('controls-temperature', 'controls', labels=('Nozzle', 'Bed'))
+        app.ctl_tab = 'move'
+        app.render()
+        self.shot('controls-move', 'controls', labels=('Home',))
+        moon.notice = ('X axis homed', False, self.clock.monotonic())
+        app.request_update()
+        self.shot('toast', 'controls', labels=('X axis homed',))
+        moon.notice = ('Move didn’t work: Must home axis first.', True, self.clock.monotonic())
+        app.request_update()
+        self.shot('dialog-command-error', 'controls', overlay=True, labels=('OK',))
+        app.dismiss_toast()
+        app.nav('settings')
+        self.shot('settings', 'settings', labels=('Workshop',))
+
+        self.state(printer_state('printing'))
+        self.shot('print-printing', 'print', labels=('Lift handle',))
+        app.tune()
+        self.shot('tune', 'print', overlay=True, labels=('125%',))
+        app.close_overlay()
+        self.state(printer_state('paused'))
+        self.shot('print-paused', 'print')
+        self.state(printer_state('paused', runout=True))
+        self.shot('print-runout', 'print')
+        self.state(printer_state('complete'))
+        self.shot('print-done', 'done')
+
+
+def check_assets(app):
+    # Catch an unhydrated checkout before LVGL silently falls back to placeholder art.
+    for name in ('boot-assets/startup.raw', 'boot-assets/hero.raw', 'assets/ace/base.z',
+                 'assets/icons/icons.pack', 'hero/kobra_printer/manifest.json'):
+        path = app / name
+        if path.is_file():
+            with path.open('rb') as asset:
+                if asset.read(42).startswith(b'version https://git-lfs.github.com/spec/v1'):
+                    raise RuntimeError(f'Missing LFS data for {path}. Populate the local Git LFS cache first.')
+
+
+def render_worker(source, output):
+    check_assets(source / 'app')
+    with tempfile.TemporaryDirectory(prefix='kobra-render-') as temporary:
+        work = Path(temporary)
+        renderer = Renderer(output)
+        try:
+            renderer.install(source, work)
+            renderer.matrix()
+        finally:
+            for path in work.glob('app.log*'):
+                (output / path.name).write_bytes(path.read_bytes())
+        tracebacks = sum(path.read_text(encoding='utf-8').count('Traceback (most recent call last)')
+                         for path in output.glob('app.log*'))
+        data = {'cases': renderer.cases, 'rss_mib': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+                'tracebacks': tracebacks, 'network_attempts': renderer.network_attempts}
+        (output / 'audit.json').write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+
+
+class Git:
+    def __init__(self, root):
+        self.root = root
+        self.temp = Path(tempfile.gettempdir()).resolve()
+        if self.usable('git'):
+            self.executable = 'git'
+            return
+        if 'microsoft' not in os.uname().release.lower():
+            raise RuntimeError(f'--baseline needs Git and Git LFS that can read the checkout at {root}')
+        if not self.usable('git.exe'):
+            raise RuntimeError(f'--baseline needs Git and Git LFS that can read {root}. '
+                               'Install Git LFS in WSL or make Git for Windows with Git LFS available on PATH.')
+        self.executable = 'git.exe'
+        windows_temp = subprocess.check_output(['cmd.exe', '/d', '/c', 'echo %TEMP%'], cwd='/mnt/c', text=True).strip()
+        self.temp = self.host_path(windows_temp).resolve()
+
+    def usable(self, executable):
+        try:
+            return all(subprocess.run([executable, *args], cwd=self.root, capture_output=True).returncode == 0
+                       for args in (('rev-parse', '--show-toplevel'), ('lfs', 'version')))
+        except FileNotFoundError:
+            return False
+
+    def host_path(self, path):
+        if self.executable == 'git.exe':
+            path = subprocess.check_output(['wslpath', '-u', path], text=True).strip()
+        return Path(path)
+
+    def run(self, *args, cwd=None, pass_fds=()):
+        return subprocess.check_output([self.executable, *args], cwd=cwd or self.root, encoding='utf-8',
+                                       pass_fds=pass_fds,
+                                       env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_NO_LAZY_FETCH': '1',
+                                            'GIT_TERMINAL_PROMPT': '0'}).strip()
+
+    def prune_baselines(self):
+        # Git's general prune can remove other users' worktrees. Only reclaim our registered staging paths.
+        for record in self.run('worktree', 'list', '--porcelain', '-z').split('\0\0'):
+            heading, _, attributes = record.partition('\0')
+            raw = heading.removeprefix('worktree ')
+            candidate = Path(raw)
+            if candidate.name != 'tree' or not candidate.parent.name.startswith(BASELINE_PREFIX):
+                continue
+            # A WSL and a Windows Git process can share a repository but record different path styles.
+            if self.executable == 'git.exe' and raw.startswith('/') and not raw.startswith('//'):
+                continue
+            if self.executable == 'git' and not candidate.is_absolute():
+                continue
+            tree = self.host_path(raw)
+            stage = tree.parent
+            reported_stale = any(field.startswith('prunable ') for field in attributes.split('\0'))
+            # Git may expand the Windows short path returned for %TEMP%.
+            in_temp = stage.parent.is_dir() and stage.parent.samefile(self.temp)
+            if not in_temp or stage.is_symlink() or tree.is_symlink():
+                if reported_stale and not tree.exists():
+                    self.run('worktree', 'remove', '--force', raw)
+                continue
+            # DrvFS locks reached through a short path and its long alias can be independent.
+            stage = self.temp / stage.name
+            tree = stage / 'tree'
+            try:
+                lease = (stage / 'lease').open('rb')
+            except FileNotFoundError:
+                if reported_stale and not tree.exists():
+                    self.run('worktree', 'remove', '--force', raw)
+                continue
+            with lease:
+                try:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                # Another invocation may have removed this worktree while we were reading the list.
+                if stage.is_dir() and (tree.is_dir() or reported_stale):
+                    self.run('worktree', 'remove', '--force', raw, pass_fds=(lease.fileno(),))
+                    shutil.rmtree(stage)
+
+    @contextmanager
+    def worktree(self, commit):
+        with tempfile.TemporaryDirectory(prefix=BASELINE_PREFIX, dir=self.temp) as temporary:
+            tree = Path(temporary) / 'tree'
+            git_path = str(tree)
+            if self.executable == 'git.exe':
+                git_path = subprocess.check_output(['wslpath', '-w', git_path], text=True).strip()
+            with (tree.parent / 'lease').open('xb') as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                held = (lease.fileno(),)
+                self.run('worktree', 'add', '--quiet', '--detach', '--no-checkout', git_path, commit, pass_fds=held)
+                try:
+                    # This is a disposable index. Check out renderer inputs only, including the app's LFS files.
+                    self.run('checkout', 'HEAD', '--', 'app', cwd=tree, pass_fds=held)
+                    hero = 'native/hero_display/hero_display.c'
+                    if self.run('ls-tree', 'HEAD', hero, cwd=tree, pass_fds=held):
+                        self.run('checkout', 'HEAD', '--', hero, cwd=tree, pass_fds=held)
+                    self.run('lfs', 'checkout', 'app/**', cwd=tree, pass_fds=held)
+                    yield tree, held
+                finally:
+                    self.run('worktree', 'remove', '--force', git_path, pass_fds=held)
+
+
+def run_render(source, output, *, pass_fds=()):
+    output.mkdir()
+    started = time.perf_counter()
+    log = output / 'renderer.log'
+    try:
+        with log.open('w', encoding='utf-8') as stream:
+            result = subprocess.run([sys.executable, '-B', str(SCRIPT), '--worker', str(source), str(output)],
+                                    stdout=stream, stderr=subprocess.STDOUT, timeout=WORKER_TIMEOUT, pass_fds=pass_fds,
+                                    env={**os.environ, 'PYTHONHASHSEED': '0'})
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f'Render exceeded {WORKER_TIMEOUT} s. See {log}') from error
+    if result.returncode:
+        raise RuntimeError(f'Render failed ({result.returncode}). See {log}\n' + log.read_text()[-3000:])
+    data = json.loads((output / 'audit.json').read_text(encoding='utf-8'))
+    data['renderer_tracebacks'] = log.read_text(encoding='utf-8').count('Traceback (most recent call last)')
+    data['seconds'] = time.perf_counter() - started
+    print(f'{output.name}: {len(data["cases"])} cases, {data["seconds"]:.1f} s, '
+          f'{data["rss_mib"]:.1f} MiB peak RSS, {data["tracebacks"]} app tracebacks', flush=True)
+    return data
+
+
+def compare(output, cases, baseline_ref, current_ref):
+    diff_dir = output / 'diff'
+    diff_dir.mkdir()
+    rows = []
+    for case in cases:
+        paths = [output / run / f'{case}.png' for run in ('baseline', 'current', 'diff')]
+        with Image.open(paths[0]) as before, Image.open(paths[1]) as after:
+            red, green, blue = ImageChops.difference(before, after).split()
+            mask = ImageChops.lighter(ImageChops.lighter(red, green), blue).point(lambda pixel: 255 if pixel else 0)
+            changed = mask.histogram()[255]
+            diff = ImageOps.grayscale(after).point(lambda pixel: pixel // 4).convert('RGB')
+            diff.paste('#ff4693', (0, 0, *SIZE), mask)
+            diff.save(paths[2], compress_level=1)
+        rows.append((case, changed, paths))
+
+    # Keep changed panels at 4× and bound each PNG's decoded size, even if every case changes.
+    pages = []
+    unchanged = []
+    font = ImageFont.load_default(size=18)
+    for row in rows:
+        if row[1]:
+            pages.append(([row], 4))
+        else:
+            unchanged.append(row)
+    pages.extend((unchanged[i:i + 4], 1) for i in range(0, len(unchanged), 4))
+    links = {}
+    for index, (page, scale) in enumerate(pages, 1):
+        width, height = (value * scale for value in SIZE)
+        canvas = Image.new('RGB', (3 * width + 64, len(page) * (height + 52) + 24), '#15181c')
+        draw = ImageDraw.Draw(canvas)
+        filename = 'contact-sheet.png' if index == 1 else f'contact-sheet-{index:02}.png'
+        for line, (case, changed, paths) in enumerate(page):
+            links[case] = filename
+            y = line * (height + 52) + 12
+            for column, (label, path) in enumerate(zip(('Baseline', 'Current', 'Diff'), paths)):
+                x = 16 + column * (width + 16)
+                detail = f'{case} | {label} | {changed / (SIZE[0] * SIZE[1]):.2%} changed'
+                draw.text((x, y + 8), detail, fill='white', font=font)
+                with Image.open(path) as image:
+                    canvas.paste(image.resize((width, height), Image.Resampling.NEAREST), (x, y + 36))
+        canvas.save(output / filename, compress_level=1)
+
+    html = ['<!doctype html><html lang="en"><meta charset="utf-8"><title>Kobra screen comparison</title>',
+            '<style>body{font:16px system-ui;background:#15181c;color:#eee;margin:24px} article{margin:24px 0}'
+            'section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}figure{margin:0}'
+            'img{width:100%;image-rendering:pixelated}a{color:#9dc8ff}.changed{color:#ff8eb7}</style>',
+            '<h1>Kobra screen comparison</h1>', f'<p>Baseline <code>{escape(baseline_ref)}</code> · '
+            f'Current <code>{escape(current_ref)}</code> · Magenta marks changed RGB pixels.</p>',
+            '<p><a href="baseline/audit.json">Baseline audit</a> · <a href="current/audit.json">Current audit</a></p>']
+    percentages = {}
+    for case, changed, paths in rows:
+        percent = percentages[case] = 100 * changed / (SIZE[0] * SIZE[1])
+        css = 'changed' if changed else ''
+        html.append(f'<article><h2 class="{css}">{case} · {percent:.2f}% ({changed:,} pixels)</h2>'
+                    f'<p><a href="{links[case]}">PNG sheet</a></p><section>')
+        for label, path in zip(('Baseline', 'Current', 'Diff'), paths):
+            relative = path.relative_to(output).as_posix()
+            html.append(f'<figure><a href="{relative}"><img loading="lazy" src="{relative}" alt="{label} {case}">'
+                        f'</a><figcaption>{label}</figcaption></figure>')
+        html.append('</section></article>')
+    (output / 'contact-sheet.html').write_text('\n'.join(html) + '\n', encoding='utf-8')
+    (output / 'diff-percent.json').write_text(json.dumps(percentages, indent=2) + '\n', encoding='utf-8')
+    return percentages
+
+
+def failures(current, baseline, max_rss, max_diff, percentages):
+    failed = False
+    for case, result in current['cases'].items():
+        previous = baseline['cases'][case]['findings'] if baseline else ()
+        old = defaultdict(deque)
+        for item in sorted(previous, key=lambda item: item['severity'], reverse=True):
+            old[item['check'], item['subject']].append(item['severity'])
+        for item in sorted(result['findings'], key=lambda item: item['severity'], reverse=True):
+            severities = old[item['check'], item['subject']]
+            existing = bool(severities) and item['severity'] <= severities[0]
+            if existing:
+                severities.popleft()
+            prefix = 'existing' if existing else 'FAIL'
+            print(f'{prefix} {case} {item["check"]}: {item["detail"]}')
+            failed |= not existing
+    for run in (current, baseline):
+        if run is None:
+            continue
+        if run['tracebacks'] or run['renderer_tracebacks']:
+            print('FAIL traceback (see app.log and renderer.log)')
+            failed = True
+        if run['network_attempts']:
+            print(f'FAIL blocked network attempts: {run["network_attempts"]}')
+            failed = True
+    if max_rss is not None and current['rss_mib'] > max_rss:
+        print(f'FAIL peak RSS {current["rss_mib"]:.1f} MiB exceeds {max_rss:g} MiB')
+        failed = True
+    if max_diff is not None:
+        for case, percent in percentages.items():
+            if percent > max_diff:
+                print(f'FAIL {case}: {percent:.2f}% changed exceeds {max_diff:g}%')
+                failed = True
+    return int(failed)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--baseline', metavar='GIT_REF', help='compare with a locally available Git ref')
+    parser.add_argument('--output', type=Path, help='new output directory (default: unique directory in /tmp)')
+    parser.add_argument('--max-rss-mib', type=float, help='fail when the current renderer exceeds this peak RSS')
+    parser.add_argument('--max-diff-percent', type=float, help='fail if any case exceeds this pixel change percentage')
+    parser.add_argument('--worker', nargs=2, metavar=('SOURCE', 'OUTPUT'), help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    binding = os.environ.get('KOBRA_HOST_LVGL')
+    if not binding or not (Path(binding) / 'lvgl').is_dir():
+        parser.error('set KOBRA_HOST_LVGL to the directory containing the host lvgl package')
+    if args.worker:
+        faulthandler.dump_traceback_later(WORKER_TIMEOUT - 10)
+        render_worker(*map(Path, args.worker))
+        faulthandler.cancel_dump_traceback_later()
+        return 0
+    if args.max_diff_percent is not None and (not args.baseline or not 0 <= args.max_diff_percent <= 100):
+        parser.error('--max-diff-percent requires --baseline and a number from 0 to 100')
+    if args.max_rss_mib is not None and not 0 < args.max_rss_mib < float('inf'):
+        parser.error('--max-rss-mib must be a positive finite number')
+    try:
+        baseline = None
+        percentages = {}
+        if args.baseline:
+            git = Git(ROOT)
+            commit = git.run('rev-parse', '--verify', '--end-of-options', f'{args.baseline}^{{commit}}')
+            git.prune_baselines()
+        output = args.output or Path(tempfile.mkdtemp(prefix='kobra-screens-'))
+        if args.output:
+            output.mkdir(parents=True)
+        output = output.resolve()
+        print(f'Screen report: {output}', flush=True)
+        current = run_render(ROOT, output / 'current')
+        if args.baseline:
+            with git.worktree(commit) as (tree, held):
+                baseline = run_render(tree, output / 'baseline', pass_fds=held)
+            if current['cases'].keys() != baseline['cases'].keys():
+                raise RuntimeError('Baseline and current renders produced different case sets')
+            percentages = compare(output, current['cases'], f'{args.baseline} ({commit[:12]})',
+                                  f'{git.run("rev-parse", "--short", "HEAD")} + working tree')
+            print(f'{sum(bool(p) for p in percentages.values())}/{len(percentages)} changed cases · '
+                  f'{current["rss_mib"] - baseline["rss_mib"]:+.1f} MiB peak RSS · {output / "contact-sheet.html"}')
+        return failures(current, baseline, args.max_rss_mib, args.max_diff_percent, percentages)
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(f'screens: {error}', file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

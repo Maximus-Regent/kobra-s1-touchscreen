@@ -6,6 +6,10 @@ Every PR updates the `Unreleased` section.
 
 ## [Unreleased]
 
+### Added
+
+- Add a deterministic host screenshot matrix with layout checks, peak RSS and visual comparison against a Git ref.
+
 ### Changed
 
 - Center the Home title on the shared top-bar baseline and show its live status face on the printer model.
