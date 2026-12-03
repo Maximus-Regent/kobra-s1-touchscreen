@@ -342,6 +342,7 @@ class Moon:
         self.prefetch_idle = None
         self.prefetch_visible = None
         self._background = threading.Event()
+        self._retry_subscription = threading.Event()
         if not defer_background:
             self.start_background()
         self.state = {'online': False, 'booting': True}
@@ -394,6 +395,9 @@ class Moon:
     # ---------- subscription ----------
     def start_background(self):
         self._background.set()
+
+    def retry_connection(self):
+        self._retry_subscription.set()
 
     def _set_light(self, on):
         if self.light != on:
@@ -488,7 +492,8 @@ class Moon:
             finally:
                 if ws is not None:
                     ws.close()
-            time.sleep(min(8, 0.5 * 2 ** min(4, self._fails - 1)))
+            self._retry_subscription.wait(min(8, 0.5 * 2 ** min(4, self._fails - 1)))
+            self._retry_subscription.clear()
 
     def _initial_status(self):
         """Fetch only the first view's printer status, before websocket startup."""

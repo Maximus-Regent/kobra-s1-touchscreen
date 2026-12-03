@@ -1,35 +1,39 @@
 #!/bin/sh
 # Supervisor for the Kobra screen app.
-# - Pauses Anycubic's UI (K3SysUi) while ours runs; our app grabs the touchscreen exclusively.
-# - Restarts the app if it exits. K3SysUi can't redraw after a pause, so we never hand it a stale
-#   screen while printing: during a print (or when we can't tell) we keep restarting. When surely
-#   idle, after 3 crashes in 60 s, we restart the printer once into the stock screen (.skip-once).
+# Pauses stock for display takeover, then retires it after KMS Home and Wi-Fi are ready.
+# A crash loop can boot once into stock. An active or unknown printer keeps the app retrying.
 cd "$(dirname "$0")"
 . ./kms-tunables.sh
-echo $$ > /tmp/kobra-ui.pid
+runtime=${KOBRA_UI_RUNTIME:-/tmp}
+echo $$ > "$runtime/kobra-ui.pid"
+export KOBRA_UI_READY="$runtime/kobra-ui.ready.$$"
+warm_marker="$runtime/kobra-ui.wifi-boot"
+retain_marker="$runtime/kobra-ui.keep-stock-boot"
+export KOBRA_UI_RECOVERY_NOTICE="$runtime/kobra-ui.recovery"
+# The deploy tool launches its warm trial with a reboot shim at the head of PATH.
+# Keep stock available for that tool's rollback, even after its trial lock is released.
+case "${PATH%%:*}" in
+  /tmp/panel.lock/trial-*) export KOBRA_UI_DEPLOY_TRIAL=1 KOBRA_RETIRE_STOCK_UI=0 ;;
+esac
 export TZ='EST5EDT,M3.2.0,M11.1.0'
-OUT=/tmp/kobra-ui.out
+OUT="$runtime/kobra-ui.out"
 export UI_NICE=10
 UI_NICE_START=${UI_NICE_START:-$UI_NICE}
 case "$UI_NICE_START" in 0|[1-9]|1[0-9]) ;; *) UI_NICE_START=$UI_NICE ;; esac
 k3() { ps | awk '$5 ~ /(^|\/)K3SysUi$/ && $4 !~ /^Z/ {print $1}'; }
 log() {
-  [ -f $OUT ] && [ "$(wc -c < $OUT)" -gt 262144 ] && mv -f $OUT $OUT.1
-  echo "$(date) $*" >> $OUT
+  [ -f "$OUT" ] && [ "$(wc -c < "$OUT")" -gt 262144 ] && mv -f "$OUT" "$OUT.1"
+  echo "$(date) $*" >> "$OUT"
 }
 startup() {
   read -r uptime _ < /proc/uptime
   log "[startup uptime=$uptime] $*"
 }
-pstate() {
-  wget -q -T 3 -O - 'http://127.0.0.1:7125/printer/objects/query?print_stats=state' 2>/dev/null |
-    sed -n 's/.*"state": *"\([a-z]*\)".*/\1/p'
-}
-# "printing" unless Moonraker positively says otherwise: an unreachable Moonraker must never lead
-# to a reboot in the middle of a print.
-printing() { s=$(pstate); [ -z "$s" ] || [ "$s" = printing ] || [ "$s" = paused ]; }
 has_ipv4() {
   ifconfig wlan0 2>/dev/null | grep -q 'inet addr:'
+}
+associated() {
+  wpa_cli -i wlan0 status 2>/dev/null | grep -qx 'wpa_state=COMPLETED'
 }
 wifi_gate() {
   # Stock starts both WLAN workers. With a valid association and DHCP already
@@ -62,8 +66,8 @@ stock_paused() {
 
 pause_stock() {
   stock=$(k3)
-  [ -n "$stock" ] || return 1
   for p in $stock; do
+    [ "$(cat "/proc/$p/comm" 2>/dev/null)" = K3SysUi ] || return 1
     kill -STOP "$p" 2>/dev/null || return 1
   done
   for p in $stock; do
@@ -106,8 +110,8 @@ boot_status() {
 }
 
 start_boot_screen() {
-  if boot_assets_ready && mkdir -m 700 "/tmp/kobra-ui-boot.$$"; then
-    export KOBRA_BOOT_DIR="/tmp/kobra-ui-boot.$$"
+  if boot_assets_ready && mkdir -m 700 "$runtime/kobra-ui-boot.$$"; then
+    export KOBRA_BOOT_DIR="$runtime/kobra-ui-boot.$$"
     export KOBRA_BOOT_STAGE="$KOBRA_BOOT_DIR/stage" KOBRA_BOOT_HANDOFF="$KOBRA_BOOT_DIR/handoff"
     initial_stage=$stage
     [ "$initial_stage" != starting ] || initial_stage=connected
@@ -129,60 +133,114 @@ finish_boot_screen() {
     wait "$KOBRA_BOOT_PID" 2>/dev/null
     rm -f "$KOBRA_BOOT_DIR/stage" "$KOBRA_BOOT_DIR/stage.tmp" "$KOBRA_BOOT_DIR/stage.lock" \
           "$KOBRA_BOOT_DIR/handoff" "$KOBRA_BOOT_DIR/handoff.next"
-    [ "$KOBRA_BOOT_DIR" != "/tmp/kobra-ui-boot.$$" ] || rm -rf "$KOBRA_BOOT_DIR"
+    [ "$KOBRA_BOOT_DIR" != "$runtime/kobra-ui-boot.$$" ] || rm -rf "$KOBRA_BOOT_DIR"
     unset KOBRA_BOOT_PID KOBRA_BOOT_DIR KOBRA_BOOT_STAGE KOBRA_BOOT_HANDOFF
   fi
   unset KOBRA_SPLASH_SHOWN
 }
 
 startup 'supervisor entered'
-# The stock screen is the only way to join a network. Wait for its supplicant and
-# completed IPv4 setup. After that, the network workers run independently.
+boot_id=$(cat /proc/sys/kernel/random/boot_id)
+cold_takeover=0
 i=0
-while [ -z "$(k3)" ]; do
-  [ "$i" -eq 120 ] && startup 'still waiting for K3SysUi after 120s'
+while :; do
+  if [ -n "$boot_id" ] && [ "$(cat "$warm_marker" 2>/dev/null)" = "$boot_id" ]; then
+    stage=starting
+    startup 'same-boot Wi-Fi handoff'
+    break
+  fi
+  if [ -n "$(k3)" ]; then
+    if stage=$(wifi_gate); then
+      stock_paused || cold_takeover=1
+      startup "Wi-Fi gate passed ($stage)"
+      break
+    fi
+  elif associated && has_ipv4; then
+    stage=starting
+    startup 'Wi-Fi already associated without stock UI'
+    break
+  fi
+  [ "$i" -eq 120 ] && startup 'still waiting for stock network setup after 120s'
   sleep 1; i=$((i+1))
 done
-startup 'stock UI found'
-i=0
-while ! stage=$(wifi_gate); do
-  [ "$i" -eq 240 ] && startup 'still waiting for Wi-Fi after 240s'
-  sleep 1; i=$((i+1))
-done
-startup "Wi-Fi gate passed ($stage)"
-trap 'kms_tunables restore >> "$OUT" 2>&1' EXIT
+trap 'rm -f "$KOBRA_UI_READY" "$KOBRA_UI_READY.new"; kms_tunables restore >> "$OUT" 2>&1' EXIT
 if kms_tunables restore >> "$OUT" 2>&1; then
   kms_tunables apply >> "$OUT" 2>&1
 fi
-crashes=0; first=0
-cold_takeover=1
-stock_paused && cold_takeover=0
+previous=-121
+older=-121
+backoff=2
+fallback=0
 takeover=1
+retry_delay() {
+  sleep "$backoff"
+  [ "$backoff" -ge 30 ] || backoff=$((backoff * 2))
+  [ "$backoff" -le 30 ] || backoff=30
+}
 while true; do
+  if ! python stock_ui.py panel-light >> "$OUT" 2>&1; then
+    if [ -n "$(k3)" ] && ! stock_paused; then
+      log 'backlight initialization unavailable; leaving the live stock screen in charge'
+      exit 0
+    fi
+    log 'backlight initialization unavailable; restarting the custom screen with existing panel settings'
+  fi
   until pause_stock; do sleep 1; done
   launch_priority=$UI_NICE
   if [ "$takeover" -eq 1 ]; then
-    startup 'stock UI paused'
+    startup 'display takeover ready'
     if [ "$cold_takeover" -eq 1 ] || [ "$stage" = connecting ]; then
       start_boot_screen
     fi
     takeover=0
     launch_priority=$UI_NICE_START
   fi
+  rm -f "$KOBRA_UI_READY" "$KOBRA_UI_READY.new"
   startup 'launching main.py'
+  read -r launched _ < /proc/uptime
   LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}/ac_lib/lib/third_lib" \
-    nice -n "$launch_priority" python main.py >> $OUT 2>&1
+    nice -n "$launch_priority" python main.py >> "$OUT" 2>&1 &
+  app_pid=$!
+  if [ "${KOBRA_RETIRE_STOCK_UI:-1}" = 1 ] && [ ! -e .keep-stock-ui ] &&
+     [ "$(cat "$retain_marker" 2>/dev/null)" != "$boot_id" ]; then
+    interval=2
+    while kill -0 "$app_pid" 2>/dev/null; do
+      stock=$(k3)
+      [ -n "$stock" ] || break
+      if [ -r "$KOBRA_UI_READY" ] && associated && has_ipv4; then
+        nice -n 19 python stock_ui.py "$$" "$app_pid" "$KOBRA_UI_READY" "$warm_marker" $stock >> "$OUT" 2>&1
+        case "$?" in
+          0) break ;;
+          2) printf '%s\n' "$boot_id" > "$retain_marker"; break ;;
+        esac
+        [ "$interval" -ge 16 ] || interval=$((interval * 2))
+      fi
+      sleep "$interval"
+    done
+  fi
+  wait "$app_pid"
   rc=$?
   finish_boot_screen
   python kms_restore.py >> "$OUT" 2>&1
-  [ $rc -eq 3 ] && { log "screen restart requested"; continue; }
-  now=$(date +%s)
-  [ $((now - first)) -gt 60 ] && { first=$now; crashes=0; }
-  crashes=$((crashes + 1))
-  log "app exited rc=$rc (crash $crashes)"
-  if [ $crashes -ge 3 ] && ! printing; then
-    log "giving up: restarting once into the stock screen"
-    touch ./.skip-once; sync; reboot; exit 0
+  [ "$rc" -eq 3 ] && { log 'screen restart requested'; continue; }
+  read -r now _ < /proc/uptime
+  now=${now%.*}
+  if [ $((now - ${launched%.*})) -gt 120 ]; then
+    previous=-121; older=-121; fallback=0; backoff=2
   fi
-  sleep 2
+  [ $((now - older)) -gt 120 ] || fallback=1
+  older=$previous
+  previous=$now
+  log "app exited rc=$rc (retry in ${backoff}s)"
+  if [ "$fallback" -eq 1 ]; then
+    log 'crash loop: checking whether a stock-screen reboot is safe'
+    if python reboot_guard.py reboot fallback "$$" >> "$OUT" 2>&1; then
+      exit 0
+    fi
+    if [ ! -e "$KOBRA_UI_RECOVERY_NOTICE" ] && python reboot_guard.py schedule-stock >> "$OUT" 2>&1; then
+      printf '%s\n' 'Stock screen scheduled. Turn the printer off and on only when it is safe.' > "$KOBRA_UI_RECOVERY_NOTICE"
+      log 'stock screen scheduled for next power-on; continuing screen retries'
+    fi
+  fi
+  retry_delay
 done

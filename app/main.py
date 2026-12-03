@@ -59,6 +59,7 @@ from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SNAPSHOT_LIMIT, ava
 from memory_budget import GROW_KIB, GROW_MARGIN_KIB, REARM_KIB, TINT_CANCEL_KIB, TINT_RESERVE_KIB, MemoryBudget
 from kms_restore import set_backlight
 from queued_pointer import QueuedPointer  # noqa: E402
+from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_image_source, thumbnail_source
 from ui_events import GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, WakePipe
 from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
@@ -80,7 +81,6 @@ if use_tuned:
 elif tuned_error is not None:
     log.warning('Using stock LVGL after tuned library load failed: %s', tuned_error)
 
-SKIP_ONCE = os.path.join(HERE, '.skip-once')
 ICONS = '/useremain/rinkhals/.current/opt/rinkhals/ui/assets/MaterialIcons-Regular.ttf'
 DEBUG = os.environ.get('KOBRA_DEBUG')
 DEMO = os.environ.get('KOBRA_DEMO')  # "printing" | "paused" to preview a state without printing
@@ -1428,6 +1428,10 @@ class App:
         self.toast_modal = False
         self.error_context = None
         self.first_frame_rendered = False
+        self.supervisor_ready = os.environ.get('KOBRA_UI_READY')
+        self.home_scanned_out = False
+        self.home_reported = False
+        self.reboot_pending = False
         self.boot_player_pending = bool(os.environ.get('KOBRA_BOOT_STAGE'))
         self.boot_reveal = None
         self.scr = None
@@ -1532,9 +1536,13 @@ class App:
             self.moon.start_background()
             startup_event('first LVGL frame rendered: %s' % self.view[1])
         if home:
-            startup_event('home rendered')
-            self.disp.remove_event_cb_with_user_data(self.startup_frame, None)
-            self.request_update()
+            if not self.home_reported:
+                self.home_reported = True
+                startup_event('home rendered')
+                self.request_update()
+            self.home_scanned_out |= scanout_ns is not None
+            if self.supervisor_ready is None or self.display_pipeline is None or not self.display_pipeline.atomic:
+                self.disp.remove_event_cb_with_user_data(self.startup_frame, None)
 
     def create_display_pipeline(self):
         try:
@@ -3193,13 +3201,13 @@ class App:
             return
         try:
             # The PID may have been reused since the scan; never stop anything but K3SysUi.
-            with open('/proc/%d/comm' % pid) as f:
-                if f.read().strip() != 'K3SysUi':
-                    self.k3_pid = None
-                    return
             with open('/proc/%d/stat' % pid) as f:
                 state = f.read().split(') ', 1)[1][0]
             if state != 'T':
+                with open('/proc/%d/comm' % pid) as f:
+                    if f.read().strip() != 'K3SysUi':
+                        self.k3_pid = None
+                        return
                 os.kill(pid, 19)   # SIGSTOP
                 log.info('re-paused K3SysUi %d', pid)
                 self.scr.invalidate()   # it may have drawn over us before the pause
@@ -4804,26 +4812,58 @@ class App:
              'caption', TX2 if ip else TX3, width=w)
 
     def settings_actions(self, parent, bw, printing):
+        stock_width = bw + 48
         if printing:
-            button(parent, 0, 0, bw, ACT_H, 'Stock screen', 'dim', 'stock', sub='after the print')
-            button(parent, bw + G, 0, bw, ACT_H, 'Reboot', 'dim', 'power', sub='after the print')
+            button(parent, 0, 0, stock_width, ACT_H, 'Stock screen (Wi-Fi setup)', 'dim', sub='Wait for print to end')
+            button(parent, stock_width + G, 0, bw - 48, ACT_H, 'Reboot', 'dim', 'power', sub='after the print')
         else:
-            button(parent, 0, 0, bw, ACT_H, 'Stock screen', 'n', 'stock', sub='Hold · restarts',
+            button(parent, 0, 0, stock_width, ACT_H, 'Stock screen (Wi-Fi setup)', 'dng', sub='Hold · restarts printer',
                    on_hold=self.to_stock)
-            button(parent, bw + G, 0, bw, ACT_H, 'Reboot', 'dng', 'power', sub='Hold 1 s',
+            button(parent, stock_width + G, 0, bw - 48, ACT_H, 'Reboot', 'dng', 'power', sub='Hold 1 s',
                    on_hold=self.reboot)
 
-    def to_stock(self, force=False):
-        """Anycubic's UI can't redraw after being paused, so hand back by restarting once without us."""
-        if self.printing() and not force:
-            return
-        open(SKIP_ONCE, 'w').close()
-        os.system('sync; reboot')
+    def to_stock(self):
+        self.system_reboot('stock')
 
-    def reboot(self, force=False):
-        if self.printing() and not force:
+    def reboot(self):
+        self.system_reboot('normal')
+
+    def system_reboot(self, mode):
+        if self.reboot_pending:
             return
-        os.system('sync; reboot')
+        state = self.st()
+        if self.printing():
+            reason = 'Wait for the print to end'
+        elif not state.get('online') or state.get('stale'):
+            reason = 'Printer status is unavailable'
+        elif any(tag in self.moon.busy for tag in ('start', 'filament', 'dryer', 'move')):
+            reason = 'Wait for the printer operation to finish'
+        else:
+            reason = None
+        if reason:
+            self.moon.notice = (reason, True, time.monotonic())
+            self.ui_wake.notify()
+            return
+        import subprocess
+        from threading import Thread
+
+        def checked():
+            try:
+                child = subprocess.run([sys.executable, os.path.join(HERE, 'reboot_guard.py'),
+                                        'reboot', mode, str(os.getpid())], capture_output=True, text=True)
+                if child.returncode:
+                    notice = child.stderr.strip().removeprefix('Reboot blocked: ') or 'Reboot blocked'
+                    self.moon.notice = (notice, True, time.monotonic())
+                    self.ui_wake.notify()
+            except OSError:
+                log.exception('Could not start reboot check')
+                self.moon.notice = ('Could not check printer status', True, time.monotonic())
+                self.ui_wake.notify()
+            finally:
+                self.reboot_pending = False
+
+        self.reboot_pending = True
+        Thread(target=checked, daemon=True).start()
 
     # ---------------------------------------------------------------- printing family (full width)
     def _feed_color(self):
@@ -5254,9 +5294,10 @@ class App:
             was = (self.moon.last_online.get('print_stats') or {}).get('state') in ACTIVE
             (chrome.remove_flag if long else chrome.add_flag)(lv.OBJ_FLAG.HIDDEN)
             changed = body.update((phase, was), draw_body, phase, was)
-            address = self.moon.net.get('ip')
-            self.setx('offline_ip', ip, 'Printer address  %s' % address if long and address else '')
-            return actions.update((long, long and was), self.offline_actions, long, was) or changed
+            net = self.moon.net
+            wifi = ' · '.join(value for value in (net.get('ip'), net.get('ssid')) if value) or 'Not connected'
+            self.setx('offline_wifi', ip, 'Wi-Fi  ' + wifi if long else '')
+            return actions.update(long, self.offline_actions, long) or changed
 
         self.current.parts.append(refresh)
 
@@ -5272,14 +5313,25 @@ class App:
         else:
             self.mount_static_hero(screen)
 
-    def offline_actions(self, parent, show, was):
+    def offline_actions(self, parent, show):
         if show:
-            half = (STATUS_W - G) // 2
-            button(parent, 0, 0, half, ACT_H, 'Restart screen', cb=lambda: self.hard_exit(3))
-            button(parent, half + G, 0, half, ACT_H, 'Stock screen',
-                   sub='Hold · stops a print' if was else 'Hold · restarts', on_hold=lambda: self.to_stock(force=True))
-            button(parent, 0, ACT_H + G, STATUS_W, ACT_H, 'Reboot', 'dng', 'power',
-                   sub='Hold · ends print' if was else 'Hold 1 s', on_hold=lambda: self.reboot(force=True))
+            button(parent, 0, 0, STATUS_W, ACT_H, 'Retry connection', cb=self.moon.retry_connection)
+            button(parent, 0, ACT_H + G, STATUS_W, ACT_H, 'Stock screen at next power-on',
+                   sub='Hold to schedule', on_hold=self.schedule_stock_screen)
+
+    def schedule_stock_screen(self):
+        from reboot_guard import schedule_stock_boot, stock_boot_marker
+
+        try:
+            schedule_stock_boot(stock_boot_marker())
+            notice = 'When safe, turn the printer off and on to use the stock screen.'
+            failed = False
+        except (OSError, ValueError):
+            log.exception('Could not schedule the stock screen')
+            notice = 'Could not schedule the stock screen'
+            failed = True
+        self.moon.notice = (notice, failed, time.monotonic())
+        self.ui_wake.notify()
 
     def scr_error(self):
         self.topbar(FX)
@@ -5325,8 +5377,8 @@ class App:
         if firmware:
             button(parent, 0, 0, 376, ACT_H, 'Restart firmware', 'pri', 'restart',
                    cb=lambda: self.moon.send('firmware_restart', what='Restart firmware', done='Firmware restarting…'))
-            button(parent, 376 + G, 0, FW - 376 - G, ACT_H, 'Stock screen', 'n', 'stock', sub='Hold · restarts',
-                   on_hold=lambda: self.to_stock(force=True))
+            button(parent, 376 + G, 0, FW - 376 - G, ACT_H, 'Stock screen at next power-on',
+                   sub='Hold to schedule', on_hold=self.schedule_stock_screen)
         else:
             button(parent, 0, 0, 376, ACT_H, 'OK', 'pri', 'check',
                    cb=lambda: (setattr(self, 'err_seen', self.print_seq), self.go('home')))
@@ -5341,6 +5393,13 @@ class App:
         display = self.display_pipeline
         deferred_wakes = set()
         was_sliding = False
+        recovery = os.environ.get('KOBRA_UI_RECOVERY_NOTICE')
+        if recovery:
+            try:
+                with open(recovery) as record:
+                    self.moon.notice = (record.read().strip(), False, time.monotonic())
+            except OSError:
+                pass
         previous_fd = signal.set_wakeup_fd(self.ui_wake.write_fd, warn_on_full_buffer=False)
         self.kms_loop_running = True
         try:
@@ -5393,6 +5452,16 @@ class App:
                     continue  # The release callback handed presentation back from native code.
                 if self.pointer.error is not None:
                     raise self.pointer.error
+                if self.supervisor_ready is not None and self.home_scanned_out:
+                    if display is not None and display.drm_fd is not None:
+                        try:
+                            mark_home_ready(self.supervisor_ready)
+                        except OSError:
+                            log.exception('Cannot publish the supervisor Home marker')
+                        self.supervisor_ready = None
+                        self.disp.remove_event_cb_with_user_data(self.startup_frame, None)
+                    else:
+                        self.home_scanned_out = False
                 if self.idle_input_ready:
                     self.idle_input_ready = False
                     self.touch.read()
