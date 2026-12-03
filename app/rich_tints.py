@@ -14,13 +14,6 @@ from memory_budget import GROW_KIB, GROW_MARGIN_KIB, TINT_ABORT_KIB, TINT_CANCEL
 log = logging.getLogger('ui')
 SIGNATURE = re.compile(r'[0-9a-f]{6}\Z')
 WORKER = Path(__file__).with_name('hero_tint_worker')
-BASE_FRAME_PIXELS = 336 * 428
-
-
-def worker_reserve_kib(assets):
-    # The native worker holds two decoded buffers and one encoded buffer.
-    extra_pixels = max(0, assets.width * assets.height - BASE_FRAME_PIXELS)
-    return TINT_RESERVE_KIB + (extra_pixels * 12 + 1023) // 1024
 
 
 def loaded_colours(mmu):
@@ -28,17 +21,10 @@ def loaded_colours(mmu):
         return ()
     colours = mmu.get('gate_color') or ()
     states = mmu.get('gate_status') or ()
-    signatures = []
-    for index, (colour, state) in enumerate(zip(colours, states)):
-        if index == 4:
-            break
-        if state in (0, None, -1) or not isinstance(colour, str):
-            continue
-        signature = colour.lower().lstrip('#')[:6]
-        # Dark colours need the live rim, which the baked worker doesn't draw.
-        if signature not in signatures and SIGNATURE.fullmatch(signature) and not dark_tube(int(signature, 16)):
-            signatures.append(signature)
-    return tuple(signatures)
+    signatures = (colour.lower().lstrip('#')[:6] for colour, state in zip(colours[:4], states)
+                  if state not in (0, None, -1) and isinstance(colour, str))
+    # Dark colours need the live rim, which the baked worker doesn't draw.
+    return tuple(dict.fromkeys(sig for sig in signatures if SIGNATURE.fullmatch(sig) and not dark_tube(int(sig, 16))))
 
 
 def rich_source(directory, signature):
@@ -90,10 +76,7 @@ class RichTints:
             elif not hero.worker_stopping:
                 self.defer_until = now + 10
             hero.cache_worker = None
-        if self.ready() or now < self.defer_until:
-            return
-        reserve_kib = worker_reserve_kib(hero.assets)
-        if not self.can_grow(reserve_kib):
+        if self.ready() or now < self.defer_until or not self.can_grow(TINT_RESERVE_KIB):
             return
         signature = next(item for item in wanted if item not in self.complete)
         try:
@@ -111,7 +94,7 @@ class RichTints:
             cache.mkdir(exist_ok=True)
             with tempfile.TemporaryFile(dir=cache) as plan:
                 worker_plan(hero.assets, plan)
-                if not self.can_grow(reserve_kib):
+                if not self.can_grow(TINT_RESERVE_KIB):
                     return
                 hero.cache_worker = subprocess.Popen(
                     worker_command(WORKER, hero.assets, cache, signature, os.getpid()),

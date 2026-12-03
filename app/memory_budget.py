@@ -1,4 +1,5 @@
 """Admission and hysteresis for speculative UI allocations."""
+import logging
 import os
 from threading import Event, Thread
 import time
@@ -20,6 +21,10 @@ REARM_KIB = 4 * MIB
 SAMPLE_INTERVAL = .5
 PAGE_KIB = os.sysconf('SC_PAGE_SIZE') // 1024
 SOFT_SHED, HARD_SHED, LEAN_SHED = 1, 2, 3
+SURFACE_SHED_ORDER, THUMBNAIL_SHED_ORDER, FILES_SHED_ORDER = 5, 10, 11
+GLYPH_SHED_ORDER, HERO_SHED_ORDER, RAIL_SHED_ORDER = 20, 30, 40
+SHED_FAILURE_LIMIT = 3
+log = logging.getLogger('ui.memory')
 
 # PSI is optional in the kernel. A missing file selects the MemAvailable
 # trend fallback for this process without repeatedly probing procfs.
@@ -55,35 +60,57 @@ class MemoryBudget:
         self.growth_blocked_at = None
         self.stopped = Event()
         self._caches = {}
+        self._shed_failures = {}
+        self._logged_shed_errors = set()
 
-    def register_cache(self, name, *, cost_kib, shed):
+    def register_cache(self, name, *, order, cost_kib, shed):
         """Register a UI-thread cache.
 
-        cost_kib() reports the cache's current footprint, including pinned
+        Lower order sheds first, with names breaking ties. cost_kib() is an
+        O(1) estimate of the cache's current footprint, including pinned
         entries. shed(level) releases optional entries and returns False if a
-        borrowed entry needs another attempt. Use can_grow(extra_kib) before
+        borrowed entry needs another attempt. Exceptions never request a
+        retry and three consecutive failures disable a registration until
+        it is removed. Use can_grow(extra_kib) before
         allocating. Current cost is already reflected in the system readings.
         """
         if name in self._caches:
             raise ValueError(f'Cache already registered: {name}')
-        self._caches[name] = cost_kib, shed
+        self._caches[name] = order, cost_kib, shed
 
     def unregister_cache(self, name):
         """Remove a UI-thread registration when its owner is retired."""
-        del self._caches[name]
+        self._caches.pop(name, None)
+        self._shed_failures.pop(name, None)
+        self._logged_shed_errors = {error for error in self._logged_shed_errors if error[0] != name}
 
     def cache_costs_kib(self):
-        return {name: cost() for name, (cost, _) in self._caches.items()}
+        return {name: cost() for name, (_, cost, _) in self._caches.items()}
 
     def shed_caches(self, level):
         """Run on the UI thread once input and scanout are idle."""
         complete = True
         reclaimed = 0
-        for cost, shed in tuple(self._caches.values()):
-            before = cost()
-            if shed(level) is False:
-                complete = False
-            reclaimed += max(0, before - cost())
+        for name, (_, cost, shed) in sorted(self._caches.items(), key=lambda item: (item[1][0], item[0])):
+            failures = self._shed_failures.get(name, 0)
+            if failures >= SHED_FAILURE_LIMIT:
+                continue
+            try:
+                before = cost()
+                if shed(level) is False:
+                    complete = False
+                reclaimed += max(0, before - cost())
+            except Exception as error:
+                failure = name, type(error), str(error)
+                if failure not in self._logged_shed_errors:
+                    self._logged_shed_errors.add(failure)
+                    log.exception('Memory cache %s could not shed: %s', name, error)
+                failures += 1
+                self._shed_failures[name] = failures
+                if failures == SHED_FAILURE_LIMIT:
+                    log.error('Quarantined memory cache %s after %d consecutive failures', name, failures)
+            else:
+                self._shed_failures.pop(name, None)
         return complete, reclaimed
 
     def start(self, notify):

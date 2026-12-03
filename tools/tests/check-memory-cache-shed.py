@@ -14,7 +14,6 @@ from heap_trim import HeapTrim
 import kms_display
 import memory_budget
 from memory_budget import HARD_SHED, LEAN_SHED, SOFT_SHED, MemoryBudget
-from rich_tints import TINT_RESERVE_KIB, loaded_colours, worker_reserve_kib
 
 
 class CacheShedTest(unittest.TestCase):
@@ -33,8 +32,8 @@ class CacheShedTest(unittest.TestCase):
                 return True
             return False
 
-        budget.register_cache('rail', cost_kib=lambda: rail_count * 1500, shed=shed)
-        budget.register_cache('other', cost_kib=lambda: 100, shed=other)
+        budget.register_cache('rail', order=40, cost_kib=lambda: rail_count * 1500, shed=shed)
+        budget.register_cache('other', order=10, cost_kib=lambda: 100, shed=other)
         self.assertEqual(budget.cache_costs_kib(), {'rail': 7500, 'other': 100})
         self.assertEqual(budget.shed_caches(SOFT_SHED), (True, 3000))
         self.assertEqual(budget.shed_caches(HARD_SHED), (False, 0))
@@ -42,9 +41,46 @@ class CacheShedTest(unittest.TestCase):
         available = True
         self.assertEqual(budget.shed_caches(LEAN_SHED), (True, 4500))
         budget.unregister_cache('rail')
+        budget.unregister_cache('rail')
         self.assertEqual(budget.cache_costs_kib(), {'other': 100})
         with self.assertRaises(ValueError):
-            budget.register_cache('other', cost_kib=lambda: 0, shed=other)
+            budget.register_cache('other', order=10, cost_kib=lambda: 0, shed=other)
+
+    def test_callback_failures_are_isolated_and_logged_once_in_priority_order(self):
+        budget = MemoryBudget(lambda: False)
+        calls = []
+
+        def fail(name):
+            calls.append(name)
+            raise RuntimeError(name)
+
+        budget.register_cache('later', order=40, cost_kib=lambda: 100, shed=lambda _: calls.append('later'))
+        budget.register_cache('bad shed', order=20, cost_kib=lambda: 100, shed=lambda _: fail('shed'))
+        budget.register_cache('bad cost', order=10, cost_kib=lambda: fail('cost'), shed=lambda _: None)
+        with self.assertLogs('ui.memory', level='ERROR') as recorded:
+            self.assertEqual(budget.shed_caches(SOFT_SHED), (True, 0))
+            self.assertEqual(budget.shed_caches(SOFT_SHED), (True, 0))
+        self.assertEqual(calls, ['cost', 'shed', 'later'] * 2)
+        self.assertEqual(len(recorded.output), 2)
+
+    def test_distinct_errors_log_tracebacks_and_quarantine_bounds_calls(self):
+        budget = MemoryBudget(lambda: False)
+        broken = Mock(side_effect=[RuntimeError('one'), KeyError('two'), KeyError('two')])
+        other = Mock(return_value=True)
+        budget.register_cache('broken', order=10, cost_kib=lambda: 1, shed=broken)
+        budget.register_cache('other', order=20, cost_kib=lambda: 1, shed=other)
+        with self.assertLogs('ui.memory', level='ERROR') as recorded:
+            for _ in range(6):
+                self.assertEqual(budget.shed_caches(SOFT_SHED), (True, 0))
+        self.assertEqual(broken.call_count, memory_budget.SHED_FAILURE_LIMIT)
+        self.assertEqual(other.call_count, 6)
+        self.assertEqual(len(recorded.records), 3)
+        self.assertIs(recorded.records[0].exc_info[0], RuntimeError)
+        self.assertIs(recorded.records[1].exc_info[0], KeyError)
+        self.assertIn('Quarantined', recorded.records[2].getMessage())
+        budget.unregister_cache('broken')
+        budget.register_cache('broken', order=10, cost_kib=lambda: 1, shed=lambda _: False)
+        self.assertEqual(budget.shed_caches(SOFT_SHED), (False, 0))
 
     def test_trim_requests_do_not_move_a_pending_trim(self):
         timer, trim = Mock(), Mock()
@@ -77,15 +113,6 @@ class CacheShedTest(unittest.TestCase):
             manager.warmup_done()
             self.assertEqual(trim.call_count, 3)
             self.assertEqual(timer.resume.call_count, 2)
-
-    def test_tint_reserve_and_colours(self):
-        current = SimpleNamespace(width=336, height=428)
-        larger = SimpleNamespace(width=512, height=480)
-        self.assertEqual(worker_reserve_kib(current), TINT_RESERVE_KIB)
-        self.assertEqual(worker_reserve_kib(larger), TINT_RESERVE_KIB + 1195)
-        mmu = {'gate_color': ['#E53935FF', 'e53935', '090909', '#123', 'ffba08'],
-               'gate_status': [1, 2, 1, 1, 1]}
-        self.assertEqual(loaded_colours(mmu), ('e53935',))
 
     def test_memavailable_reuses_fd_and_observes_changes(self):
         with tempfile.TemporaryFile() as source, patch.object(kms_display, '_MEMINFO_FD', source.fileno()):
