@@ -97,6 +97,8 @@ def _merge_status(previous, patch, objects):
 
 URGENT = ('pause', 'resume', 'cancel')   # never wait behind a slow start / refresh
 LONG = ('filament',)                      # loads/unloads/homing take minutes: own queue
+MMU_MOTION = {'Loading', 'Loading Ext', 'Unloading', 'Unloading Ext', 'Forming Tip',
+              'Cutting Tip', 'Cutting Filament', 'Heating', 'Checking', 'Homing', 'Selecting', 'Purging'}
 PRIORITY_JOBS = {'start', 'filament', 'gcode'}
 PRIORITY_STATUS_GRACE = 1.0                # allow the next status publication to pick up the activity
 OFFLINE_AFTER = 3                         # consecutive failed attempts before the UI says "offline"
@@ -115,7 +117,7 @@ class MoonError(Exception):
     pass
 
 
-def paused_runout(status):
+def paused_runout(status, *, slot_hint=None):
     stats, mmu = status.get('print_stats') or {}, status.get('mmu') or {}
     if stats.get('state') != 'paused':
         return False, None
@@ -123,22 +125,33 @@ def paused_runout(status):
     if not re.search(r'\b(?:run[ -]?out|ran out|out of filament|filament depleted)\b', reason, re.I):
         return False, None
     named = re.search(r'\bslot\s+(\d+)\b', reason, re.I)
-    slot = int(named[1]) - 1 if named else mmu.get('gate')
+    slot = int(named[1]) - 1 if named else slot_hint if slot_hint is not None else mmu.get('gate')
     return True, slot if isinstance(slot, int) and 0 <= slot < 4 else None
 
 
-def filament_allowed(status, gate):
+def gate_has_spool(mmu, gate):
+    slots = mmu.get('gate_status') or ()
+    return type(gate) is int and 0 <= gate < len(slots) and slots[gate] not in (0, None, -1)
+
+
+def loaded_gate(mmu):
+    gate = mmu.get('gate')
+    if str(mmu.get('filament', '')).casefold() == 'loaded' and gate_has_spool(mmu, gate):
+        return gate
+    return None
+
+
+def filament_allowed(status, gate, *, slot_hint=None):
     state = (status.get('print_stats') or {}).get('state')
     if state != 'paused':
         return state in ('standby', 'complete', 'cancelled', 'error')
-    _, slot = paused_runout(status)
+    _, slot = paused_runout(status, slot_hint=slot_hint)
     if slot is None:
         return False
     mmu = status.get('mmu') or {}
     if gate is None:
         return mmu.get('gate') == slot
-    slots = mmu.get('gate_status') or ()
-    return gate == slot and slot < len(slots) and slots[slot] not in (0, None, -1)
+    return gate == slot and gate_has_spool(mmu, gate)
 
 
 def _req(path, method='GET', params=None, timeout=6):
@@ -333,7 +346,6 @@ class Moon:
             self.start_background()
         self.state = {'online': False, 'booting': True}
         self.light = None
-        self._light_hold = 0.0
         self.files = []            # [{'path','modified','size'}], newest first
         self.files_ready = False
         self.cache_dir = CACHE
@@ -368,6 +380,9 @@ class Moon:
         self._urgent = queue.Queue()
         self._long = queue.Queue()
         self.busy = {}             # tag -> what, for queued/running commands the UI shows as busy
+        self._runout = None        # (slot, spool present, observed unloaded, recovery token)
+        self._fed_runout = None    # token from a verified Load command
+        self._unfed_runout = None  # verified Unload waiting for subscription telemetry
         self._priority_jobs = set()
         self._priority_lock = threading.Lock()
         self.priority_until = 0.0
@@ -595,17 +610,72 @@ class Moon:
     def _publish_state(self, state):
         # The watchdog's slow update can still revisit metadata and cache freshness.
         if self.state != state:
+            self._observe_runout(state)
             self.state = state
             self.notify()
+
+    def _observe_runout(self, state):
+        if not state.get('online') or state.get('stale'):
+            return
+        previous = self._runout
+        runout, slot = paused_runout(state, slot_hint=self.runout_slot)
+        if not runout:
+            self._runout = None
+            return
+        mmu = state.get('mmu') or {}
+        present = gate_has_spool(mmu, slot)
+        filament = str(mmu.get('filament', '')).casefold()
+        unloaded = filament == 'unloaded' or (filament == 'loaded' and mmu.get('gate') != slot)
+        if unloaded:
+            self._unfed_runout = None
+        if previous and previous[0] == slot and (present or not previous[1]):
+            self._runout = slot, present, unloaded or previous[2], previous[3]
+        else:
+            self._runout = slot, present, unloaded, object()
+
+    @property
+    def runout_slot(self):
+        recovery = self._runout
+        return recovery[0] if recovery else None
+
+    def runout_status(self, state):
+        recovery = self._runout
+        runout, slot = paused_runout(state, slot_hint=recovery[0] if recovery else None)
+        if not runout or recovery is None:
+            return runout, slot, False
+        # A replacement in the bay can arrive while the toolhead reading still
+        # says Loaded from before the runout. Require a confirmed feed.
+        loaded = (slot is not None and slot == recovery[0] and
+                  loaded_gate(state.get('mmu') or {}) == slot and
+                  recovery[3] is not self._unfed_runout and
+                  (recovery[2] or recovery[3] is self._fed_runout) and
+                  not self.busy.get('filament'))
+        return True, slot, loaded
+
+    @property
+    def runout_token(self):
+        recovery = self._runout
+        return recovery[3] if recovery else None
+
+    def filament_moving(self, state):
+        action = (state.get('mmu') or {}).get('action')
+        return bool(self.busy.get('filament') or (isinstance(action, str) and action in MMU_MOTION))
+
+    def resume_allowed(self, state, *, runout_hold=None):
+        if (not state.get('online') or state.get('stale') or
+                (state.get('print_stats') or {}).get('state') != 'paused' or self.filament_moving(state)):
+            return False
+        runout, _, loaded = self.runout_status(state)
+        if runout_hold is not None:
+            # Confirmation belongs to the runout shown when the hold began.
+            return runout and runout_hold is self.runout_token
+        return not runout or loaded
 
     def _read_light(self):
         try:
             for dev in _req('/machine/device_power/devices')['result']['devices']:
-                if dev['device'] == 'chamber_light' and time.monotonic() > self._light_hold:
-                    light = dev['status'] == 'on'
-                    if self.light != light:
-                        self.light = light
-                        self.notify()
+                if dev['device'] == 'chamber_light':
+                    self._set_light(dev['status'] == 'on')
         except Exception:
             pass
 
@@ -879,9 +949,6 @@ class Moon:
             return bool(self._priority_jobs) or time.monotonic() < self.priority_until
 
     def send(self, kind, **kw):
-        if kind == 'light':   # optimistic: the icon flips now, even if a long job is running
-            self.light = kw['on']
-            self._light_hold = time.monotonic() + 8
         if kw.get('tag'):
             self.busy[kw['tag']] = kw.get('what', kind)
         if kind in PRIORITY_JOBS:
@@ -918,7 +985,7 @@ class Moon:
         """MMU_LOAD / MMU_UNLOAD heat the nozzle themselves and report success even when they fail,
         so check the result from the ACE state, and cool the nozzle afterwards if it was off."""
         status = self._query({'print_stats': PAUSE_STATS, 'mmu': ['gate', 'gate_status', 'reason_for_pause']})
-        if (not filament_allowed(status, gate) or
+        if (not filament_allowed(status, gate, slot_hint=getattr(self, 'runout_slot', None)) or
                 recovering != (status['print_stats']['state'] == 'paused')):
             raise MoonError('Filament controls are locked for this print state')
         try:
@@ -929,8 +996,10 @@ class Moon:
                     self._gcode('M104 S0', timeout=15)
                 except Exception as e:
                     log.error('cool after filament op: %s', e)
-        g = (self._query({'mmu': ['gate']}).get('mmu') or {}).get('gate', -1)
-        if gate is not None and g != gate:
+        mmu = self._query({'mmu': ['gate', 'filament']}).get('mmu') or {}
+        g = mmu.get('gate', -1)
+        filament = str(mmu.get('filament', 'loaded')).casefold()
+        if gate is not None and (g != gate or filament != 'loaded'):
             raise MoonError('the filament didn\'t reach the toolhead (check the spool and the ACE)')
         if gate is None and isinstance(g, int) and g >= 0:
             raise MoonError('slot %d is still in the toolhead' % (g + 1))
@@ -950,6 +1019,9 @@ class Moon:
                         for sc in kw.get('after') or []:   # e.g. back to absolute moves even if a jog failed
                             self._gcode(sc, timeout=15)
                 elif kind in URGENT:
+                    if kind == 'resume' and not self.resume_allowed(
+                            self.state, runout_hold=kw.pop('runout_hold', None)):
+                        raise MoonError('Wait for filament to stop moving and check the Resume guidance')
                     _req('/printer/print/' + kind, 'POST', timeout=30)
                 elif kind == 'start':
                     if kw.get('ttg'):
@@ -957,7 +1029,17 @@ class Moon:
                     # Rinkhals hands the start to the firmware over MQTT and waits up to 30 s for the verdict
                     _req('/printer/print/start', 'POST', {'filename': kw['filename']}, timeout=75)
                 elif kind == 'filament':
-                    self._filament(kw.get('gate'), kw.get('cool'), kw.get('recovering', False))
+                    recovery = self._runout
+                    gate = kw.get('gate')
+                    self._filament(gate, kw.get('cool'), kw.get('recovering', False))
+                    if kw.get('recovering') and recovery:
+                        if gate is None:
+                            self._fed_runout = None
+                            if loaded_gate(self.state.get('mmu') or {}) == recovery[0]:
+                                self._unfed_runout = recovery[3]
+                        elif gate == recovery[0]:
+                            self._fed_runout = recovery[3]
+                            self._unfed_runout = None
                 elif kind == 'versions':
                     self._read_versions()
                 elif kind == 'dryer':
@@ -970,6 +1052,7 @@ class Moon:
                 elif kind == 'light':
                     _req('/machine/device_power/device', 'POST',
                          {'device': 'chamber_light', 'action': 'on' if kw['on'] else 'off'})
+                    self._schedule_refresh('light')
                 elif kind == 'firmware_restart':
                     _req('/printer/firmware_restart', 'POST')
                 elif kind == 'refresh':
@@ -995,9 +1078,6 @@ class Moon:
                     msg = msg[len('Error while trying to print: '):]
                 self.notice = ('%s didn\'t work: %s' % (what, msg[:300] or 'no answer from the printer'), True,
                                time.monotonic(), kind, kw.get('filename'))
-                if kind == 'light':
-                    self._light_hold = 0
-                    self.light = not kw['on']
             finally:
                 if priority_job is not None:
                     with self._priority_lock:
