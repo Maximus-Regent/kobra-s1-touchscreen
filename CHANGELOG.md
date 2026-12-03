@@ -23,6 +23,10 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Mirror only the confirmed KMS damage into fb0 after the 500 ms quiescence window, instead of copying the whole
+  1.5 MB frame on every small telemetry update. The first image, full updates and external frames still mirror
+  the whole frame.
+
 - Render a stale rail destination and slide to it instead of cutting. Small stale regions are repaired with a
   clipped native redraw into the retained snapshot page (`snapshot_repair.so`, 30 ms budget, override with
   `KOBRA_DIRTY_PREP_MS`). Rail slides run in a native loop that submits frames and consumes DRM completions
