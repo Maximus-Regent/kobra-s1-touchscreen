@@ -1,0 +1,6 @@
+<!-- Adapted from lucide-static v0.460.0 - ISC -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" fill="none"
+  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M24 5h-8M12 5H4M24 14H14M9 14H4M24 23h-5M14 23H4" />
+  <path d="M16 3v4M9 12v4M19 21v4" />
+</svg>

@@ -61,8 +61,8 @@ NumPy, Pillow, Cairo/librsvg and FontTools. SVG sources are in `icons/src/`.
 
 ## Colored spool bitmaps
 
-`python3 build_spools.py` bakes the 28/32/40/48/56/88 px assets with Pillow and writes
-`../app/assets/icons/spools.pack`. Each native size stores light shading, dark winding lift, silhouette
+[`tools/icons/build.sh`](../../icons/build.sh) bakes the 28/32/40/48/56/88 px assets with Pillow and writes
+`tools/icons/spools.pack`. Each native size stores light shading, dark winding lift, silhouette
 coverage, flange and highlight masks, and fixed hub RGBA. The generator supersamples the flange,
 windings and continuous 2 px hub rim with three inset ticks, then downsamples to the exact display size.
 

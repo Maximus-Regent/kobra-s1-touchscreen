@@ -4093,13 +4093,12 @@ class App:
         o = box(parent, 3, 3, cw, 64, bg=S, r=R_CARD, outline=severity if bad else None)
         top = (64 - lh('label') - lh('caption')) // 2
         if match == 'different_color' and row['status'] in ('ok', 'shared'):
-            spool(o, 12, 4, 28, gate['c'], surface=S)
+            spool(o, 12, (64 - 28) // 2, 28, gate['c'], surface=S)
             text(o, 'Slot %d · %s %s' % (row['g'] + 1, color_name(gate['c']), gate['mat']),
                  48, top, 'label', width=cw - 88)
             name = color_name(row['color'])
             caption = 'File: %s · shared spool' % name if bad else 'File color · %s' % name
             text(o, caption, 48, top + lh('label'), 'caption', WARN, width=cw - 88)
-            icon(o, 'down', cw - 12 - IC_S, 8, IC_S, TX2)
         else:
             show_loaded = gate and row['status'] != 'mismatch'
             c = gate['c'] if show_loaded else row['color']
@@ -4116,8 +4115,9 @@ class App:
                           else ('Check material', TX2))
             text(o, detail, tx, top + lh('label'), 'caption', fg, width=124)
             if fg == OK:
-                icon(o, 'check', tx + measure(detail, 'caption') + 4, top + lh('label') - 1, IC_S, OK)
-            icon(o, 'down', cw - 12 - IC_S, (64 - IC_S) // 2, IC_S, TX2)
+                icon(o, 'check', tx + measure(detail, 'caption') + 4,
+                     top + lh('label') + (lh('caption') - 16) // 2, 16, OK)
+        icon(o, 'down', cw - 12 - IC_S, (64 - IC_S) // 2, IC_S, TX2)
         tap(o, lambda: self.pick_slot(path, row), S2)
 
     def start_hint(self, parent, received, meta_failed, problem, gates, wrapped):
@@ -4210,13 +4210,20 @@ class App:
                       surface=S2, pressed=S3 if g['ok'] else None)
                 text(o, 'Slot %d' % (i + 1), 0, 68, 'label', TX if g['ok'] else TX3, width=bw, align='center')
                 match = slot_match(want, color, g)
-                detail, fg = {'match': ('Matches ✓', OK), 'different_color': ('Color differs', WARN),
+                detail, fg = {'match': ('Matches', OK), 'different_color': ('Color differs', WARN),
                               'mismatch': ('Material differs', WARN), 'empty': ('Empty', TXOFF)}.get(match, ('Check spool', TX2))
                 if g['ok']:
                     name = color_name(g['c']) if not g.get('color_missing') else ''
                     text(o, ' '.join(filter(None, (name, g['mat']))), 4, 68 + lh('label'), 'caption', TX2,
                          width=bw - 8, align='center')
-                text(o, detail, 4, 68 + lh('label') + lh('caption'), 'caption', fg, width=bw - 8, align='center')
+                detail_y = 68 + lh('label') + lh('caption')
+                if match == 'match':
+                    detail_w = measure(detail, 'caption')
+                    detail_x = (bw - detail_w - 4 - 16) // 2
+                    text(o, detail, detail_x, detail_y, 'caption', fg)
+                    icon(o, 'check', detail_x + detail_w + 4, detail_y + (lh('caption') - 16) // 2, 16, fg)
+                else:
+                    text(o, detail, 4, detail_y, 'caption', fg, width=bw - 8, align='center')
                 if g['ok']:
                     tap(o, lambda i=i: self.choose_slot(path, tool, i, close), S3)
 

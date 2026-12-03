@@ -28,6 +28,7 @@ FINAL = {
     "layers": "layers", "clock": "clock", "tune": "gauge", "dry": "flame",
     "filament": "spool", "motors_off": "zap-off", "stock": "monitor",
     "nozzle": "nozzle", "bed": "bed", "image-off": "image-off", "storage": "hard-drive",
+    "unplug": "unplug",
 }
 ALTERNATIVES = {
     "filament": ("circle-dot", "disc", "cylinder"),
@@ -37,12 +38,13 @@ ALTERNATIVES = {
     "tune": ("sliders-horizontal",),
     "sort": ("arrow-up-down", "list-filter"),
 }
-EMPTY_STATES = ("folder-open", "unplug", "triangle-alert", "power", "move")
-TARGET_WIDTH = {16: 1.5, 24: 2.0, 28: 2.25, 48: 3.0}
+EMPTY_STATES = {"files": "folder", **{name: name for name in (
+    "folder-open", "unplug", "triangle-alert", "power", "move",
+)}}
+TARGET_WIDTH = {16: 1.5, 24: 2.0, 28: 2.0, 48: 3.0}
 SUPERSAMPLE = 16
 PADDING = 3
 GRID = tuple(range(-SUPERSAMPLE // 2, SUPERSAMPLE // 2 + 1, SUPERSAMPLE // 8))
-WIDTH_DELTAS = (0, -0.125, 0.125, -0.25, 0.25)
 
 THEMES = (
     ("#1c1f24", "#ffffff", "#aeb3bd"),
@@ -116,12 +118,18 @@ class Rasterizer:
 
 
 @lru_cache(maxsize=None)
-def source_svg(source, size, width):
+def source_svg(source, size, width, inset=0):
     svg = ET.parse(SRC / f"{source}.svg").getroot()
-    if svg.get("viewBox") != "0 0 24 24":
-        raise ValueError(f"{source}: expected a 24 × 24 viewBox")
+    viewbox = svg.get("viewBox")
+    if viewbox not in ("0 0 24 24", f"0 0 {size} {size}"):
+        raise ValueError(f"{source}: expected a 24 × 24 or native-size viewBox")
+    # Keep the ink width fixed while fitting the outline to the output grid.
+    units_per_pixel = int(viewbox.split()[-1]) / (size - inset)
+    margin = inset * units_per_pixel / 2
+    view = size * units_per_pixel
+    svg.set("viewBox", f"{-margin:.10f} {-margin:.10f} {view:.10f} {view:.10f}")
     svg.set("stroke", "#ffffff")
-    svg.set("stroke-width", f"{width * 24 / size:.10f}")
+    svg.set("stroke-width", f"{width * units_per_pixel:.10f}")
     return ET.tostring(svg, encoding="utf-8")
 
 
@@ -176,17 +184,20 @@ class Fit:
 
 
 def fit_icon(rasterizer, source, size):
-    target = TARGET_WIDTH[size]
+    width = TARGET_WIDTH[size]
+    base = integral_image(rasterizer.coverage(source_svg(source, size, width), size))
+    naive = box_filter(base, size, 0, 0)
+    before, naive_bounds = measure(naive)
+    naive_w, naive_h = extent(naive_bounds)
     best = None
-    for delta in WIDTH_DELTAS:
-        width = target + delta
-        coverage = rasterizer.coverage(source_svg(source, size, width), size)
-        integral = integral_image(coverage)
-        if delta == 0:
-            naive = box_filter(integral, size, 0, 0)
-            before, naive_bounds = measure(naive)
-            naive_w, naive_h = extent(naive_bounds)
-        for dy in GRID:
+    # Slight changes in the drawing's extent align more edges without
+    # changing the canvas or making the stroke heavier.
+    insets = (0, .5, -.5, 1, -1, 1.5, -1.5, 2, -2) if size in (24, 28) else (0,)
+    vertical_grid = (0,) if source == "chevron-left" else GRID
+    for inset in insets:
+        integral = base if inset == 0 else integral_image(
+            rasterizer.coverage(source_svg(source, size, width, inset), size))
+        for dy in vertical_grid:
             for dx in GRID:
                 alpha = box_filter(integral, size, dx, dy)
                 crispness, bounds = measure(alpha)
@@ -197,8 +208,8 @@ def fit_icon(rasterizer, source, size):
                     max(0, abs(width_px - naive_w) - 1) + max(0, abs(height_px - naive_h) - 1)
                 )
                 score = (
-                    crispness + centre_penalty + 0.14 * abs(delta) + extent_penalty,
-                    abs(delta), cx + cy, abs(dx) + abs(dy), abs(dx), abs(dy), dx, dy,
+                    crispness + centre_penalty + 0.012 * abs(inset) + extent_penalty,
+                    abs(inset), cx + cy, abs(dx) + abs(dy), abs(dx), abs(dy), dx, dy,
                 )
                 if best is None or score < best[0]:
                     best = score, Fit(
@@ -206,6 +217,16 @@ def fit_icon(rasterizer, source, size):
                         width,
                     )
     return best[1]
+
+
+def reorient_chevron(fit, source):
+    # Fit one stroke and rotate/mirror its coverage at build time. Independently
+    # fitting the three directions can put the paging arrows on different phases.
+    if source == "chevron-right":
+        return Fit(np.fliplr(fit.alpha), np.fliplr(fit.naive), fit.before, fit.after,
+                   -fit.dx, fit.dy, fit.width)
+    return Fit(np.rot90(fit.alpha), np.rot90(fit.naive), fit.before, fit.after,
+               fit.dy, -fit.dx, fit.width)
 
 
 def build_packs(fits):
@@ -245,7 +266,9 @@ def paint(image, xy, alpha, color, scale=1):
 
 
 def sheets(fits):
-    panel_w, panel_h, cell_w = 432, 1412, 199
+    panel_w, cell_w = 432, 199
+    large_y = 68 + ((len(FINAL) + 1) // 2) * 64
+    panel_h = large_y + 22 + ((len(EMPTY_STATES) + 1) // 2) * 71
     image = Image.new("RGB", (panel_w * len(THEMES), panel_h))
     draw = ImageDraw.Draw(image)
     for panel, (background, ink, muted) in enumerate(THEMES):
@@ -264,10 +287,10 @@ def sheets(fits):
                 sample_x = x + col * 101
                 paint(image, (sample_x, y + 20 + (28 - size) // 2), fits[name, size].alpha, ink)
                 label(draw, (sample_x + 36, y + 26), "Label", ink, 18)
-        label(draw, (panel_x + 18, 1236), "48 px", muted, 12)
+        label(draw, (panel_x + 18, large_y), "48 px", muted, 12)
         for i, name in enumerate(EMPTY_STATES):
             x = panel_x + 18 + (i % 2) * cell_w
-            y = 1258 + (i // 2) * 71
+            y = large_y + 22 + (i // 2) * 71
             label(draw, (x, y), name, muted, 13)
             paint(image, (x, y + 17), fits[name, 48].alpha, ink)
             label(draw, (x + 60, y + 31), "Label", ink, 18)
@@ -365,8 +388,10 @@ def readme(fits, sources):
 
 def main():
     sources = {(name, size): source for name, source in FINAL.items() for size in (24, 28)}
-    sources.update({(name, 48): name for name in EMPTY_STATES})
-    sources.update({(name, 16): name for name in ('circle-alert', 'triangle-alert')})
+    sources["controls", 28] = "sliders-horizontal-28"
+    sources.update({(name, 48): source for name, source in EMPTY_STATES.items()})
+    sources.update({(name, 16): name for name in ('check', 'circle-alert', 'triangle-alert')})
+    shipped = tuple(sources)
     sources.update({
         (name, size): name for group in ALTERNATIVES.values() for name in group for size in (24, 28)
     })
@@ -374,6 +399,8 @@ def main():
 
     @lru_cache(maxsize=None)
     def render(source, size):
+        if source in ("chevron-right", "chevron-down"):
+            return reorient_chevron(render("chevron-left", size), source)
         return fit_icon(rasterizer, source, size)
 
     fits = {key: render(source, key[1]) for key, source in sources.items()}
@@ -387,14 +414,13 @@ def main():
         ('chip-separator', 16): chip_mask(16, '<circle cx="8" cy="8" r="7.5" fill="white"/>'),
         ('chip-dark-rim', 12): chip_mask(12, '<circle cx="6" cy="6" r="6" fill="white"/>'),
         ('chip-dark-fill', 12): chip_mask(12, '<circle cx="6" cy="6" r="4.5" fill="white"/>'),
-        ('chip-dark-winding', 12): chip_mask(12, '<circle cx="6" cy="6" r="2.5" fill="none" stroke="white"/>'),
     }
-    build_packs({**fits, **chip_masks})
+    build_packs({**{key: fits[key] for key in shipped}, **chip_masks})
     sheets(fits)
     candidate_sheet(fits)
     before_after_sheet(fits)
     readme(fits, sources)
-    print(f"Built {len(fits)} icon bitmaps and {len(chip_masks)} chip masks in {ROOT}")
+    print(f"Built {len(shipped)} icon bitmaps and {len(chip_masks)} chip masks in {ROOT}")
 
 
 if __name__ == "__main__":

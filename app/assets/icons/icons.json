@@ -455,236 +455,86 @@
     "h": 28,
     "stride": 28
   },
-  "folder-open_48": {
+  "unplug_24": {
     "off": 51680,
+    "w": 24,
+    "h": 24,
+    "stride": 24
+  },
+  "unplug_28": {
+    "off": 52256,
+    "w": 28,
+    "h": 28,
+    "stride": 28
+  },
+  "files_48": {
+    "off": 53040,
+    "w": 48,
+    "h": 48,
+    "stride": 48
+  },
+  "folder-open_48": {
+    "off": 55344,
     "w": 48,
     "h": 48,
     "stride": 48
   },
   "unplug_48": {
-    "off": 53984,
+    "off": 57648,
     "w": 48,
     "h": 48,
     "stride": 48
   },
   "triangle-alert_48": {
-    "off": 56288,
+    "off": 59952,
     "w": 48,
     "h": 48,
     "stride": 48
   },
   "power_48": {
-    "off": 58592,
+    "off": 62256,
     "w": 48,
     "h": 48,
     "stride": 48
   },
   "move_48": {
-    "off": 60896,
+    "off": 64560,
     "w": 48,
     "h": 48,
     "stride": 48
   },
+  "check_16": {
+    "off": 66864,
+    "w": 16,
+    "h": 16,
+    "stride": 16
+  },
   "circle-alert_16": {
-    "off": 63200,
+    "off": 67120,
     "w": 16,
     "h": 16,
     "stride": 16
   },
   "triangle-alert_16": {
-    "off": 63456,
+    "off": 67376,
     "w": 16,
     "h": 16,
     "stride": 16
   },
-  "circle-dot_24": {
-    "off": 63712,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "circle-dot_28": {
-    "off": 64288,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "disc_24": {
-    "off": 65072,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "disc_28": {
-    "off": 65648,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "cylinder_24": {
-    "off": 66432,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "cylinder_28": {
-    "off": 67008,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "power-off_24": {
-    "off": 67792,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "power-off_28": {
-    "off": 68368,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "octagon-pause_24": {
-    "off": 69152,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "octagon-pause_28": {
-    "off": 69728,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "app-window_24": {
-    "off": 70512,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "app-window_28": {
-    "off": 71088,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "undo-2_24": {
-    "off": 71872,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "undo-2_28": {
-    "off": 72448,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "monitor-smartphone_24": {
-    "off": 73232,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "monitor-smartphone_28": {
-    "off": 73808,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "heater_24": {
-    "off": 74592,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "heater_28": {
-    "off": 75168,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "thermometer-sun_24": {
-    "off": 75952,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "thermometer-sun_28": {
-    "off": 76528,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "wind_24": {
-    "off": 77312,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "wind_28": {
-    "off": 77888,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "sliders-horizontal_24": {
-    "off": 78672,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "sliders-horizontal_28": {
-    "off": 79248,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "arrow-up-down_24": {
-    "off": 80032,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "arrow-up-down_28": {
-    "off": 80608,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
-  "list-filter_24": {
-    "off": 81392,
-    "w": 24,
-    "h": 24,
-    "stride": 24
-  },
-  "list-filter_28": {
-    "off": 81968,
-    "w": 28,
-    "h": 28,
-    "stride": 28
-  },
   "chip-separator_16": {
-    "off": 82752,
+    "off": 67632,
     "w": 16,
     "h": 16,
     "stride": 16
   },
   "chip-dark-rim_12": {
-    "off": 83008,
+    "off": 67888,
     "w": 12,
     "h": 12,
     "stride": 12
   },
   "chip-dark-fill_12": {
-    "off": 83152,
-    "w": 12,
-    "h": 12,
-    "stride": 12
-  },
-  "chip-dark-winding_12": {
-    "off": 83296,
+    "off": 68032,
     "w": 12,
     "h": 12,
     "stride": 12

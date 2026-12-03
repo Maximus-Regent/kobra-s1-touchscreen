@@ -25,11 +25,11 @@ ce2016778b5f92d3be25b2889adc2fb7a55f5058177ef70d24b0fc5abb6d42bf  ./assets/ace/s
 30ad9b11e8761f02269cc3cdfd9a105a52aabba680dcc898b9e1bd9523c77b5b  ./assets/ace/spool/s3.a8.z
 3450095c84caf56fb0e8ca9bcf57c96bfd62f6fae55df7366a1c9596b9cdfc15  ./assets/ace/spool/s4.a8.z
 28e81ccd077e738aa8aeeae12e2b1bb6d61fe9225c42fa21275b79ab50f042c2  ./assets/hero.bin
-0a95090a97c2eaa839a9bcd3fc15887df3d1b77b3cd302160694613b2619676b  ./assets/icons/icons.json
-f9139c89285e14111de40ea815932461347a6830416d4decaf2cf11bc473c984  ./assets/icons/icons.pack
-1e90769dc157bd1d671c1794c6fd15087f0dabf6043b48d93c3a56569d99c56d  ./assets/icons/icons_argb.json
-5df932ae74aa169196e6dd8b529505b6b17ef69524d3f51b2a3d2df834a45b72  ./assets/icons/icons_argb.pack
-346eb564a786e97d4e03dcea97aa62a2746121846dca03654466114b78115523  ./assets/icons/spools.pack
+e35dcc7b8eaeb4f3fb7294a23c42c3ffe2f1f0e9b860fc28df5580f559fc2d94  ./assets/icons/icons.json
+84bd4e628ab0c847d3888f0ddf5ff176937de6d54aae8dd92575e506e880f4cc  ./assets/icons/icons.pack
+b88653ebe8a34f0a833b021dfeb1cb6e52872377bc3a096c12526cc43b76b6b3  ./assets/icons/icons_argb.json
+cb6c340c72c339f5a1ac776d9d49f083ad1903ef5ee1c5dc4a7d6cf977dac9ad  ./assets/icons/icons_argb.pack
+e5ff790c1cde6db95222c78a271e6207533456e28fe94bdb4917af40c69c1641  ./assets/icons/spools.pack
 cf81a2c63c77b8630c2598204d8bb24c770a37365c083576509983bbbcd64c75  ./assets/lucide-sub.json
 5aa78a84d96a656627fa7a29f847b7d12b7faec8fbaa2ad50d21945df4491165  ./assets/lucide-sub.ttf
 265521f5f2e4df770c6fb7771783a29a552998fca57e18e434d03ccd1a09d9fb  ./boot-assets/hero.damage
@@ -605,7 +605,7 @@ e636ad21765b4ce0522a7cc67cea18c4b36ad1b2bcbbca88762e301b01c0cac4  ./instant_nav.
 19aa2e4835a1f9f9a7ab9ded5d6b8c0124099e9bbaf39fc0c25608510e9b3466  ./kms_restore.py
 0298144ee532a5e72f187e12021d38484dc0b97de6934b7603fd907b8df53836  ./kobra-ui.sh
 344a4bf6bacc2a8f1b0194f14be0455b75088632926f10d6ffa70cb31071c571  ./libhero_display.so
-d9b3ff57edfe355cff180ae5a5424f0e67bd9498066fc20e370c3eaaead3365c  ./main.py
+8e7f02df9ead1afe1894fbe8a363c5de6ba5c2f8f4d067ce1463927b1abd542f  ./main.py
 a83abf54ce54ca488d3792f328089c2a704530cc10bc0339b1287c48a7029a31  ./memory_budget.py
 503b51a5be0c3fae5a1810d0f880af1af426064c36a810669db80260545b1707  ./moon.py
 6b3509bc51d68a5b2abccb6716d6eefb13f18a0c87882937cbfd6a8fd007231f  ./moonwire.py
