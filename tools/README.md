@@ -67,9 +67,10 @@ Omit `--baseline` to audit only the current checkout. The matrix uses a fixed cl
 printer telemetry, and the same headless LVGL build for both refs. It uses the Error, Offline and Startup
 views when those states take over from Home. Each Home browse state is captured with both lamp settings.
 
-The audit checks text fit and truncation, 18 px text, 64×64 px touch targets and 16 px top-bar gaps. It also
-reports peak host RSS and checks the app log for tracebacks. A baseline run exits 1 on new or worse layout
-findings or on an app traceback. Without a baseline it exits 1 on any layout finding or traceback. Pixel
+The audit checks text fit and truncation, 18 px text, 64×64 px touch targets and 16 px top-bar gaps. It records
+missing fixture labels in the audit so copy changes can still be reviewed side by side. It also reports peak
+host RSS and checks the app log for tracebacks. A baseline run exits 1 on new or worse findings or on a
+traceback. Without a baseline it exits 1 on any finding or traceback. Pixel
 changes are reported for review. Add `--max-diff-percent 0` to require pixel-identical frames or
 `--max-rss-mib N` to enforce a host RSS budget. Render and setup failures exit 2. Host RSS does not measure
 printer memory or scanout performance.

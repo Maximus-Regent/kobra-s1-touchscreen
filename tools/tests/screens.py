@@ -147,7 +147,7 @@ class Renderer:
         main.App.create_pointer = lambda app: SimpleNamespace(indev=lv.evdev_create(lv.INDEV_TYPE.POINTER, None))
         main.Foreground.set_nice = quiet
         main.available_kib = lambda: 100_000
-        main.shutil = SimpleNamespace(disk_usage=lambda _: SimpleNamespace(free=64_200_000_000))
+        main.shutil.disk_usage = lambda _: SimpleNamespace(free=64_200_000_000)
 
         import thumb_cache
         thumb_cache.ThreadPoolExecutor = InlineExecutor
@@ -215,9 +215,10 @@ class Renderer:
         observed, findings, metrics = self.layout.check(app, image)
         for expected in labels:
             if not any(expected in text for text in observed):
-                raise RuntimeError(f'{name}: expected {expected!r} in {observed!r}')
+                findings.append({'check': 'scenario label', 'subject': expected, 'severity': 1,
+                                 'detail': f'Expected {expected!r} is absent from the capture'})
         self.cases[name] = {'findings': findings, **metrics}
-        print(f'{name}: {len(findings)} layout findings', flush=True)
+        print(f'{name}: {len(findings)} findings', flush=True)
 
     def matrix(self):
         app, moon = self.app, self.app.moon
