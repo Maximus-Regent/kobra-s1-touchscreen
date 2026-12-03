@@ -13,6 +13,7 @@ import struct
 import tempfile
 import time
 from pixel_memory import buffer as pixel_buffer
+from rail_cadence import SlideTrace
 
 
 class Resources(ct.Structure):
@@ -56,6 +57,8 @@ MEMORY_RECOVER_KIB = 70 * 1024
 MIRROR_IDLE = .5
 MAX_STALE_RECTS = 16
 DRM_ERRORS = (OSError, RuntimeError)
+NATIVE_RAIL = os.environ.get('KOBRA_NATIVE_RAIL', '1') != '0'
+TRACE_RAIL = os.environ.get('KOBRA_RAIL_SCHED_TRACE') == '1'
 
 
 def memory_fields():
@@ -105,6 +108,7 @@ class Display:
         library.drmPrimeHandleToFD.argtypes = (ct.c_int, ct.c_uint32, ct.c_uint32, ct.POINTER(ct.c_int))
         library.drmPrimeFDToHandle.argtypes = (ct.c_int, ct.c_int, ct.POINTER(ct.c_uint32))
         self.library = library
+        self.native_rail = True
         self.fd = os.open('/dev/dri/card0', os.O_RDWR | os.O_CLOEXEC | os.O_NONBLOCK)
         try:
             if library.drmIsMaster(self.fd) != 1:
@@ -206,9 +210,11 @@ class Display:
 
     def queue(self, fb_id):
         # Request a completion event and let KMS switch at vblank.
+        self.queue_ns = time.monotonic_ns()
         if self.library.drmModePageFlip(self.fd, self.original.crtc_id, fb_id, 1, None):
             raise OSError(ct.get_errno(), 'DRM page flip failed')
-        self.flip_deadline = time.monotonic() + .5
+        self.queue_return_ns = time.monotonic_ns()
+        self.flip_deadline = self.queue_return_ns / 1e9 + .5
 
     def wait(self):
         deadline = self.flip_deadline
@@ -235,7 +241,7 @@ class Display:
             if size < 8 or offset + size > len(events):
                 raise RuntimeError('Malformed DRM event')
             if event == 2 and size >= 32:
-                seconds, micros = struct.unpack_from('=II', events, offset + 16)
+                seconds, micros, self.flip_sequence = struct.unpack_from('=III', events, offset + 16)
                 return seconds * 1_000_000_000 + micros * 1000
             offset += size
         return None
@@ -293,6 +299,9 @@ class Transition:
     first_timed_out: bool = False
     first_frame_ns: int | None = None
     prepared_slot: int | None = None
+    pending_slot: int | None = None
+    trace: SlideTrace | None = None
+    commit_batch: tuple | None = None
 
 
 class Scanout:
@@ -495,13 +504,14 @@ class Scanout:
             return False
         if not isinstance(producer.slots, int) or producer.slots < 1:
             raise ValueError('A transition needs at least one frame slot')
+        trace = SlideTrace() if TRACE_RAIL and getattr(producer, 'effect', None) == 'slide' else None
         timeout = getattr(producer, 'first_submit_timeout', None)
         deadline = None if timeout is None else time.monotonic() + timeout
-        self._transition = Transition(producer, on_finished, producer.slots, first_deadline=deadline)
+        self._transition = Transition(producer, on_finished, producer.slots, first_deadline=deadline, trace=trace)
         for page in self._stale:
             self._stale[page] = [FULL_FRAME]
         self._mirror_at = None
-        if prime and self._front is not None and self._prepared is None:
+        if prime and self._front is not None and self._prepared is None and not self._native_rail(producer):
             self._fill_transition(retry_busy=True)
         return True
 
@@ -570,6 +580,8 @@ class Scanout:
             self._painting_transition = False
         if page is self._prepared:
             transition.prepared_slot = slot
+        else:
+            transition.pending_slot = slot
         if final:
             transition.final_page = page
         else:
@@ -578,7 +590,16 @@ class Scanout:
     def _end_transition(self, presented):
         transition, self._transition = self._transition, None
         if transition is not None:
-            transition.on_finished(presented)
+            try:
+                if transition.commit_batch is not None:
+                    state, endpoint = transition.commit_batch
+                    self._report_native_rail_frames(transition, state.frames, state.count, endpoint)
+            finally:
+                try:
+                    transition.on_finished(presented)
+                finally:
+                    if transition.trace is not None:
+                        transition.trace.finish(presented)
 
     def mark_shadow_current(self, page):
         """Mark a completed front page after copying its complete pixels to shadow."""
@@ -645,19 +666,137 @@ class Scanout:
             else:
                 self._mirror_front()
         if self._transition is not None:
+            if self._pending is None and self._native_rail(self._transition.producer):
+                return  # The native owner performs the first submission.
             self._fill_transition()
             if self._pending is not None:
                 self._fill_transition()
 
+    def _native_rail(self, producer):
+        return (NATIVE_RAIL and len(self._pages) == 3 and getattr(self._device, 'native_rail', False)
+                and getattr(producer, 'effect', None) == 'slide' and producer.slots == 7
+                and getattr(getattr(producer, 'engine', None), 'slide', None) is not None)
+
+    def service_rail_slide(self, input_fd, wake_fd, *, during_commit=False):
+        """Borrow the scanout state for one GIL-free batch on the same UI thread."""
+        transition = self._transition
+        if transition is None or not self._native_rail(transition.producer) or self._writable is not None:
+            return
+        if transition.commit_batch is not None:
+            state, endpoint = transition.commit_batch
+            transition.commit_batch = None
+            self._report_native_rail_frames(transition, state.frames, state.count, endpoint)
+            if endpoint is not None:
+                self._end_transition(True)
+                return
+        device, producer = self._device, transition.producer
+        ffi = producer.engine.ffi
+        pages = [page for page, _ in self._pages]
+        indices = {page: i for i, page in enumerate(pages)}
+        state = ffi.new('struct fx_slide_state *')
+        for i, page in enumerate(pages):
+            state.pixels[i], state.fb[i] = page.pixels, page.fb_id
+            if page.fb_id in producer.filled_pages:
+                state.filled |= 1 << i
+        front = self._front
+        starting = self._pending is None
+        state.front, state.pending, state.prepared = (indices.get(page, -1)
+                                                     for page in (front, self._pending, self._prepared))
+        if not starting and state.pending < 0:
+            return
+        state.pending_slot = transition.pending_slot or 0
+        state.prepared_slot = transition.prepared_slot or 0
+        state.next_slot = transition.slots + 1 if transition.final_page is not None else transition.next_slot
+        if starting:
+            state.first_deadline_ns = round((transition.first_deadline or 0) * 1e9)
+        else:
+            state.queued_ns, state.returned_ns = device.queue_ns, device.queue_return_ns
+            state.deadline_ns = round(device.flip_deadline * 1e9)
+        state.schedstat_fd = transition.trace.fd if transition.trace is not None else -1
+        shifts = [producer.slide_shift(slot) for slot in range(1, transition.slots + 1)]
+        status = producer.engine.slide(device.fd, device.original.crtc_id,
+                                       -1 if input_fd is None else input_fd, wake_fd, state,
+                                       producer.shadow, producer.incoming, producer.width, producer.reverse, shifts)
+
+        if starting and status == -errno.EBUSY and not state.queued_ns:
+            if state.first_timed_out:
+                self._cut_unpresented_transition(transition)
+            return  # The kernel owns no page. Ordinary loop service can retry.
+        self._front = pages[state.front] if state.front >= 0 else front
+        self._pending = pages[state.pending] if state.pending >= 0 else None
+        self._prepared = pages[state.prepared] if state.prepared >= 0 else None
+        transition.next_slot = state.next_slot
+        transition.pending_slot = state.pending_slot if self._pending is not None else None
+        transition.prepared_slot = state.prepared_slot if self._prepared is not None else None
+        producer.filled_pages.update(page.fb_id for i, page in enumerate(pages) if state.filled & (1 << i))
+        if state.queued_ns:
+            device.queue_ns, device.queue_return_ns = state.queued_ns, state.returned_ns
+            device.flip_deadline = state.deadline_ns / 1e9
+            if starting:
+                self._record_damage(self._pending or self._front, [FULL_FRAME], shadow_current=False)
+                transition.first_deadline = None
+        transition.first_timed_out |= bool(state.first_timed_out)
+
+        endpoint = None
+        if transition.pending_slot == transition.slots:
+            transition.final_page = producer.final_page = self._pending
+        elif transition.prepared_slot == transition.slots:
+            transition.final_page = producer.final_page = self._prepared
+        if state.count:
+            first, last = state.frames[0], state.frames[state.count - 1]
+            if transition.first_frame_ns is None:
+                transition.first_frame_ns = first.confirmed_ns
+            self._mirror_dirty = True
+            self.last_scanout_at = last.seen_ns / 1e9
+            if self._pending is None:
+                self._mirror_at = time.monotonic() + MIRROR_IDLE
+            if last.slot == transition.slots:
+                endpoint = transition.final_page = producer.final_page = self._front
+                if transition.trace is not None:
+                    transition.trace.stop()
+            # The app still owns the LVGL release callback. Publish audited
+            # frames and resume LVGL only after the destination is activated.
+            if during_commit and status >= 0:
+                transition.commit_batch = state, endpoint
+            else:
+                self._report_native_rail_frames(transition, state.frames, state.count, endpoint)
+        if status > 0 and transition.trace is not None:
+            transition.trace.yields.append(dict(ns=time.monotonic_ns(), input=bool(status & 1),
+                                                wake=bool(status & 2), signal=bool(status & 4)))
+        if status < 0:
+            self._prepared = None
+            self._end_transition(False)
+            raise OSError(-status, 'Native rail page flip failed')
+        if endpoint is not None and not during_commit:
+            self._end_transition(True)
+
+    def _report_native_rail_frames(self, transition, frames, count, endpoint):
+        if transition.trace is not None:
+            transition.trace.frames.extend(dict(ns=frame.confirmed_ns, seen_ns=frame.seen_ns, fb=frame.fb,
+                                                 queue_ns=frame.queued_ns, queue_return_ns=frame.returned_ns,
+                                                 poll_begin_ns=frame.poll_begin_ns, poll_return_ns=frame.poll_return_ns,
+                                                 ui_cpu_ns=frame.cpu_ns if frame.schedstat_ok else None,
+                                                 ui_run_delay_ns=frame.run_delay_ns if frame.schedstat_ok else None,
+                                                 sequence=frame.sequence, slot=frame.slot, owner='native')
+                                           for frame in frames[0:count])
+
     def _complete(self, timestamp):
         self._front, self._pending = self._pending, None
         transition = self._transition
+        if transition is not None and transition.trace is not None:
+            device = self._device
+            transition.trace.frames.append(dict(ns=timestamp, seen_ns=time.monotonic_ns(), fb=self._front.fb_id,
+                                                queue_ns=getattr(device, 'queue_ns', None),
+                                                queue_return_ns=getattr(device, 'queue_return_ns', None),
+                                                sequence=getattr(device, 'flip_sequence', None),
+                                                slot=transition.pending_slot, owner='python'))
         if transition is not None and transition.first_frame_ns is None:
             transition.first_frame_ns = timestamp
         self._mirror_dirty = True
         if transition is not None and transition.prepared_slot is not None:
             if transition.prepared_slot < self._next_presentable_slot(transition):
                 self._prepared = None
+            transition.pending_slot = transition.prepared_slot if self._prepared is not None else None
             transition.prepared_slot = None
         if self._prepared is not None:
             self._queue(self._prepared)
@@ -665,6 +804,8 @@ class Scanout:
         else:
             self._mirror_at = time.monotonic() + MIRROR_IDLE
         if self._transition is not None and self._front is self._transition.final_page:
+            if transition.trace is not None:
+                transition.trace.stop()
             self._end_transition(True)
         self.last_scanout_at = time.monotonic()  # A real DRM completion was consumed.
 

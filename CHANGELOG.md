@@ -23,6 +23,11 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Render a stale rail destination and slide to it instead of cutting. Small stale regions are repaired with a
+  clipped native redraw into the retained snapshot page (`snapshot_repair.so`, 30 ms budget, override with
+  `KOBRA_DIRTY_PREP_MS`). Rail slides run in a native loop that submits frames and consumes DRM completions
+  with the GIL released. `KOBRA_NATIVE_RAIL=0` selects the Python loop.
+
 - Use the same eight-vblank slide duration in both directions and retain the existing fade duration.
 
 - Reuse safe tab-cut snapshots after projecting live widgets and checking that rail press feedback has settled.

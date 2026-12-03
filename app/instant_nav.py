@@ -1,7 +1,9 @@
 """Pre-rendered rail destinations, with a vblank-driven KMS handoff."""
 import ctypes as ct
 from dataclasses import dataclass
+import gc
 import logging
+import math
 import os
 from pathlib import Path
 import time
@@ -12,7 +14,77 @@ from ui_transition import FrameProducer, Neon, STEPS
 
 WIDTH, HEIGHT, CONTENT = 800, 480, 696
 TAP_PREPARE_BUDGET = .025
+DIRTY_PREPARE_BUDGET = .030
+MAX_REPAIR_RECTS = 8
+MAX_REPAIR_PIXELS = 42_000
 log = logging.getLogger('ui')
+
+
+def dirty_prepare_budget():
+    setting = os.environ.get('KOBRA_DIRTY_PREP_MS')
+    if setting is None:
+        return DIRTY_PREPARE_BUDGET
+    try:
+        milliseconds = float(setting)
+        if math.isfinite(milliseconds) and milliseconds > 0:
+            return milliseconds / 1000
+    except ValueError:
+        pass
+    log.warning('Invalid KOBRA_DIRTY_PREP_MS; using the 30 ms repair deadline')
+    return DIRTY_PREPARE_BUDGET
+
+
+def measure(phases, phase, action, *args, **kwargs):
+    if phases is None:
+        return action(*args, **kwargs)
+    started = time.monotonic()
+    cpu = time.thread_time() if phase == 'projection' else None
+    try:
+        return action(*args, **kwargs)
+    finally:
+        phases[phase] = phases.get(phase, 0.0) + time.monotonic() - started
+        if cpu is not None:
+            phases['projection_cpu'] = phases.get('projection_cpu', 0.0) + time.thread_time() - cpu
+
+
+class Rect(ct.Structure):
+    _fields_ = [(name, ct.c_int32) for name in ('x1', 'y1', 'x2', 'y2')]
+
+    def bounds(self):
+        return self.x1, self.y1, self.x2, self.y2
+
+
+class SnapshotDamage:
+    def __init__(self):
+        self.rects = []
+        self.widgets = {}
+        self.updates = 0
+        self.blocked = None
+
+    def add(self, bounds):
+        if bounds is None or self.blocked:
+            return
+        a, b, c, d = bounds
+        x1, y1, x2, y2 = max(a, 0), max(b, 0), min(c, WIDTH - 1), min(d, HEIGHT - 1)
+        if x1 > x2 or y1 > y2:
+            return
+        # Restart after a merge since the expanded clip may intersect an earlier one.
+        i = 0
+        while i < len(self.rects):
+            a, b, c, d = self.rects[i]
+            if a <= x1 <= x2 <= c and b <= y1 <= y2 <= d:
+                return
+            if a <= x2 and x1 <= c and b <= y2 and y1 <= d:
+                self.rects.pop(i)
+                x1, y1, x2, y2 = min(a, x1), min(b, y1), max(c, x2), max(d, y2)
+                i = 0
+            else:
+                i += 1
+        self.rects.append((x1, y1, x2, y2))
+        if len(self.rects) > MAX_REPAIR_RECTS:
+            self.blocked = 'damage-rect-limit'
+        elif sum((c - a + 1) * (d - b + 1) for a, b, c, d in self.rects) > MAX_REPAIR_PIXELS:
+            self.blocked = 'damage-pixel-limit'
 
 
 @dataclass
@@ -24,9 +96,12 @@ class Entry:
     view_key: object = None
     dirty: bool = False
     retry_at: float = 0.0
+    damage: object = None
 
 
 class SnapshotRenderer:
+    repair = None
+
     def __init__(self, lv, directory):
         self.ffi, self.native = lv.ffi, lv._lvgl
         self.color = lv.COLOR_FORMAT.XRGB8888.value
@@ -40,6 +115,28 @@ class SnapshotRenderer:
         self.take.argtypes = (ct.c_void_p, ct.c_int, ct.c_void_p)
         self.take.restype = ct.c_int
         self.draw = self.ffi.new('lv_draw_buf_t *')
+        try:
+            repair = ct.CDLL(str(directory / 'artifacts' / 'snapshot_repair.so'))
+            render_clip = repair.fx_snapshot_repair
+            widget_bounds = repair.fx_snapshot_bounds
+        except (OSError, AttributeError) as error:
+            if (directory / 'artifacts' / 'snapshot_repair.so').exists():
+                log.warning('Clipped rail snapshot renderer unavailable: %s', error)
+        else:
+            self.repair = render_clip
+            self.repair.argtypes = (ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.POINTER(Rect), ct.c_uint)
+            self.repair.restype = ct.c_int
+            self.bounds = widget_bounds
+            self.bounds.argtypes = (ct.c_void_p, ct.POINTER(Rect))
+            self.bounds.restype = ct.c_int
+
+    def add_widget_bounds(self, damage, widget):
+        area = Rect()
+        result = self.bounds(self.address(widget._pointer), ct.byref(area))
+        if result < 0:
+            damage.blocked = 'layout-managed'
+        elif result:
+            damage.add(area.bounds())
 
     def address(self, ptr):
         return int(self.ffi.cast('uintptr_t', ptr))
@@ -75,6 +172,8 @@ class RailSnapshots:
         self.effect = os.environ.get('KOBRA_TRANSITION', os.environ.get('KOBRA_INSTANT_NAV_EFFECT', 'slide'))
         if not animate or (self.effect == 'fade' and os.environ.get('KOBRA_FADE') == 'cut'):
             self.effect = 'cut'
+        self.repair_enabled = self.effect == 'slide' and self.renderer.repair is not None
+        self.prepare_budget = dirty_prepare_budget() if self.repair_enabled else TAP_PREPARE_BUDGET
         self.neon = None
         if os.environ.get('KOBRA_TRANSITION_ENGINE') == 'rga':
             log.warning('Experimental RGA backend unavailable with this scanout; using NEON')
@@ -114,14 +213,38 @@ class RailSnapshots:
     def invalidate(self, event):
         entry = self.entries.get(self.active.key) if self.active is not None else None
         if entry is not None and entry.screen is self.active:
-            if self.effect == 'cut':
+            if self.effect == 'cut' or entry.damage is not None:
                 native, ffi = self.lv._lvgl, self.lv.ffi
                 ptr = native.lv_event_get_param(event._pointer)
-                # Cut snapshots are captured with the rail at rest. Its only
-                # live changes within this strip are press feedback.
-                if ptr != ffi.NULL and ffi.cast('lv_area_t *', ptr)[0].x2 < WIDTH - CONTENT:
-                    return
+                # Snapshots are captured with the rail at rest. Its only live
+                # changes within this strip are press feedback. The tap gate
+                # rejects destinations whose rail has not returned to rest.
+                if ptr != ffi.NULL:
+                    area = ffi.cast('lv_area_t *', ptr)[0]
+                    if area.x2 < WIDTH - CONTENT:
+                        return
+                    if entry.damage is not None:
+                        entry.damage.add((area.x1, area.y1, area.x2, area.y2))
+                elif entry.damage is not None:
+                    entry.damage.blocked = 'unknown-invalidation'
             entry.dirty = True
+
+    def widget_changing(self, screen, widget):
+        entry = self.entries.get(screen.key)
+        if entry is None or entry.screen is not screen or entry.damage is None:
+            return
+        entry.dirty = True
+        damage = entry.damage
+        if damage.blocked:
+            return
+        damage.updates += 1
+        pointer = widget._pointer
+        if pointer not in damage.widgets:
+            if len(damage.widgets) >= MAX_REPAIR_RECTS:
+                damage.blocked = 'damage-widget-limit'
+                return
+            damage.widgets[pointer] = widget
+            self.renderer.add_widget_bounds(damage, widget)
 
     def sync_backend(self):
         backend = self.pipeline.scanout
@@ -209,21 +332,65 @@ class RailSnapshots:
                              (ended - started) * 1000)
             return True
 
-    def render_snapshot(self, entry, screen, stamp, key):
+    def write_snapshot(self, entry, phases, phase, render, *args):
         entry.screen = None  # A partially written endpoint cannot be presented.
-        entry.page.sync(start=True, write=True)
+        measure(phases, 'sync', entry.page.sync, start=True, write=True)
         try:
-            self.renderer.render(screen.root, self.pipeline.snapshot_scratch, entry.page.pixels)
+            return measure(phases, phase, render, *args)
         finally:
-            entry.page.sync(start=False, write=True)
+            measure(phases, 'sync', entry.page.sync, start=False, write=True)
+
+    def render_snapshot(self, entry, screen, stamp, key, phases=None):
+        self.write_snapshot(entry, phases, 'full', self.renderer.render,
+                            screen.root, self.pipeline.snapshot_scratch, entry.page.pixels)
+        self.publish(entry, screen, stamp, key)
+
+    def publish(self, entry, screen, stamp, key):
         entry.screen = screen
         entry.revision = screen.snapshot_revision
         entry.stamp = stamp
         entry.view_key = key
         entry.dirty = False
+        entry.damage = SnapshotDamage() if getattr(self, 'repair_enabled', False) else None
         self.captures += 1
 
-    def refresh_for_tap(self, screen, prepare, stamp, parts_changed, deadline):
+    def repair_snapshot(self, entry, screen, stamp, key, deadline, phases):
+        damage = entry.damage
+        if entry.screen is not screen:
+            return 'snapshot-replaced'
+        if damage is None:
+            return 'damage-unknown'
+        if entry.view_key != key:
+            return 'view-key'
+        if entry.stamp != stamp:
+            return 'view-stamp'
+        if damage.blocked:
+            return damage.blocked
+        if screen.snapshot_revision != entry.revision + damage.updates:
+            return 'untracked-revision'
+        screen.root.update_layout()
+        if screen.snapshot_revision != entry.revision + damage.updates:
+            return 'untracked-layout-revision'
+        for widget in damage.widgets.values():
+            if not self.lv._lvgl.lv_obj_is_valid(widget._pointer):
+                return 'widget-replaced'
+            self.renderer.add_widget_bounds(damage, widget)
+        if damage.blocked:
+            return damage.blocked
+        if time.monotonic() >= deadline:
+            return 'render-budget'
+        if damage.rects:
+            renderer = self.renderer
+            rects = (Rect * len(damage.rects))(*(Rect(*rect) for rect in damage.rects))
+            if not self.write_snapshot(entry, phases, 'clip', renderer.repair,
+                                       renderer.address(screen.root._pointer),
+                                       renderer.address(self.pipeline.snapshot_scratch),
+                                       renderer.address(entry.page.pixels), rects, len(rects)):
+                raise ValueError('Cannot render clipped rail snapshot')
+        self.publish(entry, screen, stamp, key)
+        return 'repaired'
+
+    def refresh_for_tap(self, screen, prepare, stamp, parts_changed, deadline, phases=None):
         """Project a retained destination and repair its existing unborrowed page."""
         entry = self.entries.get(screen.key)
         if entry is None:
@@ -232,7 +399,7 @@ class RailSnapshots:
             return None, False, 'destination-busy'
         if time.monotonic() >= deadline:
             return None, False, 'render-budget'
-        prepare(screen)
+        measure(phases, 'projection', prepare, screen)
         if time.monotonic() >= deadline:
             return None, True, 'render-budget'
         if self.view_busy(screen) or parts_changed(screen):
@@ -245,7 +412,20 @@ class RailSnapshots:
         if time.monotonic() < entry.retry_at:
             return None, True, 'capture-backoff'
         try:
-            self.render_snapshot(entry, screen, current_stamp, key)
+            if getattr(self, 'repair_enabled', False):
+                result = self.repair_snapshot(entry, screen, current_stamp, key, deadline, phases)
+                if result != 'repaired':
+                    # Let the normal view draw the cut. The idle capture path
+                    # can replace the complete cached endpoint off the tap path.
+                    if result == 'render-budget':
+                        return None, True, result
+                    self.cursor = self.keys.index(screen.key)
+                    if phases is not None:
+                        phases['fallback'] = result
+                    return None, True, 'full-recapture'
+            else:
+                self.render_snapshot(entry, screen, current_stamp, key, phases)
+                result = 'rendered'
         except (*DRM_ERRORS, ValueError, MemoryError) as error:
             entry.retry_at = time.monotonic() + 10
             log.warning('Cannot render rail destination %s: %s', screen.key[1], error)
@@ -253,10 +433,11 @@ class RailSnapshots:
         if (self.view_busy(screen) or parts_changed(screen) or current_stamp != stamp(screen)
                 or key != self.view_key(screen)):
             entry.dirty = True
+            entry.damage = None
             return None, True, 'destination-changed'
         if time.monotonic() >= deadline:
             return None, True, 'render-budget'
-        return entry, True, 'rendered'
+        return entry, True, result
 
     @staticmethod
     def view_busy(screen):
@@ -327,6 +508,9 @@ class RailSnapshots:
         if not self.pipeline.pause_flushes(wait=False):
             return False
         accepted = False
+        resume_gc = getattr(self, 'effect', None) == 'slide' and gc.isenabled()
+        if resume_gc:
+            gc.disable()
         try:
             try:
                 shadow, incoming = backend.shadow_ptr(), entry.page.pixels
@@ -348,6 +532,8 @@ class RailSnapshots:
                         backend.mark_shadow_current(producer.final_page)
                         shadow_current = True
                 finally:
+                    if resume_gc:
+                        gc.enable()
                     self.finished_press_us = time.monotonic_ns() // 1000
                     self.pipeline.resume_flushes(redraw=not shadow_current or self.active is not screen)
                     self.display.get_refr_timer().ready()
@@ -362,6 +548,8 @@ class RailSnapshots:
             return accepted
         finally:
             if not accepted:
+                if resume_gc:
+                    gc.enable()
                 self.pipeline.resume_flushes(redraw=False)
 
     def activate(self, screen):
