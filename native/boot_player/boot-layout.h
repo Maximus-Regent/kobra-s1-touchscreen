@@ -1,0 +1,5 @@
+#define HERO_X 104
+#define HERO_Y 52
+#define HERO_WIDTH 336
+#define HERO_HEIGHT 428
+#define BOOT_FRAME_NS 125000000

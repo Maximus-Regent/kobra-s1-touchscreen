@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Bake panel-native boot pixels from the printer-only Home turntable."""
+import argparse
+import hashlib
+import importlib.util
+import sys
+import json
+import math
+from pathlib import Path
+import zlib
+
+from PIL import Image, ImageChops, ImageDraw, ImageFont
+
+TRACK = Path(__file__).resolve().parent
+ROOT = TRACK.parents[1]
+sys.path.insert(0, str(ROOT / 'app'))
+
+from hero_layout import HOME_HERO_RECT  # noqa: E402
+from waiting_art import BODY_BASELINE, COPY, PHASES as WAIT_PHASES, STATUS_H, STATUS_W, STATUS_X, STATUS_Y  # noqa: E402
+from waiting_art import TITLE_BASELINE, TITLE_X  # noqa: E402
+
+HERO = HOME_HERO_RECT
+STATUS = (STATUS_X, STATUS_Y, STATUS_W, STATUS_H)
+ICON = (16, 24)
+SSID = (48, 56)
+STAGES = ('starting', 'connecting', 'connected', 'offline', 'loading')
+TX, TX2, TX3, OK = '#ffffff', '#b9bec6', '#8a9099', '#4fd88a'
+PHASES = 16
+CELL = (24, 24)
+GLYPHS = ''.join(map(chr, range(32, 127))) + '…'
+
+
+def bgrx(image):
+    return image.convert('RGBA').tobytes('raw', 'BGRA')
+
+
+def scanout(image):
+    return bgrx(image.transpose(Image.Transpose.ROTATE_180))
+
+
+def load_frames(source, partial):
+    manifest = json.loads((source / 'manifest.json').read_text())
+    size = HERO[2:]
+    if manifest.get('layout') != 'printer' or (manifest['width'], manifest['height']) != size:
+        raise ValueError('Boot and Home require a native 336×428 printer-only turntable')
+    count = manifest['frame_count']
+    if not 2 <= count <= 360:
+        raise ValueError('Expected 2–360 Home frames')
+    if not math.isclose(count * manifest['step_deg'], 360, abs_tol=.5):
+        raise ValueError('Expected a full turntable manifest with regular angle spacing')
+    rows = sorted(manifest['frames'], key=lambda row: row['index'])
+    if ([row['index'] for row in rows] != list(range(len(rows)))
+            or len(rows) > count or not partial and len(rows) != count):
+        raise ValueError('Home frame indices must be contiguous and zero-based')
+    images, digests = [], []
+    for row in rows:
+        path = source / row['light_off']
+        if partial and not path.is_file():
+            break
+        if path.suffix.lower() == '.png':
+            with Image.open(path) as png:
+                if png.size != size:
+                    raise ValueError(f'{path} is {png.size}, expected {size}')
+                rgba = png.convert('RGBA')
+            image = Image.new('RGB', size)
+            image.paste(rgba, mask=rgba.getchannel('A'))
+        else:
+            data = path.read_bytes()
+            if manifest['format'] == 'xrgb8888-zlib':
+                data = zlib.decompress(data)
+            elif manifest['format'] != 'xrgb8888':
+                raise ValueError('Expected XRGB8888 or native lossless PNG assets')
+            if len(data) != math.prod(size) * 4:
+                raise ValueError(f'{path} has the wrong decoded length')
+            image = Image.frombytes('RGB', size, data, 'raw', 'BGRX')
+        images.append(image)
+        digests.append(hashlib.sha256(bgrx(image)).hexdigest())
+    if len(images) < 2:
+        raise ValueError('At least two consecutive light-off frames are needed')
+    return images, digests, manifest.get('pack_id', '-'), len(images) == count
+
+
+def wifi_mask(icon_dir):
+    refs = json.loads((icon_dir / 'icons.json').read_text())
+    ref = refs['wifi_24']
+    offset, width, height, stride = (ref[k] for k in ('off', 'w', 'h', 'stride'))
+    data = (icon_dir / 'icons.pack').read_bytes()[offset:offset + height * stride]
+    if (width, height) != (24, 24):
+        raise ValueError('Expected the native Lucide Wi-Fi icon at 24 px')
+    return Image.frombytes('L', (width, height), data, 'raw', 'L', stride)
+
+
+def icon_tile(mask, shade, crest=None):
+    tile = Image.new('RGB', mask.size)
+    tile.paste(shade, mask=mask)
+    if crest is not None:
+        # The upper three Lucide paths pulse together. The bottom dot stays still.
+        for y in range(19):
+            for x in range(mask.width):
+                coverage = mask.getpixel((x, y))
+                tile.putpixel((x, y), tuple(round(channel * coverage / 255) for channel in crest))
+    return tile
+
+
+def fit_glyph(icon_dir, source):
+    spec = importlib.util.spec_from_file_location('design_icons', icon_dir / 'build_icons.py')
+    icons = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = icons
+    spec.loader.exec_module(icons)
+    icons.SRC = source.parent
+    return Image.fromarray(icons.fit_icon(icons.Rasterizer(), source.stem, 24).alpha)
+
+
+def plate(stage, title_font, body_font, tiles):
+    image = Image.new('RGB', STATUS[2:])
+    draw = ImageDraw.Draw(image)
+    title, body = COPY[stage]
+    if draw.textlength(title, font=title_font) > STATUS_W - TITLE_X - 16:
+        raise ValueError(f'The {stage} title exceeds the waiting column')
+    draw.text((TITLE_X, TITLE_BASELINE), title, font=title_font, fill=TX, anchor='ls')
+    for index, line in enumerate(body.splitlines()):
+        draw.text((TITLE_X, BODY_BASELINE + 24 * index), line, font=body_font, fill=TX2, anchor='ls')
+    image.paste(tiles[stage], ICON)
+    return image
+
+
+def glyphs(font):
+    for char in GLYPHS:
+        image = Image.new('RGB', CELL)
+        left, _, right, _ = font.getbbox(char, anchor='ls')
+        width = max(right - min(left, 0), math.ceil(font.getlength(char)))
+        if width > CELL[0]:
+            raise ValueError(f'Wi-Fi caption glyph is too wide: {char!r}')
+        ImageDraw.Draw(image).text((-min(left, 0), 20), char, font=font, fill=TX2, anchor='ls')
+        yield bytes([width]) + scanout(image)
+
+
+def full_frame(hero, status):
+    frame = Image.new('RGB', (800, 480))
+    frame.paste(hero, HERO[:2])
+    frame.paste(status, STATUS[:2])
+    return frame
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pack', type=Path)
+    parser.add_argument('--allow-partial', action='store_true',
+                        help='Use consecutive rendered frames as a temporary reverse sweep')
+    parser.add_argument('--fonts', type=Path, default=ROOT / 'app/fonts')
+    parser.add_argument('--icons', type=Path, default=ROOT / 'tools/icons')
+    parser.add_argument('--output', type=Path, default=TRACK / 'out')
+    parser.add_argument('--preview', type=Path, default=TRACK / 'out/preview')
+    args = parser.parse_args()
+    source = args.pack
+    if source is None:
+        source = ROOT / 'app/hero/kobra_printer'
+    images, digests, pack_id, full = load_frames(source, args.allow_partial)
+    title = ImageFont.truetype(str(args.fonts / 'Inter-Bold.ttf'), 24)
+    body = ImageFont.truetype(str(args.fonts / 'Inter-Medium.ttf'), 20)
+    mask = wifi_mask(args.icons)
+    loader = icon_tile(fit_glyph(args.icons, TRACK / 'loader-circle.svg'), TX3)
+    unplug = icon_tile(fit_glyph(args.icons, args.icons / 'src/unplug.svg'), TX3)
+    check = icon_tile(fit_glyph(args.icons, args.icons / 'src/check.svg'), OK)
+    pulses = []
+    for phase in range(PHASES):
+        t = 1 - abs(2 * phase / PHASES - 1)
+        # Cubic ease-out, the flick token. The amplitude stays between TX3 and TX2.
+        strength = 1 - (1 - t) ** 3
+        crest = tuple(round(lo + (hi - lo) * strength)
+                      for lo, hi in zip((138, 144, 153), (185, 190, 198)))
+        pulses.append(icon_tile(mask, TX3, crest))
+    tiles = dict(starting=loader, connecting=pulses[0], connected=check,
+                 offline=pulses[0], loading=loader, printer_offline=unplug)
+    plates = {stage: plate(stage, title, body, tiles) for stage in COPY}
+    out = args.output
+    out.mkdir(parents=True, exist_ok=True)
+    args.preview.mkdir(parents=True, exist_ok=True)
+    damage = Image.new('RGB', HERO[2:])
+    with (out / 'hero.raw').open('wb') as handle:
+        for image in images:
+            physical = image.transpose(Image.Transpose.ROTATE_180)
+            damage = ImageChops.lighter(damage, physical)
+            handle.write(bgrx(physical))
+    left, top, right, bottom = damage.getbbox()
+    (out / 'hero.damage').write_text(
+        f'v1 {left} {top} {right - left} {bottom - top}\n', encoding='ascii')
+    (out / 'loading.lvraw').write_bytes(bgrx(plates['loading']))
+    (out / 'waiting.lvraw').write_bytes(b''.join(bgrx(plates[stage]) for stage in WAIT_PHASES))
+    (out / 'status.raw').write_bytes(b''.join(scanout(plates[stage]) for stage in STAGES))
+    (out / 'pulse.raw').write_bytes(b''.join(map(scanout, pulses)))
+    (out / 'ssid.raw').write_bytes(b''.join(glyphs(body)))
+    (out / 'hero.index').write_text(
+        f'v1 {len(images)} {int(full)} {pack_id}\n' + '\n'.join(digests) + '\n', encoding='ascii')
+    (out / 'startup.raw').write_bytes(scanout(full_frame(images[0], plates['starting'])))
+    for index, stage in enumerate(STAGES):
+        image = full_frame(images[min(index * 3, len(images) - 1)], plates[stage])
+        image.save(args.preview / f'{index + 1:02d}-{stage}.png')
+    print(f'{len(images)} hero frames ({"full turn" if full else "partial sweep"}) from {source}')
+
+
+if __name__ == '__main__':
+    main()
