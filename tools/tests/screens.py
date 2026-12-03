@@ -147,7 +147,8 @@ class Renderer:
         self.layout = Layout(lv, main)
         main.ICONS = str(work / 'assets/lucide-sub.ttf')
         main.App.create_display_pipeline = quiet  # FULL buffer as in design/host/sim.py
-        main.App.create_pointer = lambda app: SimpleNamespace(indev=lv.evdev_create(lv.INDEV_TYPE.POINTER, None))
+        main.App.create_pointer = lambda app: SimpleNamespace(
+            indev=lv.evdev_create(lv.INDEV_TYPE.POINTER, None), reports=SimpleNamespace(queue=()))
         main.Foreground.set_nice = quiet
         main.available_kib = lambda: 100_000
         main.shutil.disk_usage = lambda _: SimpleNamespace(free=64_200_000_000)
@@ -220,17 +221,24 @@ class Renderer:
             if not any(expected in text for text in observed):
                 findings.append({'check': 'scenario label', 'subject': expected, 'severity': 1,
                                  'detail': f'Expected {expected!r} is absent from the capture'})
+        if view == 'home':
+            title = next((obj for obj in self.layout.children(app.scr)
+                          if isinstance(obj, lv.label) and obj.get_text() == 'Kobra S1'), None)
+            if title is not None and title.get_y() != 16:
+                findings.append({'check': 'scenario layout', 'subject': 'Home title',
+                                 'severity': abs(title.get_y() - 16),
+                                 'detail': f'Home title is at y={title.get_y()}, expected y=16'})
         self.cases[name] = {'findings': findings, **metrics}
         print(f'{name}: {len(findings)} findings', flush=True)
 
     def matrix(self):
         app, moon = self.app, self.app.moon
-        for name, state, label in (
-            ('ready', printer_state(), 'Ready'),
-            ('heating', printer_state('printing', heating=True), 'Heating'),
-            ('printing', printer_state('printing'), 'Printing 38%'),
-            ('paused', printer_state('paused'), 'Paused'),
-            ('runout', printer_state('paused', runout=True), 'Out of filament'),
+        for name, state in (
+            ('ready', printer_state()),
+            ('heating', printer_state('printing', heating=True)),
+            ('printing', printer_state('printing')),
+            ('paused', printer_state('paused')),
+            ('runout', printer_state('paused', runout=True)),
         ):
             self.state(state)
             app.browse = True  # Menu from the active print, including before its first layer.
@@ -239,7 +247,7 @@ class Renderer:
                 moon.light = light
                 app.render()
                 lamp = 'on' if light else 'off'
-                self.shot(f'home-{name}-light-{lamp}', 'home', labels=(label, f'Light {lamp}'))
+                self.shot(f'home-{name}-light-{lamp}', 'home', labels=('Kobra S1', f'Light {lamp}'))
 
         self.state(printer_state('error'))
         for lamp in ('off', 'on'):
@@ -402,6 +410,9 @@ class Git:
                 if reported_stale and not tree.exists():
                     self.run('worktree', 'remove', '--force', raw)
                 continue
+            # DrvFS locks reached through a short path and its long alias can be independent.
+            stage = self.temp / stage.name
+            tree = stage / 'tree'
             try:
                 lease = (stage / 'lease').open('rb')
             except FileNotFoundError:
