@@ -95,7 +95,9 @@ These are tracked for 1.0.
   throughout.
 - **Real-print CPU and `gklib` service** under LEAN.
 - **Files thumbnail tail.** The six-thumbnail p95 was 470.8 ms on the precursor build against an 80 ms target.
-  Per-stage timing still needs to separate flash mapping, decode, publication and scanout.
+  Recheck this on the panel. Set `KOBRA_THUMB_TRACE=/useremain/tmp/<track>/thumbnail-trace.jsonl`
+  on the isolated test copy. A clean exit writes the last 4,096 thumbnail events, including flash map,
+  PNG decode, scale, widget publication, flush and confirmed KMS scanout.
 - **Transitions at zero dropped vblanks.** The primed slide reaches 71 FPS median on the 76.22 Hz panel but still
   misses frames.
 - **Boot handoff timing** measured physically, plus a cold boot on the final packs, and a one-hour panel soak for

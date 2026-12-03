@@ -17,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from thumbs import plate_preview
 from moonwire import PING, PONG, TEXT, WebSocket
 from ui_priority import CORE_HEATERS, heaters
 
@@ -266,25 +267,20 @@ def _read_3mf(path, z, stat, wait):
         mm = re.search(r'filament change(?:s| times)?:\s*(\d+)', head, re.I)
         if mm:
             out['swaps'] = int(mm.group(1))
-    os.makedirs(CACHE, exist_ok=True)
-    tag = _tag(path, stat.st_mtime_ns, stat.st_size)
-    for src, k in (('Metadata/%s.png' % plate, 'thumb'), ('Metadata/%s_small.png' % plate, 'thumb_small')):
-        if src in names and z.getinfo(src).file_size <= 4 * 1024 * 1024:
+    preview = plate_preview(z, plate, z.infolist(), wait)
+    if preview is not None:
+        entry, w, h = preview
+        os.makedirs(CACHE, exist_ok=True)
+        tag = _tag(path, stat.st_mtime_ns, stat.st_size)
+        dst = os.path.join(CACHE, f'{tag}_thumb_plate.png')
+        if not os.path.exists(dst):
             wait()
-            dst = os.path.join(CACHE, '%s_%s.png' % (tag, k))
-            if not os.path.exists(dst):
-                data = z.read(src)
-                wait()
-                with open(dst + '.tmp', 'wb') as f:
-                    f.write(data)
-                os.rename(dst + '.tmp', dst)
-            with open(dst, 'rb') as cached:
-                d = cached.read(24)
-            w, h = int.from_bytes(d[16:20], 'big'), int.from_bytes(d[20:24], 'big')
-            out.update({k: dst, k + '_w': w, k + '_h': h})
-    variants = [(out[k], out[k + '_w'], out[k + '_h']) for k in ('thumb', 'thumb_small') if k in out]
-    if variants:
-        out['thumbnail_variants'] = variants
+            data = z.read(entry)
+            wait()
+            with open(dst + '.tmp', 'wb') as f:
+                f.write(data)
+            os.replace(dst + '.tmp', dst)
+        out.update(thumb=dst, thumb_w=w, thumb_h=h, thumbnail_variants=[(dst, w, h)])
     return out
 
 
@@ -317,7 +313,7 @@ def _tag(path, mtime, size):
 def _prune_cache(keep):
     try:
         for n in os.listdir(CACHE):
-            if n.endswith(('_thumb.png', '_thumb_small.png')) and n.rsplit('_thumb', 1)[0] not in keep:
+            if n.endswith(('_thumb.png', '_thumb_small.png', '_thumb_plate.png')) and n.rsplit('_thumb', 1)[0] not in keep:
                 os.remove(os.path.join(CACHE, n))
     except Exception:
         pass
@@ -883,7 +879,11 @@ class Moon:
                     'tools': [{'t': 0, 'type': '', 'color': None}]}
         # Keep the plan and text available while the images are recreated. Returning
         # different image sources also invalidates the retained thumbnail regions.
-        return dict(m, **dict.fromkeys(missing)) if missing else m
+        if missing:
+            unavailable = {m[key] for key in missing}
+            variants = [item for item in m.get('thumbnail_variants', ()) if item[0] not in unavailable]
+            return dict(m, thumbnail_variants=variants, **dict.fromkeys(missing))
+        return m
 
     def prefetch_file_metadata(self, records):
         """The newest Files window supersedes queued read-ahead on a page change."""

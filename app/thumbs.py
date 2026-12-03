@@ -21,6 +21,28 @@ PARTIAL = re.compile(rb"[\x01-\xfe]+")
 CACHE_FILE = re.compile(r"[A-Za-z0-9.-]+-[0-9a-f]{16}_-?\d+_\d+x\d+_r\d+_[0-9a-f]{6}_[0-9a-f]{6}(?:_b\d+)?_v[123]\.bin")
 
 
+def plate_preview(archive, plate, entries, wait):
+    """Choose the highest-resolution PNG render of the selected slicer plate."""
+    pattern = re.compile(rf'Metadata/{re.escape(plate)}(?:_[A-Za-z0-9-]+)*\.png$', re.I)
+    best = None
+    for entry in entries:
+        if not pattern.fullmatch(entry.filename) or entry.file_size > 4 * MAX_PIXELS:
+            continue
+        wait()
+        with archive.open(entry) as source:
+            head = source.read(24)
+        if len(head) != 24 or head[:16] != PNG_SIGNATURE + b'\0\0\0\rIHDR':
+            continue
+        width, height = struct.unpack_from('>II', head, 16)
+        area = width * height
+        if not (0 < area <= MAX_PIXELS and width <= 0x3FFF and height <= 0xFFFF):
+            continue
+        rank = (area, entry.filename.lower() == f'Metadata/{plate}.png'.lower())
+        if best is None or rank > best[0]:
+            best = rank, entry, width, height
+    return best[1:] if best else None
+
+
 def _read_png(path):
     with open(path, "rb") as source:
         png = source.read(MAX_PNG_BYTES + 1)

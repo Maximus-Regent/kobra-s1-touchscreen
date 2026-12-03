@@ -149,10 +149,18 @@ start/stop/abort at 68/66/63 MiB).
 
 ## Thumbnails
 
-Slicer previews come from Moonraker metadata or from inside the 3MF. Decoding is bounded and serial at nice +19.
-libpng decodes to pixel buffers, the vendor `libswscale` (loaded at runtime from the printer's `/ac_lib`, not
-shipped here) does native scaling, and LVGL gets sized pixel descriptors. Files reuses one six-tile grid and a
-raw flash cache. Hidden Files pages only use cached pixels.
+Moonraker metadata and sliced 3MF archives supply embedded plate images. The app ranks the
+decodable previews by pixel area within its 4 MiB decoded-source limit. The Files grid, Start
+sheet and active Print screen share one nice +19 worker. It decodes with libpng, composites onto
+the destination well before downsampling with the vendor Lanczos scaler, and hands LVGL only
+final-size XRGB pixels. Small previews keep their original resolution.
+
+Files keeps the visible page and can read ahead one page in each direction in RICH. Read-ahead starts
+after the visible thumbnail batch reaches scanout and the display has been quiet for two seconds.
+Input cancels speculative work at decode and conversion checkpoints.
+A 16 MiB flash LRU serves final-size grid and preview pixels, with mapped pages faulted in on the
+worker. Preview residency is capped at 4 MiB. LEAN or adaptive pressure drops off-page tiles and
+unpinned previews. Wells stay plain during loading and show the unavailable icon for absent or failed previews.
 
 ## Boot and handoff
 

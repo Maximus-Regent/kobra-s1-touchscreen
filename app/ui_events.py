@@ -3,6 +3,10 @@ import os
 import select
 
 
+# Wake sources share one pipe. Keep the event bytes unique, including the
+# stock-pause (0x83) and live-status (0x84) events in flight.
+FILES_SOURCES_CHANGED = b'\x85'
+
 GROWTH_READY = b'\x80'
 GROWTH_INVALIDATED = b'\x81'
 MEMORY_CHANGED = b'\x82'

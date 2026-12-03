@@ -350,6 +350,7 @@ class Scanout:
             raise
         self.last_scanout_at = 0.0
         self.completed_flips = 0
+        self.frame_observer = None
 
     def _allocate_page(self):
         fb_id, handle, pitch, mapping = self._device.create_buffer()
@@ -793,6 +794,8 @@ class Scanout:
 
     def _complete(self, timestamp):
         self._front, self._pending = self._pending, None
+        if self.frame_observer is not None:
+            self.frame_observer(self._front, timestamp)
         transition = self._transition
         if transition is not None and transition.trace is not None:
             device = self._device

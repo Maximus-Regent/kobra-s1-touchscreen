@@ -23,6 +23,12 @@ Every PR updates the `Unreleased` section.
 - Add short opening motion for Tune, dialogs and command error cards, and slide command banners in and out.
   Cross-fade small state changes and add `KOBRA_SURFACE_MOTION` to control the effects.
 
+### Improved
+
+- Use the largest supported plate preview in Files, Start and Print, with a larger crop in Home's
+  Newest file card. Cache final-size pixels and read ahead while Files is idle. On Print, the runout
+  resume warning takes the thumbnail's place when it is active.
+
 ### Fixed
 
 - Stabilize live temperatures, percentages, remaining time, layer counts and clocks with tabular figures.
