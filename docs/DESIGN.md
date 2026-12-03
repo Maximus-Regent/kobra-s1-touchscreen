@@ -52,9 +52,12 @@ The motion tokens live in `app/ui_motion.py`.
 |---|---|---|
 | Touch-down | immediate | The pressed fill is applied in the input callback. Hit areas never move. |
 | Release | `PRESS_OUT = 0.13 s, spring_out` | Eases back to the current resting fill |
-| Surfaces (tabs, dialogs, banners) | `0.0` | Commit the whole surface in one redraw. Rail changes use cached cuts or FX60 slides. |
+| Tune sheet | `MODAL_IN`, up to 75 ms | Slide up 24 px in up to three steps after the first paint. Close in one redraw. |
+| Dialogs and error cards | `MODAL_IN`, up to 75 ms | Slide up 10 px and fade to full opacity. Close in one redraw. |
+| Info banners | `BANNER_IN` / `BANNER_OUT`, 180 / 100 ms | Slide in and out at the top edge. |
+| Small state changes | `SWAP`, 180 ms | Cross-fade Print pause/resume regions, file chips, and Wi-Fi network changes. Files paging and Start use cuts. |
 | Rail transition | slide, 22 frames (~289 ms) / fade, 17 frames (~223 ms) | Primed NEON composite at 76.22 Hz. LEAN mode uses cuts. |
-| Modal scrim | black at opacity 204 | Freezes live widgets underneath. Queued rebuilds apply on dismiss. |
+| Modal scrim | black at opacity 204 | Reaches its resting shade on the first frame and freezes live widgets underneath. |
 | Hold | `HOLD_SECONDS = 1.0` | A 4 px underline appears in the first pressed frame and grows across the button. `BAD` for destructive actions. |
 | Dim / wake | 280 ms down, 180 ms up | Wake reveals a completed frame. The wake contact is consumed through lift. |
 | Live progress | `PROGRESS_STEP_PX = 3` | The bar moves only when the change reaches 3 px |
@@ -62,6 +65,14 @@ The motion tokens live in `app/ui_motion.py`.
 | Files paging | `PAGE_SWIPE = 52`, `PAGE_DOMINANCE = 1.6`, `TAP_SLOP = 12`, `PAGE_JITTER_PX = 4` | A neighbouring page follows horizontal touch reports. Small jitter holds the last drawn position, and release can turn one page |
 | Scroll edges | `EDGE_TRAVEL_PX = 32`, `EDGE_GAIN = .55` | Clipped list and picker content follows the finger within bounds and resists at the edges |
 | Settle / flick | `SETTLE = 0.22 s spring_out`, `FLICK = 0.28 s ease_out` | Paging, list coast and edge rebound; LEAN mode cuts to the settled position |
+
+New animated controls accept input after their first visible refresh. A press freezes their position and
+starts any hold immediately. On release the animation resumes at the elapsed position, so the surface may
+jump directly to its endpoint. A dismissed banner loses its hit targets as soon as it starts to leave.
+Modal entries and region swaps settle early after two consecutive animation steps more than 20 ms apart.
+
+Set `KOBRA_SURFACE_MOTION=off` to disable these effects, or give a comma-separated list of enabled effects
+from `sheet,dialog,banner,swap`. All four are enabled by default.
 
 ## 3D renders
 

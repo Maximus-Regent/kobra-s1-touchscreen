@@ -65,6 +65,10 @@ All are off by default, and the supervisor restores the previous values on exit.
 
 ## Testing on the hardware
 
+For a panel timing comparison, set `KOBRA_SURFACE_MOTION=off` in the test app's environment to cut the
+surface effects. A list such as `banner,swap` enables only those effects. The default is
+`sheet,dialog,banner,swap`.
+
 These rules keep the printer safe while you work on it:
 
 - **Use the fake Moonraker for interaction tests.** `tools/fakemoon/` forwards reads to the real Moonraker and
