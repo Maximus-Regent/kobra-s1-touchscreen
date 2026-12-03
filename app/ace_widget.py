@@ -1,0 +1,367 @@
+"""Defer ACE updates and redraw only the affected part of one opaque image."""
+
+from functools import lru_cache
+import json
+import logging
+from pathlib import Path
+import zlib
+
+import lvgl as lv
+
+
+WIDTH, HEIGHT = 368, 280
+STRIDE = WIDTH * 4
+SLOTS = ('1', '2', '3', '4')
+EMPTY_RUNS = ('1', '2', '3', '4', '12', '23', '34', '123', '234', '1234')
+XRGB = lv.COLOR_FORMAT.XRGB8888.value
+ARGB = lv.COLOR_FORMAT.ARGB8888.value
+ffi, C = lv.ffi, lv._lvgl
+log = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=32)
+def _warn_unavailable(pack_dir, reason):
+    log.warning('ACE image unavailable in %s: %s', pack_dir, reason)
+
+
+def _read(path, size):
+    with path.open('rb') as stream:
+        data = stream.read(size + 1)
+    if len(data) != size:
+        raise ValueError(f'{path.name}: wrong file size')
+    return data
+
+
+def _inflate(path, size, decoded_size):
+    decoder = zlib.decompressobj()
+    try:
+        data = decoder.decompress(_read(path, size), decoded_size + 1)
+    except zlib.error as exc:
+        raise ValueError(f'{path.name}: {exc}') from exc
+    if len(data) != decoded_size or not decoder.eof or decoder.unused_data:
+        raise ValueError(f'{path.name}: wrong zlib payload')
+    return data
+
+
+def _image_dsc(pointer, width, height, color_format):
+    dsc = ffi.new('lv_image_dsc_t *')
+    dsc.header.magic = 0x19  # LV_IMAGE_HEADER_MAGIC
+    dsc.header.cf = color_format
+    dsc.header.w, dsc.header.h, dsc.header.stride = width, height, width * 4
+    dsc.data_size, dsc.data = width * height * 4, pointer
+    return dsc
+
+
+class _Pack:
+    def __init__(self, path):
+        self.path = Path(path)
+        with (self.path / 'manifest.json').open('rb') as stream:
+            manifest = json.loads(stream.read(65537))
+        if (manifest['width'], manifest['height'], manifest['format'], manifest['mask_format'],
+                manifest['patch_format']) != (WIDTH, HEIGHT, 'xrgb8888-zlib', 'a8-zlib', 'argb8888-zlib'):
+            raise ValueError('incompatible ACE image pack')
+        self.base = self._asset(manifest['base'], manifest['base_bytes'])
+        self.patches = self._layers(manifest['empty_patches'], EMPTY_RUNS)
+        self.spools = self._layers(manifest['spool_masks'], SLOTS)
+        self.leds = self._layers(manifest['leds'], SLOTS)
+        self.overlay_bounds = _union((*self.patches.values(), *self.spools.values(), *self.leds.values()))
+        bays = [tuple(manifest['bays'][slot][k] for k in ('x0', 'y0', 'x1', 'y1')) for slot in SLOTS]
+        for x0, y0, x1, y1 in bays:
+            if (any(type(n) is not int for n in (x0, y0, x1, y1)) or
+                    not (0 <= x0 < x1 < WIDTH and 0 <= y0 < y1 < HEIGHT)):
+                raise ValueError('bay outside ACE image')
+        if any(left[2] >= right[0] for left, right in zip(bays, bays[1:])):
+            raise ValueError('overlapping ACE bays')
+        edges = [bays[0][0], *((left[2] + right[0]) // 2 for left, right in zip(bays, bays[1:])), bays[-1][2] + 1]
+        self.bays = tuple((edges[i], bay[1], edges[i + 1], bay[3] + 1) for i, bay in enumerate(bays))
+
+    def _asset(self, name, size):
+        name = Path(name)
+        if name.is_absolute() or '..' in name.parts or type(size) is not int or not 0 < size <= STRIDE * HEIGHT + 1024:
+            raise ValueError('invalid ACE asset path or size')
+        return self.path / name, size
+
+    def _layers(self, group, keys):
+        layers = {}
+        for key in keys:
+            item = group[key]
+            x, y, w, h = (item[k] for k in ('x', 'y', 'w', 'h'))
+            if (any(type(n) is not int for n in (x, y, w, h)) or
+                    not (0 <= x < x + w <= WIDTH and 0 <= y < y + h <= HEIGHT)):
+                raise ValueError(f'ACE layer {key} outside image')
+            layers[key] = (self._asset(item['file'], item['bytes']), x, y, w, h)
+        return layers
+
+
+def _rect(entry):
+    _, x, y, w, h = entry
+    return x, y, x + w, y + h
+
+
+def _union(entries):
+    x, y, right, bottom = zip(*map(_rect, entries))
+    return min(x), min(y), max(right), max(bottom)
+
+
+def _copy_rect(base, stride, x, y, width, height):
+    row_bytes = width * 4
+    data = bytearray(row_bytes * height)
+    base, target = memoryview(base), memoryview(data)
+    for row in range(height):
+        source = (row + y) * stride + x * 4
+        start = row * row_bytes
+        target[start:start + row_bytes] = base[source:source + row_bytes]
+    return data
+
+
+def _runs(colours):
+    return ''.join(slot if color is None else ' ' for slot, color in zip(SLOTS, colours)).split()
+
+
+def _draw(canvas, layer, entry, left, top, color=None, alpha=None):
+    asset, x, y, width, height = entry
+    count = width * height
+    if color is None:
+        pixels = _inflate(*asset, count * 4)
+    else:
+        pixels = bytearray(b'\xff') * (count * 4)
+        pixels[3::4] = alpha
+    pointer = ffi.from_buffer('uint8_t[]', pixels)
+    source = _image_dsc(pointer, width, height, ARGB)
+    draw = ffi.new('lv_draw_image_dsc_t *')
+    C.lv_draw_image_dsc_init(draw)
+    draw.src = source
+    if color is not None:
+        draw.blend_mode = lv.BLEND_MODE.ADDITIVE.value
+        draw.recolor = lv.color_hex(color)
+        draw.recolor_opa = 255
+    area = ffi.new('lv_area_t *', (x - left, y - top, x + width - 1 - left, y + height - 1 - top))
+    C.lv_canvas_init_layer(canvas, layer)
+    C.lv_draw_image(layer, draw, area)
+    # Finish before releasing this layer's source descriptor and pixels.
+    C.lv_canvas_finish_layer(canvas, layer)
+    C.lv_image_cache_drop(source)
+
+
+@ffi.callback('void(lv_timer_t *)')
+def _present_timer(timer):
+    widget = ffi.from_handle(C.lv_timer_get_user_data(timer))
+    widget.present_pending(flush_input=True)
+
+
+class AceWidget:
+    """ACE Pro image and 1-based bay selection. x and y are screen offsets.
+
+    on_present receives half-open bounds in ACE-local coordinates.
+    """
+
+    def __init__(self, parent, x, y, pack_dir, on_select=None, *, widget_event, delete_widgets, on_present=None):
+        self.x, self.y = x, y
+        self.delete_widgets = delete_widgets
+        self._pack_dir = str(pack_dir)
+        self.on_select = on_select
+        self.on_present = on_present
+        self._state = self._target = self._timer = None
+        self._base, self._masks = b'', {}
+        self._pack = self._data = self._dsc = self._pointer = None
+        self.image = lv.image(parent)
+        self.image.remove_style_all()
+        self.image.set_pos(x, y)
+        self.image.remove_flag(lv.OBJ_FLAG.SCROLLABLE | lv.OBJ_FLAG.CLICKABLE)
+        self.image.add_flag(lv.OBJ_FLAG.HIDDEN)
+        self._targets = []
+        self._handle = ffi.new_handle(self)
+        widget_event(self.image, self._release, lv.EVENT_CODE.DELETE)
+        try:
+            self._pack = _Pack(pack_dir)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            _warn_unavailable(self._pack_dir, str(exc))
+        if self._pack is not None and on_select is not None:
+            for slot, (x0, y0, x1, y1) in enumerate(self._pack.bays, 1):
+                target = lv.obj(self.image)
+                target.remove_style_all()
+                target.remove_flag(lv.OBJ_FLAG.SCROLLABLE | lv.OBJ_FLAG.PRESS_LOCK)
+                target.set_pos(x0, y0)
+                target.set_size(x1 - x0, y1 - y0)
+                widget_event(target, lambda _, slot=slot: self._select(slot), lv.EVENT_CODE.CLICKED)
+                self._targets.append(target)
+        self.set_interactive(True)
+
+    def _select(self, slot):
+        if self._interactive:
+            self.on_select(slot)
+
+    def bay_at(self, px, py):
+        if self._pack is None:
+            return None
+        px, py = px - self.x, py - self.y
+        for slot, (x0, y0, x1, y1) in enumerate(self._pack.bays, 1):
+            if x0 <= px < x1 and y0 <= py < y1:
+                return slot
+        return None
+
+    def set_interactive(self, enabled):
+        self._interactive = bool(enabled and self.on_select is not None)
+        flag = C.lv_obj_add_flag if self._interactive else C.lv_obj_remove_flag
+        for target in self._targets:
+            flag(target._pointer, lv.OBJ_FLAG.CLICKABLE.value)
+
+    @property
+    def pending(self):
+        return self._timer is not None
+
+    def selection_only(self, colours, selected):
+        """Classify the transition against the frame the user can currently see."""
+        return self._state is not None and self._state[0] == tuple(colours) and self._state[1] != selected
+
+    def set_state(self, colours, selected, led_colour, *, defer=False):
+        """Return whether pixels changed synchronously, or an update was queued."""
+        colours = tuple(colours)
+        state = (colours, selected, led_colour)
+        if self.image is None or self._pack is None:
+            return False
+        if len(colours) != len(SLOTS) or selected not in (None, 1, 2, 3, 4):
+            raise ValueError('ACE state requires 4 colours and a slot (1–4 or None)')
+        if state == self._target:
+            return self.present_pending() if not defer and self._timer is not None else False
+        self._target = state
+        if not defer:
+            return self.present_pending()
+        if self._timer is None:
+            self._timer = C.lv_timer_create(_present_timer, 1, self._handle)
+            if self._timer == ffi.NULL:
+                self._timer = None
+                self._target = self._state
+                _warn_unavailable(self._pack_dir, 'could not allocate ACE update timer')
+                return False
+        return True
+
+    def _cancel_timer(self):
+        if self._timer is not None:
+            C.lv_timer_delete(self._timer)
+            self._timer = None
+
+    def present_pending(self, flush_input=False):
+        """Present a queued state. Idle prebuild calls this on an inactive screen."""
+        self._cancel_timer()
+        if self.image is None or self._target is None or self._target == self._state:
+            return False
+        state = self._target
+        if flush_input and self._state is not None:
+            image = self.image._pointer
+            display = C.lv_obj_get_display(image)
+            if C.lv_display_get_screen_active(display) == C.lv_obj_get_screen(image):
+                # The ring and actions have already been invalidated by the input callback.
+                # Flush them before spending time on the composite.
+                C.lv_refr_now(display)
+        try:
+            rect = self._compose(*state)
+        except (OSError, ValueError, AttributeError) as exc:
+            changed = self._state is not None
+            self.image.add_flag(lv.OBJ_FLAG.HIDDEN)
+            C.lv_image_set_src(self.image._pointer, ffi.NULL)
+            self._drop_frame()
+            _warn_unavailable(self._pack_dir, str(exc))
+            if changed and self.on_present is not None:
+                self.on_present((0, 0, WIDTH, HEIGHT))
+            return changed
+        if self._state is None:
+            C.lv_image_set_src(self.image._pointer, self._dsc)
+            self.image.remove_flag(lv.OBJ_FLAG.HIDDEN)
+        elif rect is not None:
+            C.lv_image_cache_drop(self._dsc)
+            pos = ffi.new('lv_area_t *')
+            C.lv_obj_get_coords(self.image._pointer, pos)
+            x, y, right, bottom = rect
+            area = ffi.new('lv_area_t *', (pos.x1 + x, pos.y1 + y, pos.x1 + right - 1, pos.y1 + bottom - 1))
+            C.lv_obj_invalidate_area(self.image._pointer, area)
+        self._state = state
+        if rect is not None and self.on_present is not None:
+            self.on_present(rect)
+        return rect is not None
+
+    def _dirty(self, colours, selected, led_colour, runs):
+        if self._state is None:
+            return 0, 0, WIDTH, HEIGHT
+        old_colours, old_slot, old_led = self._state
+        pack = self._pack
+        entries = [pack.spools[slot] for slot, old, new in zip(SLOTS, old_colours, colours) if old != new]
+        entries.extend(pack.patches[key] for key in set(_runs(old_colours)).symmetric_difference(runs))
+        if (old_slot, old_led) != (selected, led_colour):
+            entries.extend(pack.leds[str(slot)] for slot in (old_slot, selected) if slot is not None)
+        return _union(entries) if entries else None
+
+    def _compose(self, colours, selected, led_colour):
+        pack = self._pack
+        runs = _runs(colours)
+        rect = self._dirty(colours, selected, led_colour, runs)
+        if rect is None:
+            return None
+        if not self._masks:
+            self._masks = {entry[0][0]: _inflate(*entry[0], entry[3] * entry[4])
+                           for entry in (*pack.spools.values(), *pack.leds.values())}
+        x, y, right, bottom = rect
+        width, height = right - x, bottom - y
+        row_bytes = width * 4
+        offsets = range(y * STRIDE + x * 4, bottom * STRIDE + x * 4, STRIDE)
+        origin_x, origin_y, edge_x, edge_y = pack.overlay_bounds
+        base_width = edge_x - origin_x
+        if self._state is None:
+            base = _inflate(*pack.base, STRIDE * HEIGHT)
+            if not self._base:
+                self._base = _copy_rect(base, STRIDE, origin_x, origin_y, base_width, edge_y - origin_y)
+            staging = bytearray(base)
+            del base
+        else:
+            # All later dirty regions are contained in the pack's overlay bounds.
+            staging = _copy_rect(self._base, base_width * 4, x - origin_x, y - origin_y, width, height)
+        pointer = ffi.from_buffer('uint8_t[]', staging)
+        get_draw_buf = C.lv_canvas_get_draw_buf
+        holder = lv.canvas(self.image.get_parent())
+        canvas = holder._pointer
+        if canvas == ffi.NULL:
+            raise ValueError('could not allocate ACE draw canvas')
+        try:
+            C.lv_obj_add_flag(canvas, lv.OBJ_FLAG.HIDDEN.value)
+            C.lv_canvas_set_buffer(canvas, pointer, width, height, XRGB)
+            layer = ffi.new('lv_layer_t *')
+            entries = [(pack.patches[run], None) for run in runs]
+            entries.extend((pack.spools[slot], color) for slot, color in zip(SLOTS, colours) if color is not None)
+            if selected is not None:
+                entries.append((pack.leds[str(selected)], led_colour))
+            for entry, color in entries:
+                lx, ly, lr, lb = _rect(entry)
+                if lx < right and lr > x and ly < bottom and lb > y:
+                    _draw(canvas, layer, entry, x, y, color, self._masks.get(entry[0][0]))
+        finally:
+            draw_buf = get_draw_buf(canvas)
+            if draw_buf != ffi.NULL:
+                C.lv_image_cache_drop(draw_buf)
+            self.delete_widgets(holder)
+        if self._data is None:
+            self._data, self._pointer = staging, pointer
+            self._dsc = _image_dsc(pointer, WIDTH, HEIGHT, XRGB)
+        else:
+            visible, pixels = memoryview(self._data), memoryview(staging)
+            for row, offset in enumerate(offsets):
+                start = row * row_bytes
+                visible[offset:offset + row_bytes] = pixels[start:start + row_bytes]
+        return rect
+
+    def _drop_frame(self):
+        if self._dsc is not None:
+            C.lv_image_cache_drop(self._dsc)
+        self._data = self._dsc = self._pointer = None
+        self._state = None
+
+    def _release(self, _event):
+        self._cancel_timer()
+        self._drop_frame()
+        self._base, self._masks = b'', {}
+        self.image = None
+        self._targets.clear()
+        self._handle = self.on_select = self.on_present = None
+
+    def destroy(self):
+        if self.image is not None:
+            self.delete_widgets(self.image)

@@ -1,0 +1,6 @@
+{
+    "$version": "1",
+    "name": "Kobra screen",
+    "description": "Our own touchscreen UI (round-7 design). Pauses Anycubic's screen while running.",
+    "version": "1.0.0"
+}

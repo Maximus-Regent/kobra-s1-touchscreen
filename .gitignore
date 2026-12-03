@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Build outputs
+dist/
+native/*/build/
+native/boot_player/out/
+*.o
+
+# App runtime state (created on the printer)
+app/cache/
+app/stopped.raw
+app/.enabled
+app/.disabled
+app/.skip-once
+app/.lvgl-stock
+app/artifacts/tuned/
+
+# Icon pipeline outputs (the app ships its own copies in app/assets/icons/)
+tools/icons/png/
+tools/icons/*.pack
+tools/icons/icons*.json
+tools/icons/sheet_*.png
+tools/icons/candidates.png
+tools/icons/before_after.png
+tools/icons/scores.*
+
+# 3D build outputs and third-party references
+model3d/blender/*.blend
+model3d/blender/*.blend1
+model3d/device/*/
+model3d/renders/
+model3d/refs/
+
+# Local
+.DS_Store
+Thumbs.db
+*.log
+*.swp
+.env
+.claude/

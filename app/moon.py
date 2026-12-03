@@ -1,0 +1,945 @@
+"""Moonraker client for the Kobra S1 screen.
+
+Network requests, disk scans and extraction run on background threads. The UI reads
+published state, queues work and checks whether cached thumbnail paths still exist.
+Nothing here touches LVGL.
+"""
+import hashlib
+import json
+import logging
+import os
+import queue
+import re
+import socket
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from moonwire import PING, PONG, TEXT, WebSocket
+from ui_priority import CORE_HEATERS, heaters
+
+BASE = os.environ.get('KOBRA_MOONRAKER', 'http://127.0.0.1:7125')
+GCODES = '/userdata/app/gk/printer_data/gcodes'
+CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cache')
+
+# Print/firmware transitions can preempt any screen. Subscribe to progress and
+# duration while active even when browsing, so Done can report the final job.
+# Keep the loaded filament colour current for the retained Home hero on any view.
+HOME_FILAMENT_FIELDS = ['filament', 'gate', 'gate_status', 'gate_color']
+COMMON_FIELDS = {'print_stats': ['state', 'filename'], 'webhooks': ['state', 'state_message'],
+                 'mmu': HOME_FILAMENT_FIELDS}
+TEMPERATURES = {'extruder': ['temperature'], 'heater_bed': ['temperature']}
+SLOTS = HOME_FILAMENT_FIELDS + ['gate_material', 'num_gates']
+VIEW_FIELDS = {
+    'home': {'mmu': SLOTS},
+    'files': {'mmu': SLOTS + ['ttg_map']},
+    'start': {'mmu': SLOTS + ['ttg_map']},
+    'filament': {'mmu': SLOTS, 'mmu_machine': ['unit_0'], 'extruder': ['temperature', 'target']},
+    'settings': {'mmu': SLOTS},
+    'controls': {obj: ['temperature', 'target'] for obj in TEMPERATURES},
+    'move': {'toolhead': ['homed_axes']},
+    'print': {'print_stats': ['state', 'filename', 'print_duration', 'info', 'message'],
+              'mmu': SLOTS + ['reason_for_pause'], 'gcode_move': ['speed_factor'],
+              **{obj: ['temperature', 'target'] for obj in TEMPERATURES}},
+    'error': {'print_stats': ['state', 'filename', 'message']},
+}
+ACTIVE_FIELDS = {'virtual_sdcard': ['progress'], 'display_status': ['progress']}
+NET_VIEWS = ('offline', 'settings')
+FILE_VIEWS = ('home', 'files', 'start', 'print', 'done')
+LOCAL_REFRESH = 30.0
+PING_INTERVAL = 5.0
+RESPONSE_TIMEOUT = 3.0
+
+
+def _subscription(view, state):
+    objects = dict(COMMON_FIELDS)
+    if view != 'offline':
+        objects.update(TEMPERATURES)
+    objects.update(VIEW_FIELDS.get(view, {}))
+    # Priority needs activity and targets even while the user is browsing.
+    objects['idle_timeout'] = ['state']
+    objects['heaters'] = ['available_heaters']
+    objects['mmu'] = [*objects.get('mmu', ()), 'action']
+    for name in heaters(state) or CORE_HEATERS:
+        fields = objects.get(name, ())
+        if 'target' not in fields:
+            objects[name] = [*fields, 'target']
+    if view == 'print' or (state.get('print_stats') or {}).get('state') in ('printing', 'paused'):
+        objects.update(ACTIVE_FIELDS)
+        if view != 'print':
+            objects['print_stats'] = [*objects['print_stats'], 'print_duration']
+    return objects
+
+
+def _merge_status(previous, patch, objects):
+    """Object fields are replacement values, including array and object fields."""
+    state = previous
+    for obj, fields in patch.items():
+        if obj not in objects or not isinstance(fields, dict):
+            continue
+        before = state.get(obj, {})
+        delta = {field: fields[field] for field in objects[obj]
+                 if field in fields and (field not in before or before[field] != fields[field])}
+        if delta:
+            if state is previous:
+                state = dict(previous)
+            state[obj] = dict(before, **delta)
+    return state
+
+
+URGENT = ('pause', 'resume', 'cancel')   # never wait behind a slow start / refresh
+LONG = ('filament',)                      # loads/unloads/homing take minutes: own queue
+PRIORITY_JOBS = {'start', 'filament', 'gcode'}
+PRIORITY_STATUS_GRACE = 1.0                # allow the next status publication to pick up the activity
+OFFLINE_AFTER = 3                         # consecutive failed attempts before the UI says "offline"
+
+log = logging.getLogger('moon')
+
+
+def _lower_worker_priority():
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)
+    except (AttributeError, OSError):
+        log.warning('could not lower Moonraker worker priority', exc_info=True)
+
+
+class MoonError(Exception):
+    pass
+
+
+def _req(path, method='GET', params=None, timeout=6):
+    url = BASE + path
+    if params:
+        url += '?' + urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
+    r = urllib.request.Request(url, method=method, data=b'' if method == 'POST' else None)
+    try:
+        with urllib.request.urlopen(r, timeout=timeout) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode('utf-8'))['error']['message']
+        except Exception:
+            msg = 'HTTP %d' % e.code
+        raise MoonError(str(msg))
+
+
+def parse_hex(s):
+    try:
+        return int(str(s).lstrip('#')[:6], 16)
+    except Exception:
+        return None
+
+
+def _num(x, d=0):
+    try:
+        return float(x)
+    except Exception:
+        return d
+
+
+# ---------------------------------------------------------------- metadata (normalized)
+# {'time': s|None, 'weight': g|None, 'layers': n|None, 'swaps': n|None,
+#  'tools': [{'t': tool index, 'type': 'PLA', 'color': 0xRRGGBB|None}],
+#  'thumb': path|None, 'thumb_w': px, 'thumb_h': px, 'thumb_small': path|None, 'thumb_small_w': px}
+
+def _meta_moonraker(path, wait):
+    m = _req('/server/files/metadata', params={'filename': path}, timeout=8)['result']
+    wait()
+    types = [t.strip() for t in (m.get('filament_type') or '').split(';')]
+    cols = m.get('filament_colors') or []
+    tools = list(m.get('referenced_tools') or [])
+    if not tools:
+        # No trailer: a multi-colour file that swaps uses every named filament; otherwise T0 only.
+        named = [i for i, t in enumerate(types) if t]
+        tools = named if (m.get('filament_change_count') and len(named) > 1) else [0]
+    out = {'time': m.get('estimated_time'), 'weight': m.get('filament_weight_total'),
+           'layers': m.get('layer_count'), 'swaps': m.get('filament_change_count'),
+           'tools': [{'t': t, 'type': types[t] if t < len(types) else (types[0] if types else ''),
+                      'color': parse_hex(cols[t]) if t < len(cols) else None} for t in tools]}
+    base = os.path.join(GCODES, os.path.dirname(path))
+    big = small = None
+    variants = []
+    for th in m.get('thumbnails') or []:
+        w, h = th.get('width', 0), th.get('height', 0)
+        relative_path = th.get('relative_path')
+        if not relative_path or min(w, h) <= 0:
+            continue
+        variants.append((os.path.join(base, relative_path), w, h))
+        if big is None or w * h > big['width'] * big['height']:
+            big = th
+        if 60 <= w <= 160 and (small is None or w > small['width']):
+            small = th
+    if big:
+        out['thumbnail_variants'] = variants
+        out.update(thumb=os.path.join(base, big['relative_path']), thumb_w=big['width'], thumb_h=big['height'])
+    if small or big:
+        s = small or big
+        out.update(thumb_small=os.path.join(base, s['relative_path']), thumb_small_w=s['width'], thumb_small_h=s['height'])
+    return out
+
+
+def _meta_3mf(path, wait):
+    """Anycubic Slicer Next / Orca '.gcode.3mf' (a zip). Moonraker doesn't index these."""
+    import zipfile
+
+    full = os.path.join(GCODES, path)
+    with zipfile.ZipFile(full) as archive:
+        stat = os.fstat(archive.fp.fileno())
+        return _read_3mf(path, archive, stat, wait)
+
+
+def _read_3mf(path, z, stat, wait):
+    names = set(z.namelist())
+    wait()
+    si = z.read('Metadata/slice_info.config').decode('utf-8', 'replace')
+
+    def key(k):
+        mm = re.search(r'key="%s" value="([^"]*)"' % k, si)
+        return mm.group(1) if mm else None
+    tools = []
+    for attrs in re.findall(r'<filament ([^>]*?)/?>', si):
+        a = dict(re.findall(r'(\w+)="([^"]*)"', attrs))
+        try:
+            tools.append({'t': int(a.get('id', '1')) - 1, 'type': a.get('type', ''), 'color': parse_hex(a.get('color'))})
+        except ValueError:
+            pass
+    out = {'_revision': (path, stat.st_mtime_ns, stat.st_size),
+           'time': _num(key('prediction'), None), 'weight': _num(key('weight'), None), 'layers': None, 'swaps': None,
+           'tools': tools or [{'t': 0, 'type': '', 'color': None}]}
+    plates = sorted(n for n in names if re.match(r'Metadata/plate_\d+\.gcode$', n))
+    gname = plates[0] if plates else None
+    plate = gname[len('Metadata/'):-len('.gcode')] if gname else 'plate_1'
+    if gname:   # layer count + swap count from the G-code header (first 64 kB, streamed)
+        wait()
+        with z.open(gname) as f:
+            head = f.read(65536).decode('utf-8', 'replace')
+        mm = re.search(r'total layer number:\s*(\d+)', head)
+        if mm:
+            out['layers'] = int(mm.group(1))
+        mm = re.search(r'filament change(?:s| times)?:\s*(\d+)', head, re.I)
+        if mm:
+            out['swaps'] = int(mm.group(1))
+    os.makedirs(CACHE, exist_ok=True)
+    tag = _tag(path, stat.st_mtime_ns, stat.st_size)
+    for src, k in (('Metadata/%s.png' % plate, 'thumb'), ('Metadata/%s_small.png' % plate, 'thumb_small')):
+        if src in names and z.getinfo(src).file_size <= 4 * 1024 * 1024:
+            wait()
+            dst = os.path.join(CACHE, '%s_%s.png' % (tag, k))
+            if not os.path.exists(dst):
+                data = z.read(src)
+                wait()
+                with open(dst + '.tmp', 'wb') as f:
+                    f.write(data)
+                os.rename(dst + '.tmp', dst)
+            with open(dst, 'rb') as cached:
+                d = cached.read(24)
+            w, h = int.from_bytes(d[16:20], 'big'), int.from_bytes(d[20:24], 'big')
+            out.update({k: dst, k + '_w': w, k + '_h': h})
+    variants = [(out[k], out[k + '_w'], out[k + '_h']) for k in ('thumb', 'thumb_small') if k in out]
+    if variants:
+        out['thumbnail_variants'] = variants
+    return out
+
+
+def _when(path, mtime):
+    """Sort time. Files that arrived while the clock still said 1970 have useless mtimes, but
+    Anycubic Slicer Next names start with the slice time (MMDD-HHMM-...)."""
+    mm = re.match(r'(\d{2})(\d{2})-(\d{2})(\d{2})-', os.path.basename(path))
+    if mm:
+        mo, d, h, mi = map(int, mm.groups())
+        if 1 <= mo <= 12 and 1 <= d <= 31 and h < 24 and mi < 60:
+            now = time.localtime()
+            for y in (now.tm_year, now.tm_year - 1):
+                try:
+                    t = time.mktime((y, mo, d, h, mi, 0, 0, 0, -1))
+                except Exception:
+                    break
+                if t <= time.time() + 86400:
+                    return t
+    return mtime if mtime > 946684800 else 0
+
+
+def file_revision(record):
+    return record['path'], record.get('modified_ns', record.get('modified', 0)), record.get('size', 0)
+
+
+def _tag(path, mtime, size):
+    return hashlib.blake2s(repr((path, mtime, size)).encode('utf-8', 'surrogatepass'), digest_size=20).hexdigest()
+
+
+def _prune_cache(keep):
+    try:
+        for n in os.listdir(CACHE):
+            if n.endswith(('_thumb.png', '_thumb_small.png')) and n.rsplit('_thumb', 1)[0] not in keep:
+                os.remove(os.path.join(CACHE, n))
+    except Exception:
+        pass
+
+
+META_CACHE_LIMIT = 128
+
+
+def remember_metadata(cache, path, value):
+    # Only the metadata worker writes. Refresh the insertion order when a
+    # file is reread, then release the oldest completed entry at the cap.
+    cache.pop(path, None)
+    cache[path] = value
+    if len(cache) > META_CACHE_LIMIT:
+        del cache[next(iter(cache))]
+
+
+class Moon:
+    def __init__(self, notify=lambda: None, defer_background=False):
+        self.notify = notify
+        self._background = threading.Event()
+        if not defer_background:
+            self.start_background()
+        self.state = {'online': False, 'booting': True}
+        self.light = None
+        self._light_hold = 0.0
+        self.files = []            # [{'path','modified','size'}], newest first
+        self.files_ready = False
+        self.cache_dir = CACHE
+        self._by_path = {}
+        self._files_lock = threading.Lock()
+        self.history = []          # newest first
+        self.net = {}              # {'ip','ssid','signal'}
+        self.versions = '', ''
+        self._next_version_query = 0.0
+        self.meta_ver = 0          # bumps whenever a metadata fetch finishes
+        self.files_ver = 0
+        self.notice = None         # (text, is_error, monotonic time) - shown as a toast
+        self.offline_since = None  # monotonic time the connection first failed (None = online)
+        self.memory_event_at = 0.0  # Written by the status subscription thread.
+        self.last_online = {}      # last good status, for the offline screen
+        self._fails = 0
+        self._view = 'home'
+        self._wake, self._signal = socket.socketpair()
+        self._signal.setblocking(False)
+        self._refresh = threading.Condition()
+        self._refresh_work = set()
+        self._file_events = []
+        self._last_local = float('-inf')
+        self._meta = {}
+        self._meta_fail = {}
+        self._queued = set()
+        self._want = queue.Queue()
+        self._files_meta_wanted = ()
+        self._meta_ready = threading.Event()
+        self._meta_ready.set()
+        self._jobs = queue.Queue()
+        self._urgent = queue.Queue()
+        self._long = queue.Queue()
+        self.busy = {}             # tag -> what, for queued/running commands the UI shows as busy
+        self._priority_jobs = set()
+        self._priority_lock = threading.Lock()
+        self.priority_until = 0.0
+        self._last_files = self._last_files_request = float('-inf')
+        for fn, arg in ((self._subscribe, None), (self._refresh_loop, None), (self._job_loop, self._jobs), (self._job_loop, self._urgent),
+                        (self._job_loop, self._long), (self._meta_loop, None)):
+            threading.Thread(target=fn, args=(arg,) if arg is not None else (), daemon=True).start()
+
+    # ---------- subscription ----------
+    def start_background(self):
+        self._background.set()
+
+    def _set_light(self, on):
+        if self.light != on:
+            self.light = on
+            self.notify()
+
+    def set_view(self, view):
+        if self._view != view:
+            self._view = view
+            try:
+                self._signal.send(b'v')
+            except BlockingIOError:
+                pass  # A queued byte already wakes the worker.
+            if view in NET_VIEWS:
+                self._schedule_refresh('net')
+            elif view in FILE_VIEWS:
+                self._schedule_refresh()
+
+    def _schedule_refresh(self, *items):
+        with self._refresh:
+            self._refresh_work.update(items)
+            self._refresh.notify()
+
+    def _schedule_file_change(self, notice):
+        with self._refresh:
+            if len(self._file_events) >= 128:
+                self._file_events.clear()
+                self._refresh_work.add('files')
+            elif 'files' not in self._refresh_work:
+                self._file_events.append(notice)
+            self._refresh.notify()
+
+    def _refresh_loop(self):
+        _lower_worker_priority()
+        self._background.wait()
+        self._read_net()
+        next_net = time.monotonic() + LOCAL_REFRESH
+        while True:
+            with self._refresh:
+                if not self._refresh_work and not self._file_events:
+                    net = next_net if self._view in NET_VIEWS else float('inf')
+                    catalog = self._last_local + LOCAL_REFRESH if self._view in FILE_VIEWS else float('inf')
+                    due = min(net, catalog)
+                    self._refresh.wait(None if due == float('inf') else max(0, due - time.monotonic()))
+                work, self._refresh_work = self._refresh_work, set()
+                events, self._file_events = self._file_events, []
+            if 'light' in work:
+                self._read_light()
+            if 'files' in work or any(not self.apply_file_change(notice) for notice in events):
+                self.refresh_files()
+                self._last_local = time.monotonic()
+            else:
+                if 'history' in work:
+                    self.refresh_history()
+                if self._view in FILE_VIEWS and time.monotonic() - self._last_local >= LOCAL_REFRESH:
+                    self.refresh_local_files()
+                    self._last_local = time.monotonic()
+            if 'net' in work or (self._view in NET_VIEWS and time.monotonic() >= next_net):
+                self._read_net()
+                next_net = time.monotonic() + LOCAL_REFRESH
+
+    def _failed_subscription(self, error):
+        self._fails += 1
+        if self._fails in (1, OFFLINE_AFTER):
+            log.warning('Moonraker subscription failed: %s', error)
+        if self.offline_since is None:
+            self.offline_since = time.monotonic()
+        state = self.state
+        if self._fails >= OFFLINE_AFTER or not state.get('online'):
+            state = {'online': False, 'error': str(error)[:160]}
+        elif not state.get('stale'):
+            state = dict(state, stale=True)
+        self._publish_state(state)
+
+    def _subscribe(self):
+        _lower_worker_priority()
+        if not self._background.is_set():
+            self._initial_status()
+            self._background.wait()
+        while True:
+            ws = None
+            try:
+                ws = WebSocket.connect(BASE)
+                self._subscription_session(ws)
+            except (OSError, ValueError, MoonError) as error:
+                self._failed_subscription(error)
+            finally:
+                if ws is not None:
+                    ws.close()
+            time.sleep(min(8, 0.5 * 2 ** min(4, self._fails - 1)))
+
+    def _initial_status(self):
+        """Fetch only the first view's printer status, before websocket startup."""
+        objects = _subscription('home', self.state)
+        query = '&'.join(urllib.parse.quote(obj) + '=' + ','.join(fields)
+                         for obj, fields in objects.items())
+        try:
+            status = _req('/printer/objects/query?' + query, timeout=.65)['result']['status']
+            state = _merge_status({'online': True}, status, objects)
+        except (AttributeError, KeyError, MoonError, OSError, TypeError, ValueError):
+            return  # The websocket worker owns failure and retry state after first paint.
+        if state.get('webhooks') and state.get('print_stats'):
+            self.last_online = state
+            self._publish_state(state)
+
+    def _subscription_session(self, ws):
+        state = {}
+        objects = None
+        pending = None
+        buffered = []
+        request_id = 0
+        eventtime = float('-inf')
+        next_ping = time.monotonic() + PING_INTERVAL
+        pong_deadline = float('inf')
+        ping = None
+        refresh = True
+        while True:
+            now = time.monotonic()
+            wanted = _subscription(self._view, state)
+            if pending is None and wanted != objects:
+                request_id += 1
+                ws.send_json({'jsonrpc': '2.0', 'method': 'printer.objects.subscribe',
+                              'params': {'objects': wanted}, 'id': request_id})
+                pending = wanted, now + RESPONSE_TIMEOUT
+                buffered.clear()
+            subscribe_deadline = pending[1] if pending else float('inf')
+            if now >= subscribe_deadline:
+                raise MoonError('Printer subscription timed out')
+            if now >= pong_deadline:
+                raise MoonError('Moonraker did not answer its keep-alive')
+            if now >= next_ping:
+                ping = os.urandom(4)
+                ws.send(PING, ping)
+                pong_deadline = now + RESPONSE_TIMEOUT
+                next_ping = now + PING_INTERVAL
+            frame = ws.receive(max(0, min(next_ping, pong_deadline, subscribe_deadline) - now), self._wake)
+            if frame is None:
+                continue
+            opcode, data = frame
+            if opcode == PONG and data == ping:
+                pong_deadline = float('inf')
+            if opcode != TEXT:
+                continue
+            message = json.loads(data)
+            if not isinstance(message, dict):
+                continue
+            method = message.get('method')
+            params = message.get('params', ())
+            if not isinstance(params, (list, tuple)):
+                params = ()
+            if pending is not None and message.get('id') == request_id:
+                result = message.get('result')
+                if not isinstance(result, dict) or not isinstance(result.get('status'), dict):
+                    error = message.get('error')
+                    text = error.get('message') if isinstance(error, dict) else None
+                    raise MoonError(text or 'Invalid subscription response')
+                objects, pending = pending[0], None
+                eventtime = _num(result.get('eventtime'), float('-inf'))
+                state = _merge_status({'online': True}, result['status'], objects)
+                if not state.get('webhooks') or not state.get('print_stats'):
+                    raise MoonError('Printer status unavailable')
+                for when, delta in buffered:
+                    if when >= eventtime:
+                        state = _merge_status(state, delta, objects)
+                        eventtime = when
+                buffered.clear()
+                if self._fails:
+                    self._request_memory_shed()
+                self._fails = 0
+                self.offline_since = None
+                if refresh:
+                    self._schedule_refresh('light', 'files')
+                    refresh = False
+            elif method == 'notify_status_update' and len(params) >= 2 and isinstance(params[0], dict):
+                delta, when = params[0], _num(params[1], float('-inf'))
+                if pending is not None and len(buffered) < 128:
+                    buffered.append((when, delta))
+                if objects is not None and when >= eventtime:
+                    state = _merge_status(state, delta, objects)
+                    eventtime = when
+            elif method == 'notify_klippy_disconnected':
+                self._request_memory_shed()
+                raise MoonError('Printer firmware disconnected')
+            elif method == 'notify_klippy_ready':
+                self._request_memory_shed()
+                objects, pending = None, None  # Klippy discarded the old subscription.
+            elif method == 'notify_klippy_shutdown' and state.get('online'):
+                state = dict(state, webhooks=dict(state.get('webhooks', {}), state='shutdown'))
+            elif method == 'notify_filelist_changed':
+                self._request_memory_shed()
+                if params and isinstance(params[0], dict) and any(
+                        (params[0].get(key) or {}).get('root') == 'gcodes' for key in ('item', 'source_item')):
+                    self._schedule_file_change(params[0])
+            elif params and isinstance(params[0], dict):
+                notice = params[0]
+                if method == 'notify_power_changed' and notice.get('device') == 'chamber_light':
+                    self._set_light(notice.get('status') == 'on')
+                elif method == 'notify_history_changed':
+                    self._schedule_refresh('history')
+            if state.get('online') and state is not self.state and state != self.state:
+                self.last_online = state
+                self._publish_state(state)
+
+
+    def _request_memory_shed(self):
+        self.memory_event_at = time.monotonic()
+        self.notify()
+
+    def _publish_state(self, state):
+        # The watchdog's slow update can still revisit metadata and cache freshness.
+        if self.state != state:
+            self.state = state
+            self.notify()
+
+    def _read_light(self):
+        try:
+            for dev in _req('/machine/device_power/devices')['result']['devices']:
+                if dev['device'] == 'chamber_light' and time.monotonic() > self._light_hold:
+                    light = dev['status'] == 'on'
+                    if self.light != light:
+                        self.light = light
+                        self.notify()
+        except Exception:
+            pass
+
+    def _read_net(self):
+        import subprocess
+
+        net = {}
+        try:
+            out = subprocess.run(['ifconfig', 'wlan0'], capture_output=True, text=True, timeout=3).stdout
+            mm = re.search(r'inet addr:([0-9.]+)', out)
+            net['ip'] = mm.group(1) if mm else None
+            out = subprocess.run(['iw', 'dev', 'wlan0', 'link'], capture_output=True, text=True, timeout=3).stdout
+            mm = re.search(r'SSID: (.*)', out)
+            net['ssid'] = mm.group(1).strip() if mm else None
+            mm = re.search(r'signal: (-?\d+)', out)
+            net['signal'] = int(mm.group(1)) if mm else None
+        except Exception as e:
+            log.warning('net: %s', e)
+        if self.net != net:
+            self.net = net
+            self.notify()
+
+    def request_versions(self):
+        now = time.monotonic()
+        if now >= self._next_version_query and not all(self.versions):
+            self._next_version_query = now + 60
+            self.send('versions', long=True)
+
+    def _read_versions(self):
+        firmware, rinkhals = self.versions
+
+        def version(value):
+            value = ' '.join(value.split()) if isinstance(value, str) else ''
+            return '' if value.lower() in ('?', 'unknown', 'n/a') else value
+
+        if not firmware:
+            try:
+                info = _req('/printer/info', timeout=2)['result']
+                firmware = version(info.get('firmware_version')) or version(info.get('software_version'))
+                rinkhals = rinkhals or version(info.get('rinkhals_version'))
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, MoonError):
+                pass
+        if not rinkhals:
+            try:
+                versions = _req('/machine/update/status', timeout=2)['result']['version_info']
+                for name, entry in versions.items():
+                    if name.lower() == 'rinkhals':
+                        rinkhals = version(entry.get('version'))
+                        break
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, MoonError):
+                pass
+        if self.versions != (firmware, rinkhals):
+            self.versions = firmware, rinkhals
+            self.notify()
+
+    def refresh_files_on_open(self):
+        now = time.monotonic()
+        if now - max(self._last_files, self._last_files_request) >= 10:
+            self._last_files_request = now
+            self._schedule_refresh('files')
+
+    def refresh_files(self):
+        """Blocking - call from a worker thread (or use send('refresh'))."""
+        self._last_files = time.monotonic()
+        with self._files_lock:
+            try:
+                out = {f['path']: {k: f.get(k, 0) for k in ('path', 'modified', 'size')}
+                       for f in _req('/server/files/list', params={'root': 'gcodes'})['result']}
+            except Exception as e:
+                log.warning('files: %s', e)
+                out = dict(self._by_path)  # Keep the last good catalog on a failed read.
+            self._scan_local_files(out)
+            self._publish_files(out)
+            if not self.files_ready:
+                self.files_ready = True
+                self.files_ver += 1
+                self.notify()
+        self.refresh_history()
+
+    def refresh_local_files(self):
+        """Reconcile files the local slicer writes without Moonraker notifications."""
+        with self._files_lock:
+            out = dict(self._by_path)
+            self._scan_local_files(out)
+            self._publish_files(out)
+
+    def _scan_local_files(self, out):
+        local = {}
+        try:   # sliced projects (.gcode.3mf) straight from disk
+            for root, dirs, names in os.walk(GCODES):
+                dirs[:] = [d for d in dirs if not d.startswith('.')]
+                for nm in names:
+                    if nm.lower().endswith('.gcode.3mf') and not nm.startswith('.'):
+                        p = os.path.join(root, nm)
+                        try:
+                            st = os.stat(p)
+                        except FileNotFoundError:  # upload/deletion raced this enumeration
+                            continue
+                        rel = os.path.relpath(p, GCODES)
+                        local[rel] = {'path': rel, 'modified': st.st_mtime, 'modified_ns': st.st_mtime_ns,
+                                      'size': st.st_size}
+        except OSError as e:
+            log.warning('3mf scan: %s', e)
+            return
+        for path in list(out):
+            if path.lower().endswith('.gcode.3mf'):
+                del out[path]
+        out.update(local)
+
+    def apply_file_change(self, notice):
+        """Apply one Moonraker file event on the catalog worker. False requests reconciliation."""
+        action = notice.get('action')
+        if action not in ('create_file', 'modify_file', 'delete_file', 'move_file'):
+            return False
+        item = notice.get('item') or {}
+        source = notice.get('source_item') or {}
+        path = item.get('path') if item.get('root') == 'gcodes' else None
+        old = source.get('path') if source.get('root') == 'gcodes' else None
+        if not path and not old:
+            return False
+        if any(p.startswith('/') or '..' in p.split('/') for p in (path, old) if p):
+            return False
+        if (action == 'move_file' and not source or
+                path and action != 'delete_file' and not all(k in item for k in ('modified', 'size'))):
+            return False
+        with self._files_lock:
+            out = dict(self._by_path)
+            if old and action == 'move_file':
+                out.pop(old, None)
+            if path:
+                if action == 'delete_file':
+                    out.pop(path, None)
+                elif path.lower().endswith('.gcode.3mf'):
+                    try:
+                        stat = os.stat(os.path.join(GCODES, path))
+                    except OSError:
+                        return False
+                    out[path] = dict(path=path, modified=stat.st_mtime,
+                                     modified_ns=stat.st_mtime_ns, size=stat.st_size)
+                else:
+                    out[path] = {k: item[k] for k in ('path', 'modified', 'size')}
+            self._publish_files(out)
+        return True
+
+    def _publish_files(self, out):
+        if out == self._by_path:
+            return
+        files = sorted(out.values(), key=lambda f: (-_when(f['path'], f['modified']), f['path'].lower()))
+        self._by_path = out
+        self.files = files
+        self.files_ver += 1
+        self.notify()
+        _prune_cache({_tag(*file_revision(f)) for f in files if f['path'].lower().endswith('.gcode.3mf')})
+
+    def refresh_history(self):
+        try:
+            h = _req('/server/history/list', params={'limit': 5, 'order': 'desc'})['result']['jobs']
+            if h != self.history:
+                self.history = h
+                self.files_ver += 1
+                self.notify()
+        except Exception:
+            pass
+
+    # ---------- metadata ----------
+    def set_touching(self, touching):
+        if touching and self._meta_ready.is_set():
+            self._meta_ready.clear()
+        elif not touching and not self._meta_ready.is_set():
+            self._meta_ready.set()
+
+    def meta(self, path):
+        """Normalized metadata dict, or None while it's still being fetched in the background."""
+        if not path:
+            return {}
+        f = self._by_path.get(path)
+        revision = file_revision(f) if f else (path, 0, 0)
+        m = self._meta.get(path)
+        missing = [k for k in ('thumb', 'thumb_small') if m and m.get(k) and not os.path.isfile(m[k])]
+        fresh = m is not None and m.get('_revision') == revision and not missing
+        if not fresh and path not in self._queued and time.time() - self._meta_fail.get(path, 0) > 20:
+            self._queued.add(path)
+            self._want.put(path)
+        if m is None and path in self._meta_fail:
+            # couldn't read it: still printable, the owner just picks the slot
+            return {'failed': True, 'time': None, 'weight': None, 'layers': None, 'swaps': None,
+                    'tools': [{'t': 0, 'type': '', 'color': None}]}
+        # Keep the plan and text available while the images are recreated. Returning
+        # different image sources also invalidates the retained thumbnail regions.
+        return dict(m, **dict.fromkeys(missing)) if missing else m
+
+    def prefetch_file_metadata(self, records):
+        """The newest Files window supersedes queued read-ahead on a page change."""
+        wanted = tuple(map(file_revision, records))
+        if self._files_meta_wanted != wanted:
+            self._files_meta_wanted = wanted
+            self._want.put(None)
+
+    def file_metadata(self, revision):
+        """Read an already-published revision without touching the filesystem."""
+        metadata = self._meta.get(revision[0])
+        return metadata if metadata and metadata.get('_revision') == revision else None
+
+    def _meta_loop(self):
+        _lower_worker_priority()
+        wait = self._meta_ready.wait
+        while True:
+            try:
+                path = self._want.get_nowait()
+            except queue.Empty:
+                path = None
+            if path is None:
+                candidate = next((entry for entry in self._files_meta_wanted
+                                  if self.file_metadata(entry) is None and
+                                  time.time() - self._meta_fail.get(entry[0], 0) > 20), None)
+                if candidate is None:
+                    try:
+                        path = self._want.get(timeout=1 if self._files_meta_wanted else None)
+                    except queue.Empty:
+                        continue
+                    if path is None:
+                        continue
+                else:
+                    path = candidate[0]
+            wait()
+            try:
+                f = self._by_path.get(path)
+                read_meta = _meta_3mf if path.lower().endswith('.gcode.3mf') else _meta_moonraker
+                m = read_meta(path, wait)
+                wait()
+                revision = file_revision(f) if f else (path, 0, 0)
+                if f and m.get('_revision', revision) != revision:
+                    remember_metadata(self._meta_fail, path, time.time())
+                    continue
+                m['_revision'] = revision
+                if f != self._by_path.get(path):
+                    continue
+                remember_metadata(self._meta, path, m)
+                self._meta_fail.pop(path, None)
+            except Exception as e:   # not cached: retried after 20 s (e.g. metadata still being extracted)
+                log.warning('meta %s: %s', path, e)
+                remember_metadata(self._meta_fail, path, time.time())
+            finally:
+                self._queued.discard(path)
+                self.meta_ver += 1
+                self.notify()
+
+    # ---------- commands (queued, never block the UI) ----------
+    @property
+    def priority_busy(self):
+        with self._priority_lock:
+            return bool(self._priority_jobs) or time.monotonic() < self.priority_until
+
+    def send(self, kind, **kw):
+        if kind == 'light':   # optimistic: the icon flips now, even if a long job is running
+            self.light = kw['on']
+            self._light_hold = time.monotonic() + 8
+        if kw.get('tag'):
+            self.busy[kw['tag']] = kw.get('what', kind)
+        if kind in PRIORITY_JOBS:
+            token = kw['_priority_job'] = object()
+            with self._priority_lock:
+                self._priority_jobs.add(token)
+        (self._urgent if kind in URGENT else self._long if kind in LONG or kw.get('long') else self._jobs).put((kind, kw))
+        self.notify()
+
+    def _query(self, objs, timeout=6):
+        q = '&'.join(urllib.parse.quote(k) + ('=' + ','.join(v) if v else '') for k, v in objs.items())
+        return _req('/printer/objects/query?' + q, timeout=timeout)['result']['status']
+
+    def _gcode(self, script, timeout=30):
+        _req('/printer/gcode/script', 'POST', {'script': script}, timeout=timeout)
+
+    def _set_ttg(self, ttg):
+        """Tool-to-slot map for the next print. Rinkhals ignores a bad or too-early map silently, so
+        only send it when it differs, then read it back."""
+        want = [int(x) for x in ttg]
+        for attempt in range(2):
+            cur = list((self._query({'mmu': ['ttg_map']}).get('mmu') or {}).get('ttg_map') or [])
+            if cur[:len(want)] == want:
+                return
+            if attempt:
+                time.sleep(2.5)    # e.g. just after a map reset, Rinkhals ignores updates for 2 s
+            self._gcode('MMU_TTG_MAP MAP=' + ','.join(map(str, want)), timeout=15)
+            time.sleep(.5)
+        cur = list((self._query({'mmu': ['ttg_map']}).get('mmu') or {}).get('ttg_map') or [])
+        if cur[:len(want)] != want:
+            raise MoonError('the ACE didn\'t take the slot choice, so the print wasn\'t started')
+
+    def _filament(self, gate, cool):
+        """MMU_LOAD / MMU_UNLOAD heat the nozzle themselves and report success even when they fail,
+        so check the result from the ACE state, and cool the nozzle afterwards if it was off."""
+        try:
+            self._gcode(('MMU_LOAD GATE=%d' % gate) if gate is not None else 'MMU_UNLOAD', timeout=420)
+        finally:
+            if cool:
+                try:
+                    self._gcode('M104 S0', timeout=15)
+                except Exception as e:
+                    log.error('cool after filament op: %s', e)
+        g = (self._query({'mmu': ['gate']}).get('mmu') or {}).get('gate', -1)
+        if gate is not None and g != gate:
+            raise MoonError('the filament didn\'t reach the toolhead (check the spool and the ACE)')
+        if gate is None and isinstance(g, int) and g >= 0:
+            raise MoonError('slot %d is still in the toolhead' % (g + 1))
+
+    def _job_loop(self, q):
+        _lower_worker_priority()
+        while True:
+            kind, kw = q.get()
+            what = kw.pop('what', kind)
+            priority_job = kw.pop('_priority_job', None)
+            try:
+                if kind == 'gcode':
+                    try:
+                        for sc in kw.get('scripts') or [kw['script']]:
+                            self._gcode(sc, timeout=kw.get('timeout', 30))
+                    finally:
+                        for sc in kw.get('after') or []:   # e.g. back to absolute moves even if a jog failed
+                            self._gcode(sc, timeout=15)
+                elif kind in URGENT:
+                    _req('/printer/print/' + kind, 'POST', timeout=30)
+                elif kind == 'start':
+                    if kw.get('ttg'):
+                        self._set_ttg(kw['ttg'])
+                    # Rinkhals hands the start to the firmware over MQTT and waits up to 30 s for the verdict
+                    _req('/printer/print/start', 'POST', {'filename': kw['filename']}, timeout=75)
+                elif kind == 'filament':
+                    self._filament(kw.get('gate'), kw.get('cool'))
+                elif kind == 'versions':
+                    self._read_versions()
+                elif kind == 'dryer':
+                    self._gcode(kw['script'])
+                    time.sleep(3)
+                    d = ((self._query({'mmu_machine': ['unit_0']}).get('mmu_machine') or {}).get('unit_0') or {})
+                    on = (d.get('dryer_status') or 'stop') not in ('stop', '')
+                    if on != kw['on']:
+                        raise MoonError('the ACE didn\'t %s' % ('start drying' if kw['on'] else 'stop drying'))
+                elif kind == 'light':
+                    _req('/machine/device_power/device', 'POST',
+                         {'device': 'chamber_light', 'action': 'on' if kw['on'] else 'off'})
+                elif kind == 'firmware_restart':
+                    _req('/printer/firmware_restart', 'POST')
+                elif kind == 'refresh':
+                    self._schedule_refresh('files')
+                elif kind == 'delete':
+                    p = kw['path']
+                    if p.lower().endswith('.gcode.3mf'):
+                        full = os.path.join(GCODES, p)
+                        os.remove(full)
+                        acm = full[:-len('.gcode.3mf')] + '.acm'
+                        if os.path.exists(acm):
+                            os.remove(acm)
+                    else:
+                        _req('/server/files/gcodes/' + urllib.parse.quote(p), 'DELETE')
+                    self._schedule_refresh('files')
+                log.info('sent %s %s', kind, kw)
+                if kw.get('done'):
+                    self.notice = (kw['done'], False, time.monotonic())
+            except Exception as e:
+                log.error('command %s failed: %s', kind, e)
+                msg = str(e)
+                if msg.startswith('Error while trying to print: '):
+                    msg = msg[len('Error while trying to print: '):]
+                self.notice = ('%s didn\'t work: %s' % (what, msg[:300] or 'no answer from the printer'), True,
+                               time.monotonic(), kind, kw.get('filename'))
+                if kind == 'light':
+                    self._light_hold = 0
+                    self.light = not kw['on']
+            finally:
+                if priority_job is not None:
+                    with self._priority_lock:
+                        self.priority_until = time.monotonic() + PRIORITY_STATUS_GRACE
+                        self._priority_jobs.discard(priority_job)
+                if kw.get('tag'):
+                    self.busy.pop(kw['tag'], None)
+                self.notify()

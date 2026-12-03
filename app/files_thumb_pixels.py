@@ -1,0 +1,313 @@
+"""Largest embedded PNG to a native-size, opaque Files thumbnail."""
+
+import ctypes as ct
+from functools import partial
+import logging
+import os
+import re
+import time
+
+
+WIDTH, HEIGHT, BAND, RADIUS = 200, 100, 32, 8
+WELL, OUTSIDE = 0x111316, 0x1C1F24
+VISIBLE = re.compile(rb'[\x09-\xff]')
+TRANSPARENT = re.compile(rb'\x00+')
+PARTIAL = re.compile(rb'[\x01-\xfe]+')
+VENDOR_LIB = '/ac_lib/lib/third_lib'
+FALLBACK_CPU_NS = 2_500_000_000
+log = logging.getLogger('ui.files')
+
+
+def bind_symbol(library, name, argtypes, restype):
+    try:
+        symbol = getattr(library, name)
+    except (OSError, AttributeError) as error:
+        raise AttributeError(f'{name}: {error}', name=name) from error
+    symbol.argtypes = argtypes
+    symbol.restype = restype
+    return symbol
+
+
+class LanczosScaler:
+    def __init__(self):
+        self.scale = None
+        if not os.path.isdir(VENDOR_LIB):
+            return
+        lookup = 'libavutil.so.57'
+        try:
+            self.util = ct.CDLL(os.path.join(VENDOR_LIB, lookup), mode=ct.RTLD_GLOBAL)
+            pix_fmt = bind_symbol(self.util, 'av_get_pix_fmt', (ct.c_char_p,), ct.c_int)
+            self.bgra = pix_fmt(b'bgra')
+            if self.bgra < 0:
+                raise AttributeError('av_get_pix_fmt did not recognize bgra', name='av_get_pix_fmt')
+            lookup = 'libswscale.so.6'
+            scale = ct.CDLL(os.path.join(VENDOR_LIB, lookup))
+            context_args = (ct.c_int,) * 7 + (ct.c_void_p,) * 3
+            try:
+                self.create = bind_symbol(scale, 'sws_getContext', context_args, ct.c_void_p)
+            except AttributeError:
+                cached = bind_symbol(scale, 'sws_getCachedContext',
+                                     (ct.c_void_p,) + context_args, ct.c_void_p)
+                self.create = partial(cached, None)
+                log.info('Files scaler using sws_getCachedContext')
+            self.free = bind_symbol(scale, 'sws_freeContext', (ct.c_void_p,), None)
+            planes, strides = ct.POINTER(ct.c_void_p), ct.POINTER(ct.c_int)
+            self.resize = bind_symbol(scale, 'sws_scale',
+                                      (ct.c_void_p, planes, strides, ct.c_int, ct.c_int, planes, strides),
+                                      ct.c_int)
+        except (OSError, AttributeError) as error:
+            log.warning('Files scaler lookup %s failed (%s %r); area fallback limited to visible tiles',
+                        getattr(error, 'name', None) or lookup, type(error).__name__, error, exc_info=True)
+        else:
+            self.scale = scale
+
+    def downscale(self, pixels, sw, sh, w, h, *, visible=None):
+        if self.scale is not None:
+            try:
+                return self._downscale_native(pixels, sw, sh, w, h)
+            except (OSError, AttributeError, RuntimeError, ValueError) as error:
+                self.scale = None
+                log.warning('Files native scaler failed (%s %r); area fallback limited to visible tiles',
+                            type(error).__name__, error, exc_info=True)
+        if visible is None:
+            return None
+        deadline = time.thread_time_ns() + FALLBACK_CPU_NS
+
+        def checkpoint():
+            time.sleep(0)
+            if not visible():
+                raise FallbackPaused
+            if time.thread_time_ns() >= deadline:
+                raise TimeoutError('Files area scaler reached its per-tile CPU budget')
+
+        checkpoint()
+        return area_downscale(pixels, sw, sh, w, h, checkpoint=checkpoint)
+
+    def _downscale_native(self, pixels, sw, sh, w, h):
+        context = self.create(sw, sh, self.bgra, w, h, self.bgra, 0x200, None, None, None)
+        if not context:
+            raise ValueError('sws_getContext could not allocate a Lanczos scaler')
+        try:
+            # libswscale may read a few padding bytes beyond the input rows.
+            pixels.extend(b'\x00' * 64)
+            source = (ct.c_byte * len(pixels)).from_buffer(pixels)
+            output = (ct.c_byte * (w * h * 4 + 64))()
+            src_planes = (ct.c_void_p * 4)(ct.addressof(source))
+            dst_planes = (ct.c_void_p * 4)(ct.addressof(output))
+            src_stride = (ct.c_int * 4)(sw * 4)
+            dst_stride = (ct.c_int * 4)(w * 4)
+            rows = self.resize(context, src_planes, src_stride, 0, sh, dst_planes, dst_stride)
+            if rows != h:
+                raise ValueError('sws_scale returned a partial image')
+            return ct.string_at(output, w * h * 4)
+        finally:
+            self.free(context)
+
+
+class FallbackPaused(Exception):
+    """The file page changed or input arrived while a visible tile was scaling."""
+
+
+def _area_axis(channel, width, height, size, *, horizontal, checkpoint):
+    """Average the exact source coverage of each destination pixel along one axis."""
+    original = width if horizontal else height
+    if original == size:
+        return channel
+    stride = 1 if horizontal else width
+    offsets = range(0, width * height, width) if horizontal else range(width)
+    spans = []
+    for index in range(size):
+        first, skipped = divmod(index * original, size)
+        last, tail = divmod((index + 1) * original, size)
+        spans.append((first * stride, last * stride, size - skipped, tail))
+
+    def average(offset, span):
+        first, last, head, tail = span
+        start, stop = offset + first, offset + last
+        total = head * channel[start] + size * sum(channel[start + stride:stop:stride])
+        if tail:
+            total += tail * channel[stop]
+        return (total + original // 2) // original
+
+    if horizontal:
+        rows = ((average(offset, span) for span in spans) for offset in offsets)
+    else:
+        rows = ((average(offset, span) for offset in offsets) for span in spans)
+    output = bytearray()
+    for index, row in enumerate(rows):
+        if checkpoint is not None and index % 16 == 0:
+            checkpoint()
+        output.extend(row)
+    return output
+
+
+def area_downscale(pixels, sw, sh, w, h, *, checkpoint=None):
+    """Bounded separable area filter for opaque BGRA, with no optional libraries."""
+    result = bytearray(b'\xff' * (w * h * 4))
+    for component in range(3):
+        channel = pixels[component:sw * sh * 4:4]
+        if w * sh <= sw * h:
+            channel = _area_axis(channel, sw, sh, w, horizontal=True, checkpoint=checkpoint)
+            channel = _area_axis(channel, w, sh, h, horizontal=False, checkpoint=checkpoint)
+        else:
+            channel = _area_axis(channel, sw, sh, h, horizontal=False, checkpoint=checkpoint)
+            channel = _area_axis(channel, sw, h, w, horizontal=True, checkpoint=checkpoint)
+        result[component::4] = channel
+    if checkpoint is not None:
+        checkpoint()
+    return result
+
+
+_converter = None
+
+
+def native_scaler():
+    global _converter
+    if _converter is None:
+        _converter = LanczosScaler()
+    return _converter
+
+
+def convert(raw, sw, sh, *, visible=None):
+    pixels = memoryview(raw).cast('B')
+    well, outside = _bgrx(WELL), _bgrx(OUTSIDE)
+    w, h = WIDTH, HEIGHT - BAND
+    bounds = _alpha_box(bytes(pixels[3::4]), sw)
+    if bounds is None:
+        result = bytearray(well * (w * HEIGHT))
+    else:
+        crop = _crop_box(bounds, sw, sh, w, h)
+        flat = _flatten(pixels, sw, crop, well)
+        cw, ch = crop[2] - crop[0], crop[3] - crop[1]
+        nw, nh = cw, ch
+        if cw > w or ch > h:
+            if cw * h >= ch * w:
+                nw, nh = w, max(1, (ch * w + cw // 2) // cw)
+            else:
+                nw, nh = max(1, (cw * h + ch // 2) // ch), h
+            flat = native_scaler().downscale(flat, cw, ch, nw, nh, visible=visible)
+            if flat is None:
+                return None
+        result = _canvas(flat, nw, nh, w, h, well) + well * (w * BAND)
+    _corners(result, w, HEIGHT, RADIUS, outside)
+    result[3::4] = b'\xff' * (w * HEIGHT)
+    return bytes(result)
+# Pixel routines from the design prototype.
+def _bgrx(value):
+    return (_rgb(value) | 0xFF000000).to_bytes(4, "little")
+
+
+def _rgb(value):
+    if isinstance(value, str):
+        value = int(value.removeprefix("#"), 16)
+    if not isinstance(value, int) or not 0 <= value <= 0xFFFFFF:
+        raise ValueError("expected an RRGGBB color")
+    return value
+
+
+def _alpha_box(alpha, width):
+    first = VISIBLE.search(alpha)
+    if first is None:
+        return None
+    y0 = first.start() // width
+    y1 = (len(alpha) - 1 - VISIBLE.search(alpha[::-1]).start()) // width + 1
+    x0, x1 = width, 0
+    for row in range(y0 * width, y1 * width, width):
+        scan = alpha[row:row + width]
+        edge = VISIBLE.search(scan)
+        if edge is not None:
+            x0 = min(x0, edge.start())
+            x1 = max(x1, width - VISIBLE.search(scan[::-1]).start())
+    return x0, y0, x1, y1
+
+
+def _crop_box(box, sw, sh, w, h):
+    x0, y0, x1, y1 = box
+    pad = (6 * max(x1 - x0, y1 - y0) + 99) // 100
+    x0, y0, x1, y1 = max(0, x0 - pad), max(0, y0 - pad), min(sw, x1 + pad), min(sh, y1 + pad)
+    cw, ch = x1 - x0, y1 - y0
+    if cw <= w and ch <= h:
+        return x0, y0, x1, y1
+    if cw * h < ch * w:
+        extent = min(sw, (ch * w + h - 1) // h)
+        x0 = min(max(0, (x0 + x1 - extent) // 2), sw - extent)
+        x1 = x0 + extent
+    elif cw * h > ch * w:
+        extent = min(sh, (cw * h + w - 1) // w)
+        y0 = min(max(0, (y0 + y1 - extent) // 2), sh - extent)
+        y1 = y0 + extent
+    return x0, y0, x1, y1
+
+
+def _flatten(pixels, source_width, box, well):
+    x0, y0, x1, y1 = box
+    pitch = source_width * 4
+    crop = bytearray()
+    for yy in range(y0 * pitch, y1 * pitch, pitch):
+        crop.extend(pixels[yy + x0 * 4:yy + x1 * 4])
+    alpha = crop[3::4]
+    # Estimate the object's luma before flattening, with transparent pixels excluded.
+    samples = range(0, len(crop), 64)
+    weight = sum(crop[i + 3] for i in samples)
+    if weight:
+        luma = sum(crop[i + 3] * (19 * crop[i] + 183 * crop[i + 1] + 54 * crop[i + 2]) for i in samples)
+        if luma < .2 * 255 * 256 * weight:
+            gamma = bytes(round(255 * (channel / 255) ** .7) for channel in range(256))
+            crop = crop.translate(gamma)
+            crop[3::4] = alpha
+            for index, opacity in enumerate(alpha):
+                if opacity == 0:
+                    continue
+                i = index * 4
+                luma = 19 * crop[i] + 183 * crop[i + 1] + 54 * crop[i + 2]
+                deficit = 46 * 256 - luma
+                if deficit > 0:
+                    span = 255 * 256 - luma
+                    for c in range(i, i + 3):
+                        crop[c] += ((255 - crop[c]) * deficit + span - 1) // span
+    for run in TRANSPARENT.finditer(alpha):
+        a, b = run.span()
+        crop[a * 4:b * 4] = well * (b - a)
+    wb, wg, wr = well[:3]
+    for run in PARTIAL.finditer(alpha):
+        start, stop = run.span()
+        for i in range(start * 4, stop * 4, 4):
+            a = crop[i + 3]
+            inverse = 255 - a
+            crop[i] = (a * crop[i] + inverse * wb + 127) // 255
+            crop[i + 1] = (a * crop[i + 1] + inverse * wg + 127) // 255
+            crop[i + 2] = (a * crop[i + 2] + inverse * wr + 127) // 255
+    crop[3::4] = b"\xff" * len(alpha)
+    return crop
+
+
+def _canvas(pixels, sw, sh, w, h, well):
+    if (sw, sh) == (w, h):
+        return bytearray(pixels)
+    canvas = bytearray(well * (w * h))
+    left, top = (w - sw) // 2, (h - sh) // 2
+    for row in range(sh):
+        start = ((row + top) * w + left) * 4
+        canvas[start:start + sw * 4] = pixels[row * sw * 4:(row + 1) * sw * 4]
+    return canvas
+
+
+def _corners(pixels, w, h, radius, outside):
+    r = min(radius, w // 2, h // 2)
+    offsets = (1, 3, 5, 7)
+    limit = (8 * r) ** 2
+    for y in range(r):
+        for x in range(r):
+            # Distances are expressed in eighths of a pixel.
+            if (8 * (r - x)) ** 2 + (8 * (r - y)) ** 2 <= limit:
+                continue
+            coverage = sum(
+                (8 * (r - x) - sx) ** 2 + (8 * (r - y) - sy) ** 2 <= limit
+                for sx in offsets for sy in offsets
+            )
+            for xx, yy in ((x, y), (w - 1 - x, y), (x, h - 1 - y), (w - 1 - x, h - 1 - y)):
+                i = (yy * w + xx) * 4
+                for c in range(3):
+                    pixels[i + c] = (coverage * pixels[i + c] + (16 - coverage) * outside[c] + 8) // 16
+
+
