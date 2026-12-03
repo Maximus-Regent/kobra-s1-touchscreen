@@ -1,9 +1,10 @@
 """Regression checks for runout telemetry and the guarded Resume dispatch."""
+from threading import Event, Lock
 from types import SimpleNamespace
 from unittest import TestCase, main
 from unittest.mock import Mock, patch
 
-from moon import Moon
+from moon import Command, Moon
 
 
 def status(gate=1, filament='Loaded', spool=True, state='paused', reason='Filament runout on slot 2'):
@@ -23,8 +24,12 @@ class Runout(TestCase):
     def setUp(self):
         self.moon = Moon.__new__(Moon)
         self.moon.state = {}
+        self.moon._initial_status_done = Event()
         self.moon._runout = self.moon._fed_runout = self.moon._unfed_runout = None
         self.moon.busy = {}
+        self.moon._commands = {}
+        self.moon._command_lock = Lock()
+        self.moon.command_version = 0
         self.moon.notify = Mock()
 
     def publish(self, **fields):
@@ -32,7 +37,8 @@ class Runout(TestCase):
         return self.moon.runout_status(self.moon.state)
 
     def job(self, kind, **options):
-        q = SimpleNamespace(get=Mock(side_effect=[(kind, options), StopWorker]))
+        command = self.moon._commands[kind] = Command(0)
+        q = SimpleNamespace(get=Mock(side_effect=[(kind, options, kind, command), StopWorker]))
         with patch('moon._lower_worker_priority'), patch('moon._req') as req:
             with self.assertRaises(StopWorker):
                 self.moon._job_loop(q)

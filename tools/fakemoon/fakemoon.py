@@ -1,6 +1,6 @@
 # Test proxy for the screen app: GETs go to the real Moonraker with print state overlaid from
 # /tmp/fake.json; POST/DELETE are swallowed (logged to /tmp/fake-posts.log) so nothing reaches the
-# printer. fake.json: {"status": {...overlay...}, "down": bool, "post_error": "msg"|null}
+# printer. See tools/README.md for the fault controls in fake.json.
 import json, os, threading, time, urllib.request
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -80,9 +80,18 @@ class H(BaseHTTPRequestHandler):
         c = cfg()
         with open(POST_LOG, 'a') as f:
             f.write('%s POST %s\n' % (time.strftime('%H:%M:%S'), self.path))
-        if c.get('post_error'):
-            return self.send(400, {'error': {'code': 400, 'message': c['post_error']}})
-        self.send(200, {'result': 'ok'})
+        delay = c.get('post_delay_ms', 0)
+        if delay > 0:
+            time.sleep(delay / 1000)
+        if c.get('down') or c.get('post_disconnect'):
+            self.close_connection = True
+            return
+        try:
+            if c.get('post_error'):
+                return self.send(400, {'error': {'code': 400, 'message': c['post_error']}})
+            self.send(200, {'result': 'ok'})
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # The test client may have timed out before the delayed reply.
     do_DELETE = do_POST
 if __name__ == '__main__':
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('KOBRA_FAKE_PORT', 7199))), H).serve_forever()

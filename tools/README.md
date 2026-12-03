@@ -17,7 +17,11 @@
 `fakemoon.py` is an HTTP and WebSocket proxy for port **7199**. GETs are forwarded to the real Moonraker
 (`KOBRA_FAKE_REAL`, default `http://127.0.0.1:7125`), with print state overlaid from `/tmp/fake.json`. POSTs and
 DELETEs are **swallowed** and logged to `/tmp/fake-posts.log`, so nothing reaches the printer. The overlay can
-also simulate an outage (`"down": true`) or a failing command (`"post_error": "…"`).
+also simulate an outage (`"down": true`), a WebSocket-only disconnect (`"ws_down": true`) or a silent socket
+(`"ws_stall": true`). Use `"post_delay_ms": 600` to hold the next POST replies, `"post_error": "…"` to reject
+them, or `"post_disconnect": true` to close connections without replying. Combine these to test delayed
+failures. The isolated `"live_print": true` fixture serves synthetic reads, with optional `"status"` and
+`"light"` overrides for confirming commands.
 
 ```sh
 export KOBRA_HOST=root@<printer-ip>
@@ -47,6 +51,9 @@ same LVGL commit and `lv_conf.h`. Point `KOBRA_HOST_LVGL` at the directory that 
 ```sh
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-growth-deadline.py all
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-runout-resume.py
+KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py
+KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py --rapid
+KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py --reconnect
 ```
 
 ### Screenshot matrix
