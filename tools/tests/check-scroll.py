@@ -97,11 +97,20 @@ def run(base, work, baseline, shots):
     pressed = False
     tracking = 0
 
+    def complete_flips():
+        # No display event loop runs here. Complete queued flips as vblank does,
+        # so the press-frame fence releases buffered reports.
+        pipeline = app.display_pipeline
+        scanout = pipeline.scanout if pipeline is not None else None
+        if scanout is not None and scanout._pending is not None:
+            scanout.wait_idle()
+
     def advance(ms):
         for _ in range(ms):
             clock.ms += 1
             lv.tick_inc(1)
             lv.timer_handler()
+            complete_flips()
 
     def report(x, y, down=True, *, dispatch=True):
         nonlocal pressed, tracking
