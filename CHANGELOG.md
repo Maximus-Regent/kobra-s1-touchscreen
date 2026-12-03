@@ -28,6 +28,11 @@ Every PR updates the `Unreleased` section.
   and jog hints. Show hold progress in the first pressed frame and dispatch rail navigation as soon as LVGL
   finishes the tap.
 
+- Polish walkthrough-3 print and filament states. Show when a replacement spool needs loading, suppress that prompt
+  while filament is moving, and keep the empty-slot warning after a held Resume until the feed is confirmed. Steady
+  heater selection when the temperature gaps are close. Home shows material, color and load status together, the
+  empty tube is darker, and print progress is silver across spool colors.
+
 - Ship the pinned ARM `fx_snapshot.so` (`b0cab191175b…`) in the app, with its LVGL source and build script.
   Stock LVGL lacks `lv_snapshot_take_to_draw_buf`, so without it the app fell back to normal rail navigation,
   with no slides or fades. Panel runs had staged the library separately. The deploy packager now requires
