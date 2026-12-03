@@ -13,6 +13,7 @@ drop-in replacement with no Markdown edits.
 | `renders/status-faces-r41-states.jpg` | DESIGN | The seven status faces on the hero's screen at f000, f012 and f066, lamp on and off, at 1:1 and 3× (r4.1 faces) | JPEG, 1600 px wide, ≤ 500 KB |
 | `renders/status-faces-r42-progress.png` | DESIGN | Printing and Heating faces, r4.1 against r4.2 | PNG, 1:1, ≤ 500 KB |
 | `screens/ux2-*.png` | CHANGELOG, PRs | Walkthrough-2 before and after strips: Home status word (N1), loaded tube colour (M3), Resume interlock (N2) | PNG, labelled 800×480 host captures |
+| `panel/l1711-rel/*.png` | PRs, PERFORMANCE evidence | Physical scanout captures from the L17.11-REL panel hold: Filament with the ACE, Home with the lamp off and on, Home with blue, red and white loaded | PNG, 800×480, decoded from confirmed KMS scanout |
 | `screens/*.png` | README, DESIGN | 800×480 panel or host captures of the app | PNG |
 
 ## Swapping in a new render
