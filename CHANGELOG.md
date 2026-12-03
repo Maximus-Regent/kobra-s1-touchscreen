@@ -8,6 +8,8 @@ Every PR updates the `Unreleased` section.
 
 ### Added
 
+- Document first-time touchscreen setup from a Git LFS checkout, including version and SSH checks, first boot,
+  updates and stock-screen recovery.
 - Add a deterministic host screenshot matrix with layout checks, peak RSS and visual comparison against a Git ref.
 
 ### Changed
