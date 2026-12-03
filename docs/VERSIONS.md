@@ -18,16 +18,15 @@ KS1 firmware `2.7.0.9` and `2.7.2.7`.
 
 | | |
 |---|---|
-| Release | **v0.9.0-rc1** |
-| Integration layer | `L17-adaptive-rich` (frozen) |
-| Layer manifest SHA-256 | `6edb5a89c2a61527b8a3d24e60f9501ecf9f5e722068e1e1911375ff68c5dfc8` |
+| Release | **Unreleased** (latest tag: `v0.9.0-rc1`) |
+| Integration layer | `L17.1-touch-grab` (frozen) |
+| Layer manifest SHA-256 | `3f574e45d9b96ce17914ed4416f6860382646f8c9751fa81727f459d8b12009b` |
 | `main.py` SHA-256 | `36677d99ae43bf8d08b2715639f6309653943c79c62a46cca3f6d2c390f2ab8b` |
 | Repo manifest | [`app/SHA256SUMS`](../app/SHA256SUMS) (verify with `scripts/verify.sh`) |
 
-The runtime files in `app/` are byte-identical to the frozen layer. The repo only moved build-time files out of
-the app tree: `ui_transition_rows.c` and `hero_tint_worker.c` to `native/`, and `pack_turntable.py` to
-`tools/assets/`. It also dropped the integration-only `main.py.orig` and the build scripts, which were rewritten
-under `native/`.
+The runtime files in `app/` are byte-identical to the frozen layer. The repo keeps `ui_transition_rows.c` and
+`hero_tint_worker.c` in `native/` with the build scripts, and `pack_turntable.py` in `tools/assets/`. The repo
+manifest covers the curated app tree, including the bundled license files.
 
 ### Native binaries
 
@@ -63,4 +62,5 @@ host, and, where noted in the [changelog](../CHANGELOG.md), checked on the panel
 | L14 | FX60: primed NEON slide and fade | `cc98814f7590` |
 | L15 | Memory budget review | `910b1ffad784` |
 | L16 | PrintMode RICH/LEAN | `d4b201a67441` |
-| **L17** | **Adaptive RICH memory and the adaptive tint worker** | **`6edb5a89c2a6`** |
+| L17 | Adaptive RICH memory and the adaptive tint worker | `6edb5a89c2a6` |
+| **L17.1** | **PID-tagged log marker after a successful touchscreen grab** | **`3f574e45d9b9`** |

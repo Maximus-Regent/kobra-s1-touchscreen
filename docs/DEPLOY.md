@@ -5,13 +5,6 @@
 > a fake printer root (`deploy/dry-run.py`). Always deploy with the printer idle, and keep the verified backup
 > until the new build has been through a cold boot and a print.
 
-> [!WARNING]
-> **Known issue in v0.9.0-rc1.** On a real printer, the deploy tool's health check requires the app to log a
-> PID-tagged touch-grab marker (`touch grabbed pid=<pid>`). That marker comes with the next app layer
-> (touch-grab, in progress). The tool will therefore refuse this rc1 app tree at the staging step, with
-> "Deployment package lacks the integrated PID-tagged touch marker". Deploy rc1 by hand (see
-> [Manual install](#manual-install)) or wait for the touch-grab release.
-
 The app installs as the Rinkhals app `90-kobra-ui` at `/useremain/home/rinkhals/apps/90-kobra-ui/`. The Rinkhals
 app manager starts it at boot when it's enabled.
 
@@ -99,7 +92,7 @@ ssh $P 'cd /useremain/tmp/kobra-deploy && sh rollback.sh --to 2'
 
 ## Manual install
 
-Use this only when the transaction can't be used (see the known issue above). Do it with the printer idle.
+Use this only when the transaction can't be used. Do it with the printer idle.
 
 ```sh
 ssh $P 'cd /useremain/home/rinkhals/apps && cp -a 90-kobra-ui 90-kobra-ui.bak-$(date +%Y%m%d%H%M) && touch 90-kobra-ui.bak-*/.disabled'
