@@ -3175,6 +3175,9 @@ class App:
                 retired = True
                 if key in BROWSE_TABS and key not in self.prebuild_views:
                     self.prebuild_views.append(key)
+        if retired:
+            # Deleting views can unpin previews after the first LEAN shed.
+            self.lean_cache_shed = False
         caches_ready, reclaimed = self.memory_budget.shed_caches(LEAN_SHED if cache_lean else level)
         self.lean_cache_shed = cache_lean
         if reclaimed or retired:

@@ -323,7 +323,10 @@ def run(base, output, repeats, prefetch, native_scaler):
         dwell(.08)
         screenshot('start')
         if candidate:
-            assert any(key.width == 256 and key.height == 224 for key in cache.entries)
+            assert any(key.width == 256 and key.height == 224 and entry.users > 0
+                       for key, entry in cache.entries.items())
+            # The timing routes ran in RICH. Let the real print transition enter LEAN.
+            app.printmode.enabled = True
         name = files[0]['path']
         app.moon.state = {**checks.READY,
                            'print_stats': {'state': 'printing', 'filename': name, 'print_duration': 650,
@@ -338,13 +341,25 @@ def run(base, output, repeats, prefetch, native_scaler):
         dwell(.08)
         screenshot('print')
         if candidate:
-            # Real adaptive shedding must discard unpinned previews and
-            # previous-page pixels even while the active Print preview is live.
-            active = set(cache.live.values())
-            cache.shed_unpinned()
-            assert set(cache.entries) <= active and any(key.height == 136 for key in cache.entries)
-            window.set_lean(True)
+            def print_retired_browse():
+                return app.view[0] == 'print' and app.printmode.lean and set(app.screens) == {app.view}
+
+            pump(print_retired_browse)
+            print_keys = set(cache.entries)
+            assert all(key.height == 136 and entry.users > 0 for key, entry in cache.entries.items()), print_keys
+            assert print_keys
             assert len(window.ready) <= 6
+
+            app.browse = True
+            app.nav('files')
+            pump(lambda: app.view[1] == 'files')
+            app.open_start(files[1]['path'])
+            pump(lambda: app.view[1] == 'start' and any(
+                key.height == 224 and entry.users > 0 for key, entry in cache.entries.items()))
+            app.browse = False
+            app.request_update()
+            pump(print_retired_browse)
+            assert set(cache.entries) == print_keys and all(entry.users > 0 for entry in cache.entries.values())
             if gated:
                 assert bool(prefetch_starts) == prefetch
                 if prefetch and native_scaler:
