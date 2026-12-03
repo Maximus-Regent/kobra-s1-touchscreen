@@ -24,6 +24,9 @@ except ImportError:  # An installation with only the turntable can still draw li
 log = logging.getLogger(__name__)
 NATIVE_TINT = Path(__file__).with_name('hero_tint_worker')
 LAYERS = ('patch', 'mask')
+DISPLAY_TEXTURE = [200, 120]
+DISPLAY_MAX_PIXELS = 128 * 128
+DISPLAY_CACHE_BYTES = 192 * 1024
 DRAG_SLOP = 8
 PIXELS_PER_FRAME = 7
 RETURN_DELAY = 6.0
@@ -71,6 +74,11 @@ class _Assets:
         self.layer_sizes = [0] * len(LAYERS)
         self.encoded_size = 0
         self.frames = []
+        screen = manifest.get('display')
+        has_screen = (isinstance(screen, dict) and screen.get('texture') == DISPLAY_TEXTURE
+                      and screen.get('blend') == 'additive' and screen.get('uv_bits') == 8)
+        self.display_layers = [] if has_screen else None
+        self.display_pixels = 0
         stats = {}
         packed = 'pack_id' in manifest
         root_dir = str(root)
@@ -87,6 +95,27 @@ class _Assets:
             if type(size) is not int or size <= 0 or (expected is not None and size != expected):
                 raise ValueError(f'invalid asset size for {name}')
             return path, size
+
+        def display_layer(entry):
+            gain, uv = entry['gain'], entry['uv']
+            rect = tuple(gain[key] for key in ('x', 'y', 'w', 'h'))
+            x, y, w, h = rect
+            if (not all(type(value) is int for value in rect) or
+                    not (0 <= x < x + w <= self.width and 0 <= y < y + h <= self.height)
+                    or w * h > DISPLAY_MAX_PIXELS or tuple(uv[key] for key in ('x', 'y', 'w', 'h')) != rect):
+                raise ValueError('invalid display bounds')
+            files = []
+            for layer, bpp in ((gain, 1), (uv, 2)):
+                path, size = file(layer['file'], layer.get('bytes'))
+                expected = w * h * bpp
+                if size > expected + 4096:
+                    raise ValueError('oversized display payload')
+                compressed = path.endswith(('.z', '.zlib')) or size != expected
+                if compressed:
+                    self.encoded_size = max(self.encoded_size, size)
+                files.append((path, size, compressed))
+            self.display_pixels = max(self.display_pixels, w * h)
+            return rect, files
 
         rows = sorted(manifest['frames'], key=lambda row: row['index'])
         if [row['index'] for row in rows] != list(range(self.count)):
@@ -125,6 +154,16 @@ class _Assets:
                     layers.append((path, x, y, w, h, size))
                 filament.append(layers)
             self.frames.append((base, filament))
+            if has_screen:
+                entries = []
+                for variant in ('light_off', 'light_on'):
+                    try:
+                        entry = (row.get('display') or {}).get(variant)
+                        entries.append(display_layer(entry) if entry else None)
+                    except (OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
+                        log.warning('Home display frame %d %s unavailable: %s', n, variant, exc)
+                        entries.append(None)
+                self.display_layers.append(entries)
         self.identity = asset_key(manifest, stats) if asset_key is not None else None
 
 
@@ -247,13 +286,20 @@ class Hero3D:
         self.from_cache = False
         self.image = None
         self.overlays = []
+        self.display_status = None
+        self.on_display_visibility = None
+        self._display_image = self._display_buffers = self._display_key = None
+        self._display_layer_key = None
+        self._display_unavailable = False
+        self._display_payloads = None
+        self._display_payload_bytes = 0
         self.position = 0.0             # fractional frame index, equivalent to angle / step_deg
         self.frame = 0
         self.variant = False
         self.bank = 0
         self.motion = None
         self.timer = None
-        mode = os.environ.get('KOBRA_HERO_INTRO', 'spin')
+        mode = os.environ.get('KOBRA_HERO_INTRO')
         self.intro_mode = mode if mode in ('spin', 'reveal') else None
         self.intro_pending = 'intro' if self.intro_mode is not None else None
         self.intro_deadline = None
@@ -460,6 +506,8 @@ class Hero3D:
         self.from_cache = False
         if self.image is not None:
             self._present(force=True)
+        if self.on_display_visibility is not None:
+            self.on_display_visibility(False)
         return True
 
     def release_boot_frame(self, resume=False):
@@ -469,6 +517,8 @@ class Hero3D:
         self._boot_return = False
         self.position = float(self.frame)
         self.return_due = time.monotonic() + RETURN_DELAY
+        if self.on_display_visibility is not None:
+            self.on_display_visibility(self.shows_display_status)
         if resume and self.image is not None and self.can_animate():
             self._animate('boot', self.position + 3, BOOT_FRAME_PERIOD)
 
@@ -570,6 +620,15 @@ class Hero3D:
         self._stop_worker(reap=True)
         self.image = None
         self.overlays = []
+        self.on_display_visibility = None
+        if self._display_buffers is not None:
+            self._display_buffers[0].close()
+            lv._lvgl.lv_image_cache_drop(self._display_buffers[-1].dsc)
+        self._display_image = self._display_buffers = self._display_key = None
+        self._display_layer_key = None
+        self._display_unavailable = False
+        self._display_payloads = None
+        self._display_payload_bytes = 0
 
     def release_frames(self):
         """Drop storage once the retired Home root has detached its images."""
@@ -581,6 +640,98 @@ class Hero3D:
         self.base = []
         self.layers = [[], []]
         self.mask_alpha = self.inflater = None
+
+    @property
+    def shows_display_status(self):
+        return (self.ok and self.image is not None and not self.image.has_flag(lv.OBJ_FLAG.HIDDEN)
+                and self._display_image is not None and not self._display_image.has_flag(lv.OBJ_FLAG.HIDDEN))
+
+    def set_display_status(self, status):
+        """Refresh the current display tile without loading or moving the base frame."""
+        if status == self.display_status:
+            return False
+        self.display_status = status
+        if self.ok and self.image is not None and not self.boot_frozen:
+            self._present_display()
+        return True
+
+    def _show_display_tile(self, visible):
+        child = self._display_image
+        if child is None:
+            return
+        shown = not child.has_flag(lv.OBJ_FLAG.HIDDEN)
+        if shown == visible:
+            return
+        if visible:
+            child.remove_flag(lv.OBJ_FLAG.HIDDEN)
+        else:
+            child.add_flag(lv.OBJ_FLAG.HIDDEN)
+        if self.on_display_visibility is not None:
+            self.on_display_visibility(self.shows_display_status)
+
+    def _load_display_payload(self, file, buffer, size):
+        payloads = self._display_payloads
+        payload = payloads.pop(file, None)
+        if payload is not None:
+            payloads[file] = payload
+            buffer.view[:size] = payload
+            return
+        path, packed, compressed = file
+        if compressed:
+            _read_into(path, self.inflater.encoded, packed)
+            self.inflater.decode(packed, buffer, size)
+        else:
+            _read_into(path, buffer.view, packed)
+        while self._display_payload_bytes + size > DISPLAY_CACHE_BYTES:
+            oldest = next(iter(payloads))
+            self._display_payload_bytes -= len(payloads.pop(oldest))
+        payloads[file] = bytes(buffer.view[:size])
+        self._display_payload_bytes += size
+
+    def _present_display(self):
+        assets = self.assets
+        key = self.frame, self.variant, self.display_status
+        if key == self._display_key:
+            return
+        self._display_key = key
+        layer = (assets.display_layers[self.frame][self.variant]
+                 if self.display_status is not None and assets.display_layers else None)
+        if layer is None or self._display_unavailable:
+            self._show_display_tile(False)
+            return
+        try:
+            if self._display_buffers is None:
+                from hero_display import FaceTexture
+
+                library = os.environ.get('KOBRA_HERO_DISPLAY_LIB') or Path(__file__).with_name('libhero_display.so')
+                face = FaceTexture(native=library)
+                pixels = assets.display_pixels
+                cf = lv.COLOR_FORMAT
+                self._display_buffers = (face, _Buffer(pixels, cf.A8), _Buffer(pixels * 2, cf.A8),
+                                         _Buffer(pixels * 4, cf.ARGB8888))
+                self._display_payloads = {}
+            face, gain, uv, tile = self._display_buffers
+            (x, y, w, h), files = layer
+            if key[:2] != self._display_layer_key:
+                self._display_layer_key = None
+                for file, buffer, bpp in zip(files, (gain, uv), (1, 2)):
+                    self._load_display_payload(file, buffer, w * h * bpp)
+                self._display_layer_key = key[:2]
+            face.prepare(self.display_status)
+            face.gather(tile.data, gain.data, uv.data, w * h)
+        except (ImportError, OSError, ValueError, TypeError, KeyError, zlib.error, AttributeError) as exc:
+            log.warning('Home display unavailable: %s', exc)
+            self._display_unavailable = self._display_buffers is None
+            self._show_display_tile(False)
+            return
+        child = self._display_image
+        if child is None:
+            child = self._display_image = self._image_child()
+            child.set_blend_mode(lv.BLEND_MODE.ADDITIVE)
+        tile.describe(w, h, w * 4)
+        tile.show(child)
+        child.set_pos(x, y)
+        self._show_display_tile(True)
 
     def suspend(self):
         self._stop_timer()
@@ -649,6 +800,8 @@ class Hero3D:
             for child in self.overlays:
                 if child is not None:
                     child.add_flag(lv.OBJ_FLAG.HIDDEN)
+            self._show_display_tile(False)
+            self._display_key = None
             return True
         a = self.assets
         frame = round(self.position) % a.count
@@ -694,6 +847,8 @@ class Hero3D:
         self.bank, self.frame, self.variant = bank, frame, light
         self.from_cache = cached is not None
         self._boot_needs_live_frame = False
+        if a.display_layers is not None:
+            self._present_display()
         return True
 
     def _start_timer(self):

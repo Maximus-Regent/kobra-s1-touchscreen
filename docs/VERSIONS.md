@@ -35,6 +35,7 @@ The repo manifest covers the curated app tree, including the bundled license fil
 |---|---|---|
 | `app/artifacts/ui_transition.so` | `76a5ba414344e728c77a8b3c54eb450ff0553ac90a99cc903f02f1504b3e1e3c` | `native/ui_transition/` (r4 native rail pacing, clang 18, uClibc sysroot) |
 | `app/artifacts/snapshot_repair.so` | `a25bf28f248326ef268703f50abf8dad05a9f77a7d7edf4b7688e96a9922851d` | `native/snapshot_repair/` (r4, clang 18, uClibc sysroot, pinned LVGL and stock `lv_conf.h`) |
+| `app/libhero_display.so` | `344a4bf6bacc2a8f1b0194f14be0455b75088632926f10d6ffa70cb31071c571` | `native/hero_display/` (r4.2 faces runtime, clang 18, uClibc sysroot) |
 | `app/hero_tint_worker` | `d994c27522cd1c02bf3bc28ebf44d5e9e64eee60d65a2fb81803e2a6896a8b2a` | `native/tint_worker/` (r4, static ARM, zlib 1.3.1) |
 | `app/boot-player` | `58c0e8ecf9e668b3a011ba3a8a8ef9be330dbc0830ecf716829108868e3750c0` | `native/boot_player/` (static) |
 

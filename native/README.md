@@ -1,12 +1,13 @@
 # Native helpers
 
-There are four small C components. The Python app works without them, falling back to cuts, full-render slide
-preparation, a live tint and no boot screen, but they carry the motion, 3D and boot experience. The prebuilt ARM binaries live in `app/`, with
+There are five small C components. The Python app works without them, falling back to cuts, full-render slide
+preparation, a live tint, the compact top-bar status and no boot screen, but they carry the motion, 3D and boot experience. The prebuilt ARM binaries live in `app/`, with
 their digests in [`SHA256SUMS`](SHA256SUMS).
 
 | Component | Output | Purpose | Toolchain |
 |---|---|---|---|
 | [`ui_transition/`](ui_transition/) | `app/artifacts/ui_transition.so` | NEON row compositor for slide and fade transitions, loaded with `ctypes`. Also runs the native rail slide loop: first submission, DRM completion and page painting in one call with the GIL released | clang 18 + lld, uClibc ARM sysroot matching the printer |
+| [`hero_display/`](hero_display/) | `app/libhero_display.so` | Composites the live status face onto the printer's own screen in the Home hero, using the pack's per-frame gain and uv layers | clang 18 + lld, uClibc ARM sysroot (plus host `cc` for tests) |
 | [`snapshot_repair/`](snapshot_repair/) | `app/artifacts/snapshot_repair.so` | Clipped LVGL redraw of a stale slide destination into its retained CMA snapshot page | clang 18 + lld, uClibc ARM sysroot, pinned LVGL source and stock `lv_conf.h` |
 | [`tint_worker/`](tint_worker/) | `app/hero_tint_worker` | Bakes filament-tinted hero frames into the cache at nice +19. Exits if the app exits or `MemAvailable` drops below its floor (63 MiB, or 44 MiB in adaptive mode). | `arm-linux-gnueabihf-gcc`, static, zlib 1.3.1 (fetched and checksum-verified) |
 | [`boot_player/`](boot_player/) | `app/boot-player` | Draws the boot and Wi-Fi wait screen straight to fb0 before Python starts, and hands its last frame to the app | `arm-linux-gnueabihf-gcc`, static |
@@ -15,6 +16,7 @@ All targets build for `-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard`.
 
 ```sh
 native/ui_transition/build.sh     # SYSROOT=/path/to/uclibc-sysroot (or LVGL_WORK=<dir containing sysroot/>)
+native/hero_display/build.sh      # SYSROOT=... as above; also builds a host copy under native/hero_display/build/
 native/snapshot_repair/build.sh   # LVGL_CONFIG=<dir with the stock lv_conf.h>; LVGL_WORK holds sysroot/, lvgl-src/, stock/
 native/tint_worker/build.sh       # also builds a host binary under native/tint_worker/build/ for tests
 native/boot_player/build.sh       # regenerates boot-layout.h from app/hero_layout.py first

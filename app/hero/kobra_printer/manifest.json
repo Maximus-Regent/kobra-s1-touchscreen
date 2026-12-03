@@ -24,7 +24,7 @@
   "dither": "static TPDF +-1 LSB in the darks (fades out 24..64/255), smooth toe to #000",
   "bottom_fade_px": 12,
   "bottom_fade_end_row": 418,
-  "screen_texture": "our app's Home (device/screen_ui.png)"
+  "screen_texture": "none: the display is OFF in the base frames; see 'display'"
  },
  "camera": {
   "lens_mm": 107.778,
@@ -49,43 +49,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f000.argb.z",
-      "x": 82,
-      "y": 68,
-      "w": 68,
+      "x": 83,
+      "y": 67,
+      "w": 66,
       "h": 53,
-      "bytes": 1592
+      "bytes": 1324
      },
      "mask": {
       "file": "filament/light_on_mask_f000.a8.z",
-      "x": 85,
-      "y": 68,
-      "w": 65,
-      "h": 53,
-      "bytes": 522
+      "x": 44,
+      "y": 62,
+      "w": 120,
+      "h": 60,
+      "bytes": 1310
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f000.argb.z",
-      "x": 82,
-      "y": 68,
-      "w": 68,
-      "h": 53,
-      "bytes": 1566
+      "x": 83,
+      "y": 67,
+      "w": 66,
+      "h": 52,
+      "bytes": 1347
      },
      "mask": {
       "file": "filament/light_off_mask_f000.a8.z",
-      "x": 85,
-      "y": 68,
-      "w": 65,
-      "h": 53,
-      "bytes": 523
+      "x": 44,
+      "y": 65,
+      "w": 117,
+      "h": 57,
+      "bytes": 1325
+     }
+    }
+   },
+   "display": {
+    "facing": 0.8925,
+    "quad": [
+     [
+      147.99,
+      80.0
+     ],
+     [
+      203.89,
+      88.15
+     ],
+     [
+      199.2,
+      125.97
+     ],
+     [
+      143.46,
+      117.28
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f000.a8.z",
+      "x": 133,
+      "y": 74,
+      "w": 81,
+      "h": 63,
+      "bytes": 868
+     },
+     "uv": {
+      "file": "display/uv_f000.uv.z",
+      "x": 133,
+      "y": 74,
+      "w": 81,
+      "h": 63,
+      "bytes": 6850
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f000.a8.z",
+      "x": 133,
+      "y": 74,
+      "w": 81,
+      "h": 63,
+      "bytes": 892
+     },
+     "uv": {
+      "file": "display/uv_f000.uv.z",
+      "x": 133,
+      "y": 74,
+      "w": 81,
+      "h": 63,
+      "bytes": 6850
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 206,
+      "light_off": 206
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 82512,
-    "light_off": 69421
+    "light_on": 84188,
+    "light_off": 67179
    }
   },
   {
@@ -97,43 +164,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f001.argb.z",
-      "x": 82,
-      "y": 69,
-      "w": 58,
-      "h": 53,
-      "bytes": 1631
+      "x": 83,
+      "y": 68,
+      "w": 56,
+      "h": 54,
+      "bytes": 1399
      },
      "mask": {
       "file": "filament/light_on_mask_f001.a8.z",
-      "x": 84,
-      "y": 69,
-      "w": 55,
-      "h": 53,
-      "bytes": 510
+      "x": 47,
+      "y": 63,
+      "w": 100,
+      "h": 60,
+      "bytes": 1323
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f001.argb.z",
-      "x": 82,
+      "x": 81,
       "y": 69,
       "w": 58,
       "h": 53,
-      "bytes": 1631
+      "bytes": 1356
      },
      "mask": {
       "file": "filament/light_off_mask_f001.a8.z",
-      "x": 85,
-      "y": 69,
-      "w": 54,
-      "h": 53,
-      "bytes": 521
+      "x": 47,
+      "y": 63,
+      "w": 94,
+      "h": 60,
+      "bytes": 1285
+     }
+    }
+   },
+   "display": {
+    "facing": 0.9293,
+    "quad": [
+     [
+      157.8,
+      80.36
+     ],
+     [
+      216.15,
+      87.13
+     ],
+     [
+      212.23,
+      124.99
+     ],
+     [
+      154.01,
+      117.77
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f001.a8.z",
+      "x": 145,
+      "y": 70,
+      "w": 82,
+      "h": 66,
+      "bytes": 881
+     },
+     "uv": {
+      "file": "display/uv_f001.uv.z",
+      "x": 145,
+      "y": 70,
+      "w": 82,
+      "h": 66,
+      "bytes": 7352
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f001.a8.z",
+      "x": 145,
+      "y": 70,
+      "w": 82,
+      "h": 66,
+      "bytes": 892
+     },
+     "uv": {
+      "file": "display/uv_f001.uv.z",
+      "x": 145,
+      "y": 70,
+      "w": 82,
+      "h": 66,
+      "bytes": 7352
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 207,
+      "light_off": 207
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 85320,
-    "light_off": 72265
+    "light_on": 85950,
+    "light_off": 69033
    }
   },
   {
@@ -145,43 +279,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f002.argb.z",
-      "x": 81,
-      "y": 67,
-      "w": 48,
-      "h": 58,
-      "bytes": 1732
+      "x": 47,
+      "y": 70,
+      "w": 82,
+      "h": 76,
+      "bytes": 1467
      },
      "mask": {
       "file": "filament/light_on_mask_f002.a8.z",
-      "x": 78,
-      "y": 69,
-      "w": 51,
-      "h": 55,
-      "bytes": 564
+      "x": 51,
+      "y": 64,
+      "w": 83,
+      "h": 60,
+      "bytes": 1330
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f002.argb.z",
-      "x": 81,
-      "y": 67,
-      "w": 48,
-      "h": 58,
-      "bytes": 1746
+      "x": 47,
+      "y": 70,
+      "w": 82,
+      "h": 77,
+      "bytes": 1453
      },
      "mask": {
       "file": "filament/light_off_mask_f002.a8.z",
-      "x": 54,
-      "y": 69,
-      "w": 75,
-      "h": 55,
-      "bytes": 617
+      "x": 50,
+      "y": 64,
+      "w": 84,
+      "h": 60,
+      "bytes": 1314
+     }
+    }
+   },
+   "display": {
+    "facing": 0.9586,
+    "quad": [
+     [
+      167.7,
+      80.49
+     ],
+     [
+      227.97,
+      85.83
+     ],
+     [
+      224.86,
+      123.69
+     ],
+     [
+      164.69,
+      117.99
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f002.a8.z",
+      "x": 154,
+      "y": 70,
+      "w": 83,
+      "h": 64,
+      "bytes": 900
+     },
+     "uv": {
+      "file": "display/uv_f002.uv.z",
+      "x": 154,
+      "y": 70,
+      "w": 83,
+      "h": 64,
+      "bytes": 7277
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f002.a8.z",
+      "x": 154,
+      "y": 70,
+      "w": 83,
+      "h": 64,
+      "bytes": 929
+     },
+     "uv": {
+      "file": "display/uv_f002.uv.z",
+      "x": 154,
+      "y": 70,
+      "w": 83,
+      "h": 64,
+      "bytes": 7277
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 207,
+      "light_off": 208
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 84656,
-    "light_off": 72324
+    "light_on": 85165,
+    "light_off": 69709
    }
   },
   {
@@ -193,43 +394,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f003.argb.z",
-      "x": 80,
+      "x": 83,
       "y": 71,
-      "w": 50,
-      "h": 57,
-      "bytes": 1678
+      "w": 47,
+      "h": 56,
+      "bytes": 1332
      },
      "mask": {
       "file": "filament/light_on_mask_f003.a8.z",
-      "x": 81,
-      "y": 71,
-      "w": 49,
-      "h": 55,
-      "bytes": 532
+      "x": 52,
+      "y": 67,
+      "w": 79,
+      "h": 59,
+      "bytes": 1223
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f003.argb.z",
-      "x": 80,
+      "x": 83,
       "y": 71,
-      "w": 50,
+      "w": 47,
       "h": 55,
-      "bytes": 1608
+      "bytes": 1257
      },
      "mask": {
       "file": "filament/light_off_mask_f003.a8.z",
-      "x": 79,
-      "y": 71,
-      "w": 51,
-      "h": 55,
-      "bytes": 535
+      "x": 51,
+      "y": 67,
+      "w": 80,
+      "h": 59,
+      "bytes": 1252
+     }
+    }
+   },
+   "display": {
+    "facing": 0.9802,
+    "quad": [
+     [
+      177.6,
+      80.38
+     ],
+     [
+      239.25,
+      84.25
+     ],
+     [
+      236.96,
+      122.08
+     ],
+     [
+      175.4,
+      117.94
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f003.a8.z",
+      "x": 166,
+      "y": 70,
+      "w": 84,
+      "h": 63,
+      "bytes": 901
+     },
+     "uv": {
+      "file": "display/uv_f003.uv.z",
+      "x": 166,
+      "y": 70,
+      "w": 84,
+      "h": 63,
+      "bytes": 6806
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f003.a8.z",
+      "x": 166,
+      "y": 70,
+      "w": 84,
+      "h": 63,
+      "bytes": 896
+     },
+     "uv": {
+      "file": "display/uv_f003.uv.z",
+      "x": 166,
+      "y": 70,
+      "w": 84,
+      "h": 63,
+      "bytes": 6806
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 207,
+      "light_off": 207
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 81995,
-    "light_off": 70584
+    "light_on": 82201,
+    "light_off": 68206
    }
   },
   {
@@ -241,43 +509,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f004.argb.z",
-      "x": 76,
-      "y": 72,
-      "w": 63,
-      "h": 57,
-      "bytes": 1764
+      "x": 79,
+      "y": 71,
+      "w": 60,
+      "h": 58,
+      "bytes": 1426
      },
      "mask": {
       "file": "filament/light_on_mask_f004.a8.z",
-      "x": 74,
-      "y": 72,
-      "w": 65,
-      "h": 56,
-      "bytes": 569
+      "x": 58,
+      "y": 69,
+      "w": 81,
+      "h": 83,
+      "bytes": 1252
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f004.argb.z",
-      "x": 76,
-      "y": 72,
-      "w": 63,
-      "h": 57,
-      "bytes": 1760
+      "x": 81,
+      "y": 71,
+      "w": 58,
+      "h": 58,
+      "bytes": 1305
      },
      "mask": {
       "file": "filament/light_off_mask_f004.a8.z",
-      "x": 74,
-      "y": 72,
-      "w": 65,
-      "h": 56,
-      "bytes": 563
+      "x": 67,
+      "y": 66,
+      "w": 72,
+      "h": 62,
+      "bytes": 1173
+     }
+    }
+   },
+   "display": {
+    "facing": 0.9938,
+    "quad": [
+     [
+      187.42,
+      80.03
+     ],
+     [
+      249.88,
+      82.42
+     ],
+     [
+      248.43,
+      120.17
+     ],
+     [
+      186.04,
+      117.62
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f004.a8.z",
+      "x": 175,
+      "y": 74,
+      "w": 86,
+      "h": 57,
+      "bytes": 847
+     },
+     "uv": {
+      "file": "display/uv_f004.uv.z",
+      "x": 175,
+      "y": 74,
+      "w": 86,
+      "h": 57,
+      "bytes": 6154
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f004.a8.z",
+      "x": 175,
+      "y": 74,
+      "w": 86,
+      "h": 57,
+      "bytes": 860
+     },
+     "uv": {
+      "file": "display/uv_f004.uv.z",
+      "x": 175,
+      "y": 74,
+      "w": 86,
+      "h": 57,
+      "bytes": 6154
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 205,
+      "light_off": 205
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 76261,
-    "light_off": 65479
+    "light_on": 77168,
+    "light_off": 64391
    }
   },
   {
@@ -289,43 +624,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f005.argb.z",
-      "x": 73,
+      "x": 77,
       "y": 74,
-      "w": 75,
+      "w": 71,
       "h": 57,
-      "bytes": 1971
+      "bytes": 1682
      },
      "mask": {
       "file": "filament/light_on_mask_f005.a8.z",
-      "x": 73,
-      "y": 74,
-      "w": 75,
-      "h": 55,
-      "bytes": 561
+      "x": 57,
+      "y": 67,
+      "w": 91,
+      "h": 63,
+      "bytes": 1225
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f005.argb.z",
-      "x": 73,
+      "x": 78,
       "y": 74,
-      "w": 75,
+      "w": 70,
       "h": 57,
-      "bytes": 1918
+      "bytes": 1449
      },
      "mask": {
       "file": "filament/light_off_mask_f005.a8.z",
-      "x": 73,
+      "x": 57,
+      "y": 67,
+      "w": 91,
+      "h": 63,
+      "bytes": 1200
+     }
+    }
+   },
+   "display": {
+    "facing": 0.9995,
+    "quad": [
+     [
+      197.06,
+      79.45
+     ],
+     [
+      259.78,
+      80.35
+     ],
+     [
+      259.17,
+      117.98
+     ],
+     [
+      196.52,
+      117.03
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f005.a8.z",
+      "x": 189,
       "y": 74,
-      "w": 75,
-      "h": 55,
-      "bytes": 561
+      "w": 81,
+      "h": 54,
+      "bytes": 766
+     },
+     "uv": {
+      "file": "display/uv_f005.uv.z",
+      "x": 189,
+      "y": 74,
+      "w": 81,
+      "h": 54,
+      "bytes": 5563
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f005.a8.z",
+      "x": 189,
+      "y": 74,
+      "w": 81,
+      "h": 54,
+      "bytes": 740
+     },
+     "uv": {
+      "file": "display/uv_f005.uv.z",
+      "x": 189,
+      "y": 74,
+      "w": 81,
+      "h": 54,
+      "bytes": 5563
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 204,
+      "light_off": 204
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 69217,
-    "light_off": 59122
+    "light_on": 70469,
+    "light_off": 57755
    }
   },
   {
@@ -337,43 +739,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f006.argb.z",
-      "x": 69,
-      "y": 75,
-      "w": 87,
-      "h": 56,
-      "bytes": 2019
+      "x": 74,
+      "y": 76,
+      "w": 83,
+      "h": 55,
+      "bytes": 1720
      },
      "mask": {
       "file": "filament/light_on_mask_f006.a8.z",
-      "x": 64,
-      "y": 75,
-      "w": 93,
-      "h": 56,
-      "bytes": 627
+      "x": 63,
+      "y": 73,
+      "w": 94,
+      "h": 58,
+      "bytes": 1185
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f006.argb.z",
-      "x": 69,
-      "y": 75,
-      "w": 87,
-      "h": 56,
-      "bytes": 2003
+      "x": 74,
+      "y": 76,
+      "w": 83,
+      "h": 55,
+      "bytes": 1545
      },
      "mask": {
       "file": "filament/light_off_mask_f006.a8.z",
-      "x": 64,
-      "y": 75,
-      "w": 93,
-      "h": 56,
-      "bytes": 638
+      "x": 63,
+      "y": 73,
+      "w": 94,
+      "h": 58,
+      "bytes": 1195
+     }
+    }
+   },
+   "display": {
+    "facing": 0.9973,
+    "quad": [
+     [
+      206.45,
+      78.65
+     ],
+     [
+      268.86,
+      78.06
+     ],
+     [
+      269.1,
+      115.54
+     ],
+     [
+      206.75,
+      116.17
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f006.a8.z",
+      "x": 198,
+      "y": 70,
+      "w": 80,
+      "h": 57,
+      "bytes": 715
+     },
+     "uv": {
+      "file": "display/uv_f006.uv.z",
+      "x": 198,
+      "y": 70,
+      "w": 80,
+      "h": 57,
+      "bytes": 5271
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f006.a8.z",
+      "x": 198,
+      "y": 70,
+      "w": 80,
+      "h": 57,
+      "bytes": 670
+     },
+     "uv": {
+      "file": "display/uv_f006.uv.z",
+      "x": 198,
+      "y": 70,
+      "w": 80,
+      "h": 57,
+      "bytes": 5271
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 198,
+      "light_off": 198
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 68779,
-    "light_off": 58329
+    "light_on": 69763,
+    "light_off": 56812
    }
   },
   {
@@ -385,43 +854,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f007.argb.z",
-      "x": 68,
+      "x": 70,
       "y": 78,
       "w": 95,
       "h": 54,
-      "bytes": 1960
+      "bytes": 1789
      },
      "mask": {
       "file": "filament/light_on_mask_f007.a8.z",
-      "x": 67,
-      "y": 77,
-      "w": 97,
-      "h": 54,
-      "bytes": 554
+      "x": 63,
+      "y": 73,
+      "w": 102,
+      "h": 60,
+      "bytes": 1120
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f007.argb.z",
-      "x": 68,
+      "x": 71,
       "y": 78,
-      "w": 95,
+      "w": 92,
       "h": 54,
-      "bytes": 1924
+      "bytes": 1622
      },
      "mask": {
       "file": "filament/light_off_mask_f007.a8.z",
-      "x": 67,
-      "y": 77,
-      "w": 97,
-      "h": 54,
-      "bytes": 549
+      "x": 59,
+      "y": 72,
+      "w": 106,
+      "h": 61,
+      "bytes": 1157
+     }
+    }
+   },
+   "display": {
+    "facing": 0.9872,
+    "quad": [
+     [
+      215.5,
+      77.63
+     ],
+     [
+      277.07,
+      75.57
+     ],
+     [
+      278.13,
+      112.87
+     ],
+     [
+      216.63,
+      115.06
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f007.a8.z",
+      "x": 210,
+      "y": 70,
+      "w": 75,
+      "h": 56,
+      "bytes": 854
+     },
+     "uv": {
+      "file": "display/uv_f007.uv.z",
+      "x": 210,
+      "y": 70,
+      "w": 75,
+      "h": 56,
+      "bytes": 5750
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f007.a8.z",
+      "x": 210,
+      "y": 70,
+      "w": 75,
+      "h": 56,
+      "bytes": 862
+     },
+     "uv": {
+      "file": "display/uv_f007.uv.z",
+      "x": 210,
+      "y": 70,
+      "w": 75,
+      "h": 56,
+      "bytes": 5750
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 198,
+      "light_off": 198
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 76265,
-    "light_off": 65490
+    "light_on": 76799,
+    "light_off": 63328
    }
   },
   {
@@ -433,43 +969,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f008.argb.z",
-      "x": 64,
+      "x": 65,
       "y": 80,
       "w": 106,
       "h": 52,
-      "bytes": 1760
+      "bytes": 1878
      },
      "mask": {
       "file": "filament/light_on_mask_f008.a8.z",
-      "x": 63,
-      "y": 80,
-      "w": 107,
-      "h": 51,
-      "bytes": 453
+      "x": 59,
+      "y": 78,
+      "w": 113,
+      "h": 53,
+      "bytes": 853
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f008.argb.z",
-      "x": 63,
+      "x": 65,
       "y": 80,
-      "w": 107,
-      "h": 52,
-      "bytes": 1751
+      "w": 105,
+      "h": 51,
+      "bytes": 1692
      },
      "mask": {
       "file": "filament/light_off_mask_f008.a8.z",
-      "x": 63,
-      "y": 80,
-      "w": 107,
-      "h": 51,
-      "bytes": 452
+      "x": 59,
+      "y": 78,
+      "w": 113,
+      "h": 53,
+      "bytes": 840
+     }
+    }
+   },
+   "display": {
+    "facing": 0.9694,
+    "quad": [
+     [
+      224.13,
+      76.4
+     ],
+     [
+      284.33,
+      72.92
+     ],
+     [
+      286.19,
+      109.99
+     ],
+     [
+      226.08,
+      113.71
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f008.a8.z",
+      "x": 219,
+      "y": 67,
+      "w": 78,
+      "h": 57,
+      "bytes": 873
+     },
+     "uv": {
+      "file": "display/uv_f008.uv.z",
+      "x": 219,
+      "y": 67,
+      "w": 78,
+      "h": 57,
+      "bytes": 6200
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f008.a8.z",
+      "x": 219,
+      "y": 67,
+      "w": 78,
+      "h": 57,
+      "bytes": 862
+     },
+     "uv": {
+      "file": "display/uv_f008.uv.z",
+      "x": 219,
+      "y": 67,
+      "w": 78,
+      "h": 57,
+      "bytes": 6200
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 200,
+      "light_off": 200
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 80553,
-    "light_off": 68728
+    "light_on": 81146,
+    "light_off": 66452
    }
   },
   {
@@ -481,43 +1084,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f009.argb.z",
-      "x": 59,
+      "x": 61,
       "y": 82,
-      "w": 117,
-      "h": 50,
-      "bytes": 1825
+      "w": 116,
+      "h": 49,
+      "bytes": 1956
      },
      "mask": {
       "file": "filament/light_on_mask_f009.a8.z",
-      "x": 59,
-      "y": 82,
-      "w": 118,
-      "h": 49,
-      "bytes": 485
+      "x": 56,
+      "y": 77,
+      "w": 122,
+      "h": 54,
+      "bytes": 885
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f009.argb.z",
-      "x": 59,
+      "x": 62,
       "y": 82,
-      "w": 117,
+      "w": 115,
       "h": 50,
-      "bytes": 1770
+      "bytes": 1725
      },
      "mask": {
       "file": "filament/light_off_mask_f009.a8.z",
-      "x": 59,
-      "y": 82,
-      "w": 118,
-      "h": 49,
-      "bytes": 488
+      "x": 56,
+      "y": 77,
+      "w": 122,
+      "h": 54,
+      "bytes": 859
+     }
+    }
+   },
+   "display": {
+    "facing": 0.9442,
+    "quad": [
+     [
+      232.28,
+      74.98
+     ],
+     [
+      290.6,
+      70.12
+     ],
+     [
+      293.24,
+      106.95
+     ],
+     [
+      235.02,
+      112.14
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f009.a8.z",
+      "x": 222,
+      "y": 60,
+      "w": 82,
+      "h": 62,
+      "bytes": 868
+     },
+     "uv": {
+      "file": "display/uv_f009.uv.z",
+      "x": 222,
+      "y": 60,
+      "w": 82,
+      "h": 62,
+      "bytes": 6931
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f009.a8.z",
+      "x": 222,
+      "y": 60,
+      "w": 82,
+      "h": 62,
+      "bytes": 857
+     },
+     "uv": {
+      "file": "display/uv_f009.uv.z",
+      "x": 222,
+      "y": 60,
+      "w": 82,
+      "h": 62,
+      "bytes": 6931
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 202,
+      "light_off": 202
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 82195,
-    "light_off": 69791
+    "light_on": 83308,
+    "light_off": 67486
    }
   },
   {
@@ -529,19 +1199,19 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f010.argb.z",
-      "x": 56,
+      "x": 55,
       "y": 85,
-      "w": 127,
+      "w": 129,
       "h": 47,
-      "bytes": 1711
+      "bytes": 1931
      },
      "mask": {
       "file": "filament/light_on_mask_f010.a8.z",
-      "x": 53,
-      "y": 84,
-      "w": 130,
-      "h": 47,
-      "bytes": 429
+      "x": 43,
+      "y": 80,
+      "w": 141,
+      "h": 51,
+      "bytes": 855
      }
     },
     "light_off": {
@@ -551,21 +1221,88 @@
       "y": 85,
       "w": 127,
       "h": 47,
-      "bytes": 1635
+      "bytes": 1662
      },
      "mask": {
       "file": "filament/light_off_mask_f010.a8.z",
-      "x": 53,
-      "y": 84,
-      "w": 130,
-      "h": 47,
-      "bytes": 433
+      "x": 43,
+      "y": 80,
+      "w": 142,
+      "h": 51,
+      "bytes": 861
+     }
+    }
+   },
+   "display": {
+    "facing": 0.9118,
+    "quad": [
+     [
+      239.86,
+      73.38
+     ],
+     [
+      295.84,
+      67.2
+     ],
+     [
+      299.23,
+      103.75
+     ],
+     [
+      243.37,
+      110.35
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f010.a8.z",
+      "x": 230,
+      "y": 61,
+      "w": 76,
+      "h": 60,
+      "bytes": 821
+     },
+     "uv": {
+      "file": "display/uv_f010.uv.z",
+      "x": 230,
+      "y": 61,
+      "w": 76,
+      "h": 60,
+      "bytes": 6691
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f010.a8.z",
+      "x": 230,
+      "y": 61,
+      "w": 76,
+      "h": 60,
+      "bytes": 792
+     },
+     "uv": {
+      "file": "display/uv_f010.uv.z",
+      "x": 230,
+      "y": 61,
+      "w": 76,
+      "h": 60,
+      "bytes": 6691
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 204,
+      "light_off": 203
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 81657,
-    "light_off": 69006
+    "light_on": 84088,
+    "light_off": 67424
    }
   },
   {
@@ -578,18 +1315,18 @@
      "patch": {
       "file": "filament/light_on_patch_f011.argb.z",
       "x": 51,
-      "y": 87,
-      "w": 139,
-      "h": 45,
-      "bytes": 1691
+      "y": 86,
+      "w": 140,
+      "h": 46,
+      "bytes": 1934
      },
      "mask": {
       "file": "filament/light_on_mask_f011.a8.z",
-      "x": 47,
-      "y": 87,
-      "w": 143,
-      "h": 44,
-      "bytes": 447
+      "x": 43,
+      "y": 81,
+      "w": 148,
+      "h": 51,
+      "bytes": 794
      }
     },
     "light_off": {
@@ -599,21 +1336,88 @@
       "y": 87,
       "w": 139,
       "h": 45,
-      "bytes": 1607
+      "bytes": 1587
      },
      "mask": {
       "file": "filament/light_off_mask_f011.a8.z",
-      "x": 47,
-      "y": 87,
-      "w": 143,
-      "h": 44,
-      "bytes": 448
+      "x": 43,
+      "y": 81,
+      "w": 148,
+      "h": 50,
+      "bytes": 774
+     }
+    }
+   },
+   "display": {
+    "facing": 0.8727,
+    "quad": [
+     [
+      246.84,
+      71.61
+     ],
+     [
+      300.03,
+      64.19
+     ],
+     [
+      304.12,
+      100.44
+     ],
+     [
+      251.07,
+      108.36
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f011.a8.z",
+      "x": 236,
+      "y": 58,
+      "w": 76,
+      "h": 61,
+      "bytes": 868
+     },
+     "uv": {
+      "file": "display/uv_f011.uv.z",
+      "x": 236,
+      "y": 58,
+      "w": 76,
+      "h": 61,
+      "bytes": 6500
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f011.a8.z",
+      "x": 236,
+      "y": 58,
+      "w": 76,
+      "h": 61,
+      "bytes": 856
+     },
+     "uv": {
+      "file": "display/uv_f011.uv.z",
+      "x": 236,
+      "y": 58,
+      "w": 76,
+      "h": 61,
+      "bytes": 6500
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 204,
+      "light_off": 204
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 80255,
-    "light_off": 65913
+    "light_on": 82765,
+    "light_off": 65092
    }
   },
   {
@@ -629,15 +1433,15 @@
       "y": 90,
       "w": 151,
       "h": 42,
-      "bytes": 1667
+      "bytes": 1937
      },
      "mask": {
       "file": "filament/light_on_mask_f012.a8.z",
-      "x": 46,
-      "y": 90,
-      "w": 151,
-      "h": 41,
-      "bytes": 416
+      "x": 32,
+      "y": 86,
+      "w": 165,
+      "h": 46,
+      "bytes": 793
      }
     },
     "light_off": {
@@ -645,23 +1449,90 @@
       "file": "filament/light_off_patch_f012.argb.z",
       "x": 46,
       "y": 90,
-      "w": 149,
-      "h": 42,
-      "bytes": 1619
+      "w": 151,
+      "h": 41,
+      "bytes": 1633
      },
      "mask": {
       "file": "filament/light_off_mask_f012.a8.z",
-      "x": 46,
-      "y": 90,
-      "w": 150,
-      "h": 41,
-      "bytes": 419
+      "x": 32,
+      "y": 86,
+      "w": 165,
+      "h": 45,
+      "bytes": 752
+     }
+    }
+   },
+   "display": {
+    "facing": 0.8273,
+    "quad": [
+     [
+      253.14,
+      69.69
+     ],
+     [
+      303.15,
+      61.11
+     ],
+     [
+      307.9,
+      97.05
+     ],
+     [
+      258.05,
+      106.2
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f012.a8.z",
+      "x": 243,
+      "y": 58,
+      "w": 75,
+      "h": 59,
+      "bytes": 868
+     },
+     "uv": {
+      "file": "display/uv_f012.uv.z",
+      "x": 243,
+      "y": 58,
+      "w": 75,
+      "h": 59,
+      "bytes": 6042
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f012.a8.z",
+      "x": 243,
+      "y": 58,
+      "w": 75,
+      "h": 59,
+      "bytes": 866
+     },
+     "uv": {
+      "file": "display/uv_f012.uv.z",
+      "x": 243,
+      "y": 58,
+      "w": 75,
+      "h": 59,
+      "bytes": 6042
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 200,
+      "light_off": 200
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 78355,
-    "light_off": 62924
+    "light_on": 80017,
+    "light_off": 61491
    }
   },
   {
@@ -673,43 +1544,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f013.argb.z",
-      "x": 42,
+      "x": 41,
       "y": 93,
-      "w": 161,
+      "w": 162,
       "h": 39,
-      "bytes": 1624
+      "bytes": 1875
      },
      "mask": {
       "file": "filament/light_on_mask_f013.a8.z",
-      "x": 42,
-      "y": 93,
-      "w": 161,
-      "h": 38,
-      "bytes": 386
+      "x": 29,
+      "y": 88,
+      "w": 175,
+      "h": 44,
+      "bytes": 770
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f013.argb.z",
-      "x": 42,
+      "x": 41,
       "y": 93,
-      "w": 161,
-      "h": 39,
-      "bytes": 1604
+      "w": 162,
+      "h": 38,
+      "bytes": 1588
      },
      "mask": {
       "file": "filament/light_off_mask_f013.a8.z",
-      "x": 42,
-      "y": 93,
-      "w": 161,
-      "h": 37,
-      "bytes": 382
+      "x": 29,
+      "y": 88,
+      "w": 175,
+      "h": 45,
+      "bytes": 731
+     }
+    }
+   },
+   "display": {
+    "facing": 0.776,
+    "quad": [
+     [
+      258.73,
+      67.64
+     ],
+     [
+      305.19,
+      57.98
+     ],
+     [
+      310.54,
+      93.59
+     ],
+     [
+      264.28,
+      103.88
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f013.a8.z",
+      "x": 249,
+      "y": 53,
+      "w": 71,
+      "h": 62,
+      "bytes": 803
+     },
+     "uv": {
+      "file": "display/uv_f013.uv.z",
+      "x": 249,
+      "y": 53,
+      "w": 71,
+      "h": 62,
+      "bytes": 6417
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f013.a8.z",
+      "x": 249,
+      "y": 53,
+      "w": 71,
+      "h": 62,
+      "bytes": 803
+     },
+     "uv": {
+      "file": "display/uv_f013.uv.z",
+      "x": 249,
+      "y": 53,
+      "w": 71,
+      "h": 62,
+      "bytes": 6417
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 191,
+      "light_off": 191
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 77332,
-    "light_off": 61979
+    "light_on": 80065,
+    "light_off": 61379
    }
   },
   {
@@ -723,41 +1661,108 @@
       "file": "filament/light_on_patch_f014.argb.z",
       "x": 39,
       "y": 96,
-      "w": 169,
-      "h": 37,
-      "bytes": 1654
+      "w": 172,
+      "h": 35,
+      "bytes": 1823
      },
      "mask": {
       "file": "filament/light_on_mask_f014.a8.z",
-      "x": 39,
-      "y": 96,
-      "w": 170,
-      "h": 34,
-      "bytes": 370
+      "x": 29,
+      "y": 91,
+      "w": 181,
+      "h": 42,
+      "bytes": 730
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f014.argb.z",
-      "x": 39,
-      "y": 96,
-      "w": 169,
+      "x": 29,
+      "y": 95,
+      "w": 180,
       "h": 36,
-      "bytes": 1549
+      "bytes": 1534
      },
      "mask": {
       "file": "filament/light_off_mask_f014.a8.z",
-      "x": 39,
-      "y": 96,
-      "w": 170,
-      "h": 34,
-      "bytes": 367
+      "x": 29,
+      "y": 89,
+      "w": 181,
+      "h": 44,
+      "bytes": 676
+     }
+    }
+   },
+   "display": {
+    "facing": 0.7194,
+    "quad": [
+     [
+      263.57,
+      65.48
+     ],
+     [
+      306.15,
+      54.85
+     ],
+     [
+      312.06,
+      90.11
+     ],
+     [
+      269.69,
+      101.42
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f014.a8.z",
+      "x": 260,
+      "y": 49,
+      "w": 58,
+      "h": 64,
+      "bytes": 772
+     },
+     "uv": {
+      "file": "display/uv_f014.uv.z",
+      "x": 260,
+      "y": 49,
+      "w": 58,
+      "h": 64,
+      "bytes": 5200
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f014.a8.z",
+      "x": 260,
+      "y": 49,
+      "w": 58,
+      "h": 64,
+      "bytes": 768
+     },
+     "uv": {
+      "file": "display/uv_f014.uv.z",
+      "x": 260,
+      "y": 49,
+      "w": 58,
+      "h": 64,
+      "bytes": 5200
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 183,
+      "light_off": 183
+     },
+     "glare_frac": {
+      "light_on": 0.0083,
+      "light_off": 0.0083
      }
     }
    },
    "bytes": {
-    "light_on": 75591,
-    "light_off": 61174
+    "light_on": 78114,
+    "light_off": 60129
    }
   },
   {
@@ -769,43 +1774,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f015.argb.z",
-      "x": 38,
-      "y": 99,
-      "w": 177,
-      "h": 33,
-      "bytes": 1533
+      "x": 29,
+      "y": 96,
+      "w": 188,
+      "h": 35,
+      "bytes": 1834
      },
      "mask": {
       "file": "filament/light_on_mask_f015.a8.z",
-      "x": 37,
-      "y": 99,
-      "w": 178,
-      "h": 31,
-      "bytes": 335
+      "x": 28,
+      "y": 95,
+      "w": 188,
+      "h": 38,
+      "bytes": 680
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f015.argb.z",
-      "x": 38,
-      "y": 99,
-      "w": 177,
-      "h": 34,
-      "bytes": 1467
+      "x": 29,
+      "y": 96,
+      "w": 186,
+      "h": 35,
+      "bytes": 1496
      },
      "mask": {
       "file": "filament/light_off_mask_f015.a8.z",
-      "x": 37,
-      "y": 99,
-      "w": 178,
-      "h": 31,
-      "bytes": 345
+      "x": 27,
+      "y": 95,
+      "w": 189,
+      "h": 37,
+      "bytes": 633
+     }
+    }
+   },
+   "display": {
+    "facing": 0.6579,
+    "quad": [
+     [
+      267.63,
+      63.22
+     ],
+     [
+      306.05,
+      51.72
+     ],
+     [
+      312.46,
+      86.62
+     ],
+     [
+      274.27,
+      98.86
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f015.a8.z",
+      "x": 258,
+      "y": 49,
+      "w": 59,
+      "h": 61,
+      "bytes": 787
+     },
+     "uv": {
+      "file": "display/uv_f015.uv.z",
+      "x": 258,
+      "y": 49,
+      "w": 59,
+      "h": 61,
+      "bytes": 5275
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f015.a8.z",
+      "x": 258,
+      "y": 49,
+      "w": 59,
+      "h": 61,
+      "bytes": 800
+     },
+     "uv": {
+      "file": "display/uv_f015.uv.z",
+      "x": 258,
+      "y": 49,
+      "w": 59,
+      "h": 61,
+      "bytes": 5275
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 174,
+      "light_off": 174
+     },
+     "glare_frac": {
+      "light_on": 0.0203,
+      "light_off": 0.021
      }
     }
    },
    "bytes": {
-    "light_on": 73216,
-    "light_off": 59862
+    "light_on": 76577,
+    "light_off": 59480
    }
   },
   {
@@ -817,43 +1889,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f016.argb.z",
-      "x": 113,
-      "y": 119,
-      "w": 106,
-      "h": 14,
-      "bytes": 1282
+      "x": 37,
+      "y": 102,
+      "w": 185,
+      "h": 30,
+      "bytes": 1780
      },
      "mask": {
       "file": "filament/light_on_mask_f016.a8.z",
-      "x": 112,
-      "y": 119,
-      "w": 108,
-      "h": 12,
-      "bytes": 295
+      "x": 28,
+      "y": 98,
+      "w": 194,
+      "h": 34,
+      "bytes": 658
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f016.argb.z",
-      "x": 113,
-      "y": 119,
-      "w": 103,
-      "h": 14,
-      "bytes": 1196
+      "x": 37,
+      "y": 102,
+      "w": 183,
+      "h": 30,
+      "bytes": 1356
      },
      "mask": {
       "file": "filament/light_off_mask_f016.a8.z",
-      "x": 112,
-      "y": 119,
-      "w": 108,
-      "h": 12,
-      "bytes": 297
+      "x": 28,
+      "y": 98,
+      "w": 193,
+      "h": 34,
+      "bytes": 586
+     }
+    }
+   },
+   "display": {
+    "facing": 0.5922,
+    "quad": [
+     [
+      270.87,
+      60.89
+     ],
+     [
+      304.91,
+      48.62
+     ],
+     [
+      311.76,
+      83.16
+     ],
+     [
+      277.97,
+      96.2
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f016.a8.z",
+      "x": 268,
+      "y": 45,
+      "w": 48,
+      "h": 62,
+      "bytes": 758
+     },
+     "uv": {
+      "file": "display/uv_f016.uv.z",
+      "x": 268,
+      "y": 45,
+      "w": 48,
+      "h": 62,
+      "bytes": 4249
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f016.a8.z",
+      "x": 268,
+      "y": 45,
+      "w": 48,
+      "h": 62,
+      "bytes": 732
+     },
+     "uv": {
+      "file": "display/uv_f016.uv.z",
+      "x": 268,
+      "y": 45,
+      "w": 48,
+      "h": 62,
+      "bytes": 4249
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 183,
+      "light_off": 183
+     },
+     "glare_frac": {
+      "light_on": 0.0173,
+      "light_off": 0.0173
      }
     }
    },
    "bytes": {
-    "light_on": 71561,
-    "light_off": 59653
+    "light_on": 72588,
+    "light_off": 57179
    }
   },
   {
@@ -865,43 +2004,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f017.argb.z",
-      "x": 122,
-      "y": 118,
-      "w": 100,
-      "h": 14,
-      "bytes": 1170
+      "x": 119,
+      "y": 117,
+      "w": 105,
+      "h": 15,
+      "bytes": 1610
      },
      "mask": {
       "file": "filament/light_on_mask_f017.a8.z",
-      "x": 120,
-      "y": 118,
-      "w": 103,
-      "h": 13,
-      "bytes": 277
+      "x": 29,
+      "y": 100,
+      "w": 202,
+      "h": 33,
+      "bytes": 575
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f017.argb.z",
-      "x": 122,
+      "x": 120,
       "y": 118,
-      "w": 99,
+      "w": 104,
       "h": 14,
-      "bytes": 1094
+      "bytes": 1261
      },
      "mask": {
       "file": "filament/light_off_mask_f017.a8.z",
-      "x": 120,
-      "y": 118,
-      "w": 103,
-      "h": 13,
-      "bytes": 273
+      "x": 29,
+      "y": 100,
+      "w": 202,
+      "h": 33,
+      "bytes": 537
+     }
+    }
+   },
+   "display": {
+    "facing": 0.5228,
+    "quad": [
+     [
+      273.3,
+      58.5
+     ],
+     [
+      302.75,
+      45.58
+     ],
+     [
+      309.98,
+      79.75
+     ],
+     [
+      280.8,
+      93.48
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f017.a8.z",
+      "x": 270,
+      "y": 43,
+      "w": 48,
+      "h": 59,
+      "bytes": 711
+     },
+     "uv": {
+      "file": "display/uv_f017.uv.z",
+      "x": 270,
+      "y": 43,
+      "w": 48,
+      "h": 59,
+      "bytes": 4160
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f017.a8.z",
+      "x": 270,
+      "y": 43,
+      "w": 48,
+      "h": 59,
+      "bytes": 692
+     },
+     "uv": {
+      "file": "display/uv_f017.uv.z",
+      "x": 270,
+      "y": 43,
+      "w": 48,
+      "h": 59,
+      "bytes": 4160
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 193,
+      "light_off": 193
+     },
+     "glare_frac": {
+      "light_on": 0.0036,
+      "light_off": 0.0036
      }
     }
    },
    "bytes": {
-    "light_on": 68104,
-    "light_off": 58015
+    "light_on": 69326,
+    "light_off": 55952
    }
   },
   {
@@ -913,43 +2119,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f018.argb.z",
-      "x": 130,
-      "y": 116,
-      "w": 94,
-      "h": 17,
-      "bytes": 1133
+      "x": 129,
+      "y": 103,
+      "w": 97,
+      "h": 29,
+      "bytes": 1476
      },
      "mask": {
       "file": "filament/light_on_mask_f018.a8.z",
       "x": 31,
-      "y": 106,
-      "w": 195,
-      "h": 25,
-      "bytes": 294
+      "y": 104,
+      "w": 204,
+      "h": 28,
+      "bytes": 562
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f018.argb.z",
-      "x": 132,
-      "y": 117,
-      "w": 92,
-      "h": 16,
-      "bytes": 1049
+      "x": 128,
+      "y": 103,
+      "w": 98,
+      "h": 29,
+      "bytes": 1187
      },
      "mask": {
       "file": "filament/light_off_mask_f018.a8.z",
       "x": 31,
-      "y": 106,
-      "w": 195,
-      "h": 25,
-      "bytes": 292
+      "y": 95,
+      "w": 204,
+      "h": 36,
+      "bytes": 568
+     }
+    }
+   },
+   "display": {
+    "facing": 0.4504,
+    "quad": [
+     [
+      274.89,
+      56.08
+     ],
+     [
+      299.6,
+      42.62
+     ],
+     [
+      307.15,
+      76.41
+     ],
+     [
+      282.72,
+      90.71
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f018.a8.z",
+      "x": 272,
+      "y": 40,
+      "w": 41,
+      "h": 62,
+      "bytes": 665
+     },
+     "uv": {
+      "file": "display/uv_f018.uv.z",
+      "x": 272,
+      "y": 40,
+      "w": 41,
+      "h": 62,
+      "bytes": 3914
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f018.a8.z",
+      "x": 272,
+      "y": 40,
+      "w": 41,
+      "h": 62,
+      "bytes": 653
+     },
+     "uv": {
+      "file": "display/uv_f018.uv.z",
+      "x": 272,
+      "y": 40,
+      "w": 41,
+      "h": 62,
+      "bytes": 3914
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 200,
+      "light_off": 200
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 67293,
-    "light_off": 59387
+    "light_on": 67537,
+    "light_off": 56164
    }
   },
   {
@@ -961,43 +2234,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f019.argb.z",
-      "x": 141,
-      "y": 115,
-      "w": 86,
-      "h": 19,
-      "bytes": 1152
+      "x": 137,
+      "y": 101,
+      "w": 91,
+      "h": 31,
+      "bytes": 1505
      },
      "mask": {
       "file": "filament/light_on_mask_f019.a8.z",
-      "x": 139,
+      "x": 35,
       "y": 102,
-      "w": 88,
-      "h": 29,
-      "bytes": 287
+      "w": 193,
+      "h": 30,
+      "bytes": 562
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f019.argb.z",
-      "x": 141,
-      "y": 115,
-      "w": 88,
-      "h": 20,
-      "bytes": 1101
+      "x": 137,
+      "y": 101,
+      "w": 91,
+      "h": 36,
+      "bytes": 1233
      },
      "mask": {
       "file": "filament/light_off_mask_f019.a8.z",
-      "x": 139,
-      "y": 102,
-      "w": 88,
-      "h": 29,
-      "bytes": 282
+      "x": 35,
+      "y": 80,
+      "w": 204,
+      "h": 52,
+      "bytes": 668
+     }
+    }
+   },
+   "display": {
+    "facing": 0.3754,
+    "quad": [
+     [
+      275.65,
+      53.64
+     ],
+     [
+      295.51,
+      39.75
+     ],
+     [
+      303.33,
+      73.18
+     ],
+     [
+      283.75,
+      87.92
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f019.a8.z",
+      "x": 269,
+      "y": 38,
+      "w": 42,
+      "h": 61,
+      "bytes": 578
+     },
+     "uv": {
+      "file": "display/uv_f019.uv.z",
+      "x": 269,
+      "y": 38,
+      "w": 42,
+      "h": 61,
+      "bytes": 3617
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f019.a8.z",
+      "x": 269,
+      "y": 38,
+      "w": 42,
+      "h": 61,
+      "bytes": 588
+     },
+     "uv": {
+      "file": "display/uv_f019.uv.z",
+      "x": 269,
+      "y": 38,
+      "w": 42,
+      "h": 61,
+      "bytes": 3617
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 203,
+      "light_off": 203
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 66699,
-    "light_off": 60144
+    "light_on": 64734,
+    "light_off": 55238
    }
   },
   {
@@ -1009,43 +2349,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f020.argb.z",
-      "x": 150,
-      "y": 114,
-      "w": 79,
+      "x": 147,
+      "y": 113,
+      "w": 84,
       "h": 19,
-      "bytes": 1047
+      "bytes": 1316
      },
      "mask": {
       "file": "filament/light_on_mask_f020.a8.z",
-      "x": 148,
+      "x": 39,
       "y": 102,
-      "w": 81,
+      "w": 197,
       "h": 30,
-      "bytes": 284
+      "bytes": 556
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f020.argb.z",
-      "x": 150,
-      "y": 114,
-      "w": 79,
-      "h": 19,
-      "bytes": 993
+      "x": 146,
+      "y": 100,
+      "w": 85,
+      "h": 37,
+      "bytes": 1157
      },
      "mask": {
       "file": "filament/light_off_mask_f020.a8.z",
-      "x": 148,
-      "y": 102,
-      "w": 81,
-      "h": 30,
-      "bytes": 286
+      "x": 39,
+      "y": 89,
+      "w": 197,
+      "h": 43,
+      "bytes": 612
+     }
+    }
+   },
+   "display": {
+    "facing": 0.2985,
+    "quad": [
+     [
+      275.59,
+      51.21
+     ],
+     [
+      290.52,
+      37.0
+     ],
+     [
+      298.54,
+      70.06
+     ],
+     [
+      283.88,
+      85.13
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f020.a8.z",
+      "x": 271,
+      "y": 36,
+      "w": 31,
+      "h": 60,
+      "bytes": 476
+     },
+     "uv": {
+      "file": "display/uv_f020.uv.z",
+      "x": 271,
+      "y": 36,
+      "w": 31,
+      "h": 60,
+      "bytes": 2225
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f020.a8.z",
+      "x": 271,
+      "y": 36,
+      "w": 31,
+      "h": 60,
+      "bytes": 498
+     },
+     "uv": {
+      "file": "display/uv_f020.uv.z",
+      "x": 271,
+      "y": 36,
+      "w": 31,
+      "h": 60,
+      "bytes": 2225
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 205,
+      "light_off": 205
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 61290,
-    "light_off": 56797
+    "light_on": 59839,
+    "light_off": 52262
    }
   },
   {
@@ -1057,43 +2464,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f021.argb.z",
-      "x": 159,
-      "y": 112,
-      "w": 72,
-      "h": 21,
-      "bytes": 999
+      "x": 126,
+      "y": 99,
+      "w": 106,
+      "h": 34,
+      "bytes": 1266
      },
      "mask": {
       "file": "filament/light_on_mask_f021.a8.z",
-      "x": 157,
-      "y": 112,
-      "w": 75,
-      "h": 20,
-      "bytes": 251
+      "x": 46,
+      "y": 100,
+      "w": 185,
+      "h": 32,
+      "bytes": 547
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f021.argb.z",
-      "x": 161,
-      "y": 112,
-      "w": 70,
-      "h": 23,
-      "bytes": 993
+      "x": 126,
+      "y": 98,
+      "w": 107,
+      "h": 37,
+      "bytes": 1112
      },
      "mask": {
       "file": "filament/light_off_mask_f021.a8.z",
-      "x": 157,
-      "y": 112,
-      "w": 75,
-      "h": 20,
-      "bytes": 247
+      "x": 46,
+      "y": 100,
+      "w": 186,
+      "h": 32,
+      "bytes": 558
+     }
+    }
+   },
+   "display": {
+    "facing": 0.2203,
+    "quad": [
+     [
+      274.71,
+      48.8
+     ],
+     [
+      284.69,
+      34.38
+     ],
+     [
+      292.84,
+      67.08
+     ],
+     [
+      283.14,
+      82.36
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f021.a8.z",
+      "x": 267,
+      "y": 33,
+      "w": 29,
+      "h": 60,
+      "bytes": 422
+     },
+     "uv": {
+      "file": "display/uv_f021.uv.z",
+      "x": 267,
+      "y": 33,
+      "w": 29,
+      "h": 60,
+      "bytes": 2035
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f021.a8.z",
+      "x": 267,
+      "y": 33,
+      "w": 29,
+      "h": 60,
+      "bytes": 432
+     },
+     "uv": {
+      "file": "display/uv_f021.uv.z",
+      "x": 267,
+      "y": 33,
+      "w": 29,
+      "h": 60,
+      "bytes": 2035
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 205,
+      "light_off": 205
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 55804,
-    "light_off": 53288
+    "light_on": 53487,
+    "light_off": 49012
    }
   },
   {
@@ -1105,43 +2579,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f022.argb.z",
-      "x": 167,
-      "y": 111,
-      "w": 66,
-      "h": 22,
-      "bytes": 998
+      "x": 131,
+      "y": 99,
+      "w": 103,
+      "h": 33,
+      "bytes": 1340
      },
      "mask": {
       "file": "filament/light_on_mask_f022.a8.z",
-      "x": 163,
-      "y": 100,
-      "w": 70,
-      "h": 32,
-      "bytes": 269
+      "x": 126,
+      "y": 98,
+      "w": 107,
+      "h": 34,
+      "bytes": 525
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f022.argb.z",
-      "x": 139,
-      "y": 99,
-      "w": 96,
-      "h": 34,
-      "bytes": 1014
+      "x": 92,
+      "y": 97,
+      "w": 144,
+      "h": 36,
+      "bytes": 1296
      },
      "mask": {
       "file": "filament/light_off_mask_f022.a8.z",
-      "x": 163,
-      "y": 100,
-      "w": 70,
-      "h": 32,
-      "bytes": 269
+      "x": 125,
+      "y": 98,
+      "w": 108,
+      "h": 34,
+      "bytes": 531
+     }
+    }
+   },
+   "display": {
+    "facing": 0.1413,
+    "quad": [
+     [
+      273.03,
+      46.42
+     ],
+     [
+      278.05,
+      31.91
+     ],
+     [
+      286.29,
+      64.27
+     ],
+     [
+      281.53,
+      79.64
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f022.a8.z",
+      "x": 270,
+      "y": 28,
+      "w": 20,
+      "h": 63,
+      "bytes": 414
+     },
+     "uv": {
+      "file": "display/uv_f022.uv.z",
+      "x": 270,
+      "y": 28,
+      "w": 20,
+      "h": 63,
+      "bytes": 1671
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f022.a8.z",
+      "x": 270,
+      "y": 28,
+      "w": 20,
+      "h": 63,
+      "bytes": 415
+     },
+     "uv": {
+      "file": "display/uv_f022.uv.z",
+      "x": 270,
+      "y": 28,
+      "w": 20,
+      "h": 63,
+      "bytes": 1671
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 208,
+      "light_off": 208
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 49138,
-    "light_off": 47720
+    "light_on": 47300,
+    "light_off": 44072
    }
   },
   {
@@ -1153,43 +2694,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f023.argb.z",
-      "x": 176,
-      "y": 101,
-      "w": 59,
-      "h": 31,
-      "bytes": 957
+      "x": 97,
+      "y": 99,
+      "w": 138,
+      "h": 32,
+      "bytes": 1291
      },
      "mask": {
       "file": "filament/light_on_mask_f023.a8.z",
-      "x": 172,
-      "y": 109,
-      "w": 63,
-      "h": 22,
-      "bytes": 218
+      "x": 97,
+      "y": 99,
+      "w": 138,
+      "h": 32,
+      "bytes": 562
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f023.argb.z",
-      "x": 175,
-      "y": 101,
-      "w": 64,
-      "h": 31,
-      "bytes": 942
+      "x": 77,
+      "y": 99,
+      "w": 160,
+      "h": 32,
+      "bytes": 1139
      },
      "mask": {
       "file": "filament/light_off_mask_f023.a8.z",
-      "x": 172,
-      "y": 110,
-      "w": 63,
-      "h": 21,
-      "bytes": 224
+      "x": 73,
+      "y": 99,
+      "w": 162,
+      "h": 32,
+      "bytes": 643
+     }
+    }
+   },
+   "display": {
+    "facing": 0.0622,
+    "quad": [
+     [
+      270.58,
+      44.11
+     ],
+     [
+      270.67,
+      29.61
+     ],
+     [
+      278.94,
+      61.62
+     ],
+     [
+      279.09,
+      76.97
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f023.a8.z",
+      "x": 267,
+      "y": 24,
+      "w": 16,
+      "h": 59,
+      "bytes": 384
+     },
+     "uv": {
+      "file": "display/uv_f023.uv.z",
+      "x": 267,
+      "y": 24,
+      "w": 16,
+      "h": 59,
+      "bytes": 652
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f023.a8.z",
+      "x": 267,
+      "y": 24,
+      "w": 16,
+      "h": 59,
+      "bytes": 386
+     },
+     "uv": {
+      "file": "display/uv_f023.uv.z",
+      "x": 267,
+      "y": 24,
+      "w": 16,
+      "h": 59,
+      "bytes": 652
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 210,
+      "light_off": 210
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 41095,
-    "light_off": 39663
+    "light_on": 39513,
+    "light_off": 36655
    }
   },
   {
@@ -1201,43 +2809,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f024.argb.z",
-      "x": 42,
-      "y": 94,
+      "x": 43,
+      "y": 95,
       "w": 194,
-      "h": 54,
-      "bytes": 1619
+      "h": 46,
+      "bytes": 1917
      },
      "mask": {
       "file": "filament/light_on_mask_f024.a8.z",
       "x": 42,
       "y": 94,
-      "w": 194,
-      "h": 46,
-      "bytes": 421
+      "w": 195,
+      "h": 54,
+      "bytes": 874
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f024.argb.z",
-      "x": 42,
+      "x": 43,
       "y": 94,
-      "w": 195,
-      "h": 54,
-      "bytes": 1618
+      "w": 193,
+      "h": 47,
+      "bytes": 1708
      },
      "mask": {
       "file": "filament/light_off_mask_f024.a8.z",
       "x": 42,
       "y": 94,
-      "w": 194,
-      "h": 46,
-      "bytes": 432
+      "w": 195,
+      "h": 54,
+      "bytes": 891
      }
     }
    },
    "bytes": {
-    "light_on": 41983,
-    "light_off": 40820
+    "light_on": 40343,
+    "light_off": 37515
    }
   },
   {
@@ -1249,43 +2857,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f025.argb.z",
-      "x": 37,
+      "x": 38,
       "y": 95,
       "w": 201,
       "h": 56,
-      "bytes": 2232
+      "bytes": 2433
      },
      "mask": {
       "file": "filament/light_on_mask_f025.a8.z",
       "x": 37,
-      "y": 95,
+      "y": 93,
       "w": 201,
-      "h": 56,
-      "bytes": 723
+      "h": 59,
+      "bytes": 1176
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f025.argb.z",
-      "x": 37,
+      "x": 38,
       "y": 95,
-      "w": 201,
+      "w": 200,
       "h": 56,
-      "bytes": 2219
+      "bytes": 2268
      },
      "mask": {
       "file": "filament/light_off_mask_f025.a8.z",
       "x": 37,
-      "y": 95,
+      "y": 93,
       "w": 201,
-      "h": 56,
-      "bytes": 736
+      "h": 59,
+      "bytes": 1213
      }
     }
    },
    "bytes": {
-    "light_on": 50984,
-    "light_off": 49802
+    "light_on": 47714,
+    "light_off": 45092
    }
   },
   {
@@ -1297,43 +2905,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f026.argb.z",
-      "x": 32,
-      "y": 98,
+      "x": 33,
+      "y": 97,
       "w": 207,
       "h": 57,
-      "bytes": 2386
+      "bytes": 2707
      },
      "mask": {
       "file": "filament/light_on_mask_f026.a8.z",
-      "x": 33,
-      "y": 97,
-      "w": 206,
-      "h": 58,
-      "bytes": 921
+      "x": 32,
+      "y": 94,
+      "w": 207,
+      "h": 61,
+      "bytes": 1505
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f026.argb.z",
-      "x": 32,
-      "y": 98,
-      "w": 207,
-      "h": 57,
-      "bytes": 2448
-     },
-     "mask": {
-      "file": "filament/light_off_mask_f026.a8.z",
       "x": 33,
       "y": 97,
       "w": 206,
-      "h": 58,
-      "bytes": 919
+      "h": 57,
+      "bytes": 2578
+     },
+     "mask": {
+      "file": "filament/light_off_mask_f026.a8.z",
+      "x": 32,
+      "y": 94,
+      "w": 207,
+      "h": 61,
+      "bytes": 1553
      }
     }
    },
    "bytes": {
-    "light_on": 55879,
-    "light_off": 54661
+    "light_on": 52474,
+    "light_off": 50115
    }
   },
   {
@@ -1347,41 +2955,41 @@
       "file": "filament/light_on_patch_f027.argb.z",
       "x": 28,
       "y": 99,
-      "w": 213,
+      "w": 243,
       "h": 60,
-      "bytes": 2624
+      "bytes": 3330
      },
      "mask": {
       "file": "filament/light_on_mask_f027.a8.z",
       "x": 27,
       "y": 86,
       "w": 213,
-      "h": 66,
-      "bytes": 977
+      "h": 73,
+      "bytes": 1691
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f027.argb.z",
-      "x": 27,
+      "x": 28,
       "y": 99,
-      "w": 213,
+      "w": 212,
       "h": 60,
-      "bytes": 2709
+      "bytes": 3111
      },
      "mask": {
       "file": "filament/light_off_mask_f027.a8.z",
       "x": 27,
       "y": 86,
       "w": 213,
-      "h": 66,
-      "bytes": 1024
+      "h": 73,
+      "bytes": 1744
      }
     }
    },
    "bytes": {
-    "light_on": 61018,
-    "light_off": 59514
+    "light_on": 57070,
+    "light_off": 54698
    }
   },
   {
@@ -1393,43 +3001,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f028.argb.z",
-      "x": 24,
-      "y": 103,
-      "w": 217,
-      "h": 64,
-      "bytes": 3130
+      "x": 25,
+      "y": 102,
+      "w": 216,
+      "h": 63,
+      "bytes": 3346
      },
      "mask": {
       "file": "filament/light_on_mask_f028.a8.z",
       "x": 25,
-      "y": 100,
-      "w": 216,
-      "h": 61,
-      "bytes": 1046
+      "y": 93,
+      "w": 238,
+      "h": 69,
+      "bytes": 1819
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f028.argb.z",
-      "x": 24,
-      "y": 103,
-      "w": 217,
-      "h": 64,
-      "bytes": 3056
+      "x": 25,
+      "y": 102,
+      "w": 216,
+      "h": 63,
+      "bytes": 3104
      },
      "mask": {
       "file": "filament/light_off_mask_f028.a8.z",
       "x": 25,
-      "y": 102,
-      "w": 216,
-      "h": 59,
-      "bytes": 1062
+      "y": 93,
+      "w": 239,
+      "h": 69,
+      "bytes": 1888
      }
     }
    },
    "bytes": {
-    "light_on": 64412,
-    "light_off": 63195
+    "light_on": 60127,
+    "light_off": 57517
    }
   },
   {
@@ -1443,17 +3051,17 @@
       "file": "filament/light_on_patch_f029.argb.z",
       "x": 22,
       "y": 100,
-      "w": 221,
-      "h": 70,
-      "bytes": 3752
+      "w": 220,
+      "h": 68,
+      "bytes": 3980
      },
      "mask": {
       "file": "filament/light_on_mask_f029.a8.z",
-      "x": 23,
-      "y": 95,
-      "w": 242,
-      "h": 69,
-      "bytes": 1087
+      "x": 21,
+      "y": 91,
+      "w": 240,
+      "h": 75,
+      "bytes": 1953
      }
     },
     "light_off": {
@@ -1461,23 +3069,23 @@
       "file": "filament/light_off_patch_f029.argb.z",
       "x": 22,
       "y": 100,
-      "w": 220,
-      "h": 71,
-      "bytes": 3781
+      "w": 221,
+      "h": 69,
+      "bytes": 3906
      },
      "mask": {
       "file": "filament/light_off_mask_f029.a8.z",
-      "x": 23,
-      "y": 100,
-      "w": 218,
-      "h": 64,
-      "bytes": 1139
+      "x": 21,
+      "y": 91,
+      "w": 240,
+      "h": 75,
+      "bytes": 2070
      }
     }
    },
    "bytes": {
-    "light_on": 65700,
-    "light_off": 64212
+    "light_on": 61885,
+    "light_off": 59267
    }
   },
   {
@@ -1489,43 +3097,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f030.argb.z",
-      "x": 20,
-      "y": 98,
-      "w": 223,
-      "h": 77,
-      "bytes": 3629
+      "x": 21,
+      "y": 97,
+      "w": 222,
+      "h": 75,
+      "bytes": 3509
      },
      "mask": {
       "file": "filament/light_on_mask_f030.a8.z",
-      "x": 22,
+      "x": 17,
       "y": 98,
-      "w": 220,
-      "h": 70,
-      "bytes": 1095
+      "w": 264,
+      "h": 72,
+      "bytes": 2082
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f030.argb.z",
-      "x": 20,
-      "y": 98,
-      "w": 222,
-      "h": 78,
-      "bytes": 3583
+      "x": 21,
+      "y": 97,
+      "w": 221,
+      "h": 75,
+      "bytes": 3487
      },
      "mask": {
       "file": "filament/light_off_mask_f030.a8.z",
-      "x": 22,
-      "y": 98,
-      "w": 220,
-      "h": 70,
-      "bytes": 1132
+      "x": 18,
+      "y": 92,
+      "w": 267,
+      "h": 78,
+      "bytes": 2192
      }
     }
    },
    "bytes": {
-    "light_on": 65920,
-    "light_off": 64566
+    "light_on": 61769,
+    "light_off": 59127
    }
   },
   {
@@ -1541,15 +3149,15 @@
       "y": 96,
       "w": 222,
       "h": 77,
-      "bytes": 3051
+      "bytes": 3313
      },
      "mask": {
       "file": "filament/light_on_mask_f031.a8.z",
-      "x": 22,
-      "y": 97,
-      "w": 220,
-      "h": 75,
-      "bytes": 1106
+      "x": 20,
+      "y": 96,
+      "w": 223,
+      "h": 77,
+      "bytes": 2000
      }
     },
     "light_off": {
@@ -1557,23 +3165,23 @@
       "file": "filament/light_off_patch_f031.argb.z",
       "x": 21,
       "y": 96,
-      "w": 223,
+      "w": 228,
       "h": 77,
-      "bytes": 2977
+      "bytes": 3256
      },
      "mask": {
       "file": "filament/light_off_mask_f031.a8.z",
       "x": 22,
-      "y": 97,
-      "w": 220,
-      "h": 74,
-      "bytes": 1141
+      "y": 87,
+      "w": 226,
+      "h": 86,
+      "bytes": 2060
      }
     }
    },
    "bytes": {
-    "light_on": 66530,
-    "light_off": 64729
+    "light_on": 62962,
+    "light_off": 59908
    }
   },
   {
@@ -1585,43 +3193,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f032.argb.z",
-      "x": 22,
-      "y": 95,
-      "w": 222,
-      "h": 82,
-      "bytes": 3086
+      "x": 23,
+      "y": 93,
+      "w": 221,
+      "h": 83,
+      "bytes": 3378
      },
      "mask": {
       "file": "filament/light_on_mask_f032.a8.z",
-      "x": 23,
+      "x": 22,
       "y": 95,
-      "w": 220,
-      "h": 76,
-      "bytes": 1098
+      "w": 263,
+      "h": 82,
+      "bytes": 2111
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f032.argb.z",
-      "x": 22,
-      "y": 95,
-      "w": 222,
-      "h": 82,
-      "bytes": 3100
+      "x": 23,
+      "y": 94,
+      "w": 220,
+      "h": 83,
+      "bytes": 3230
      },
      "mask": {
       "file": "filament/light_off_mask_f032.a8.z",
-      "x": 23,
+      "x": 22,
       "y": 95,
-      "w": 220,
-      "h": 80,
-      "bytes": 1128
+      "w": 221,
+      "h": 82,
+      "bytes": 2014
      }
     }
    },
    "bytes": {
-    "light_on": 66944,
-    "light_off": 65107
+    "light_on": 63910,
+    "light_off": 60904
    }
   },
   {
@@ -1633,43 +3241,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f033.argb.z",
-      "x": 24,
-      "y": 82,
+      "x": 25,
+      "y": 91,
       "w": 221,
-      "h": 98,
-      "bytes": 3234
+      "h": 89,
+      "bytes": 3477
      },
      "mask": {
       "file": "filament/light_on_mask_f033.a8.z",
       "x": 25,
-      "y": 94,
-      "w": 219,
-      "h": 81,
-      "bytes": 1023
+      "y": 85,
+      "w": 233,
+      "h": 96,
+      "bytes": 2101
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f033.argb.z",
-      "x": 24,
-      "y": 82,
-      "w": 221,
-      "h": 98,
-      "bytes": 3138
+      "x": 25,
+      "y": 93,
+      "w": 220,
+      "h": 86,
+      "bytes": 3154
      },
      "mask": {
       "file": "filament/light_off_mask_f033.a8.z",
       "x": 25,
-      "y": 94,
-      "w": 219,
-      "h": 81,
-      "bytes": 1045
+      "y": 86,
+      "w": 234,
+      "h": 95,
+      "bytes": 2211
      }
     }
    },
    "bytes": {
-    "light_on": 66457,
-    "light_off": 64585
+    "light_on": 63668,
+    "light_off": 60490
    }
   },
   {
@@ -1681,43 +3289,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f034.argb.z",
-      "x": 27,
+      "x": 28,
       "y": 92,
-      "w": 219,
-      "h": 91,
-      "bytes": 3426
+      "w": 218,
+      "h": 87,
+      "bytes": 3586
      },
      "mask": {
       "file": "filament/light_on_mask_f034.a8.z",
-      "x": 29,
-      "y": 92,
-      "w": 216,
-      "h": 91,
-      "bytes": 1092
+      "x": 28,
+      "y": 81,
+      "w": 263,
+      "h": 104,
+      "bytes": 2265
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f034.argb.z",
       "x": 28,
-      "y": 92,
+      "y": 93,
       "w": 218,
-      "h": 91,
-      "bytes": 3373
+      "h": 86,
+      "bytes": 3398
      },
      "mask": {
       "file": "filament/light_off_mask_f034.a8.z",
-      "x": 29,
-      "y": 92,
-      "w": 216,
-      "h": 91,
-      "bytes": 1130
+      "x": 28,
+      "y": 81,
+      "w": 219,
+      "h": 104,
+      "bytes": 2214
      }
     }
    },
    "bytes": {
-    "light_on": 66385,
-    "light_off": 64647
+    "light_on": 63124,
+    "light_off": 60289
    }
   },
   {
@@ -1729,43 +3337,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f035.argb.z",
-      "x": 32,
+      "x": 33,
       "y": 91,
-      "w": 215,
-      "h": 96,
-      "bytes": 3999
+      "w": 214,
+      "h": 92,
+      "bytes": 4052
      },
      "mask": {
       "file": "filament/light_on_mask_f035.a8.z",
       "x": 33,
       "y": 91,
-      "w": 213,
-      "h": 95,
-      "bytes": 1186
+      "w": 254,
+      "h": 97,
+      "bytes": 2247
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f035.argb.z",
-      "x": 32,
+      "x": 33,
       "y": 91,
-      "w": 215,
-      "h": 95,
-      "bytes": 3897
+      "w": 213,
+      "h": 94,
+      "bytes": 3360
      },
      "mask": {
       "file": "filament/light_off_mask_f035.a8.z",
       "x": 33,
       "y": 91,
-      "w": 213,
-      "h": 95,
-      "bytes": 1249
+      "w": 215,
+      "h": 97,
+      "bytes": 2319
      }
     }
    },
    "bytes": {
-    "light_on": 67844,
-    "light_off": 65680
+    "light_on": 63854,
+    "light_off": 61114
    }
   },
   {
@@ -1777,43 +3385,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f036.argb.z",
-      "x": 37,
-      "y": 88,
-      "w": 211,
-      "h": 102,
-      "bytes": 3917
+      "x": 38,
+      "y": 80,
+      "w": 216,
+      "h": 109,
+      "bytes": 4165
      },
      "mask": {
       "file": "filament/light_on_mask_f036.a8.z",
-      "x": 38,
-      "y": 90,
-      "w": 209,
-      "h": 100,
-      "bytes": 1236
+      "x": 37,
+      "y": 79,
+      "w": 221,
+      "h": 112,
+      "bytes": 2383
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f036.argb.z",
-      "x": 37,
-      "y": 90,
-      "w": 211,
-      "h": 100,
-      "bytes": 3955
+      "x": 38,
+      "y": 80,
+      "w": 210,
+      "h": 109,
+      "bytes": 3249
      },
      "mask": {
       "file": "filament/light_off_mask_f036.a8.z",
-      "x": 38,
-      "y": 90,
-      "w": 209,
-      "h": 100,
-      "bytes": 1310
+      "x": 37,
+      "y": 79,
+      "w": 217,
+      "h": 112,
+      "bytes": 2495
      }
     }
    },
    "bytes": {
-    "light_on": 69946,
-    "light_off": 68183
+    "light_on": 65262,
+    "light_off": 62671
    }
   },
   {
@@ -1825,43 +3433,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f037.argb.z",
-      "x": 43,
-      "y": 88,
-      "w": 207,
+      "x": 45,
+      "y": 87,
+      "w": 206,
       "h": 105,
-      "bytes": 4031
+      "bytes": 4481
      },
      "mask": {
       "file": "filament/light_on_mask_f037.a8.z",
-      "x": 45,
-      "y": 89,
-      "w": 204,
-      "h": 100,
-      "bytes": 1269
+      "x": 44,
+      "y": 88,
+      "w": 209,
+      "h": 106,
+      "bytes": 2370
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f037.argb.z",
-      "x": 43,
+      "x": 45,
       "y": 88,
-      "w": 207,
-      "h": 105,
-      "bytes": 4080
+      "w": 205,
+      "h": 104,
+      "bytes": 3521
      },
      "mask": {
       "file": "filament/light_off_mask_f037.a8.z",
-      "x": 45,
-      "y": 89,
-      "w": 204,
-      "h": 100,
-      "bytes": 1314
+      "x": 44,
+      "y": 81,
+      "w": 208,
+      "h": 113,
+      "bytes": 2573
      }
     }
    },
    "bytes": {
-    "light_on": 70308,
-    "light_off": 68397
+    "light_on": 66488,
+    "light_off": 63944
    }
   },
   {
@@ -1873,43 +3481,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f038.argb.z",
-      "x": 51,
-      "y": 86,
+      "x": 52,
+      "y": 84,
       "w": 205,
-      "h": 110,
-      "bytes": 4563
+      "h": 111,
+      "bytes": 4867
      },
      "mask": {
       "file": "filament/light_on_mask_f038.a8.z",
-      "x": 52,
-      "y": 85,
-      "w": 229,
-      "h": 108,
-      "bytes": 1491
+      "x": 47,
+      "y": 76,
+      "w": 234,
+      "h": 121,
+      "bytes": 2835
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f038.argb.z",
-      "x": 51,
+      "x": 52,
       "y": 87,
-      "w": 205,
+      "w": 201,
       "h": 109,
-      "bytes": 4221
+      "bytes": 4145
      },
      "mask": {
       "file": "filament/light_off_mask_f038.a8.z",
-      "x": 52,
-      "y": 88,
-      "w": 203,
-      "h": 105,
-      "bytes": 1457
+      "x": 47,
+      "y": 87,
+      "w": 209,
+      "h": 110,
+      "bytes": 2627
      }
     }
    },
    "bytes": {
-    "light_on": 69290,
-    "light_off": 67512
+    "light_on": 66334,
+    "light_off": 63670
    }
   },
   {
@@ -1921,43 +3529,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f039.argb.z",
-      "x": 60,
-      "y": 86,
-      "w": 196,
-      "h": 114,
-      "bytes": 4435
+      "x": 61,
+      "y": 71,
+      "w": 210,
+      "h": 127,
+      "bytes": 4931
      },
      "mask": {
       "file": "filament/light_on_mask_f039.a8.z",
-      "x": 61,
-      "y": 86,
-      "w": 195,
-      "h": 110,
-      "bytes": 1420
+      "x": 59,
+      "y": 77,
+      "w": 201,
+      "h": 123,
+      "bytes": 2883
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f039.argb.z",
-      "x": 60,
+      "x": 61,
       "y": 86,
-      "w": 196,
-      "h": 114,
-      "bytes": 4372
+      "w": 195,
+      "h": 113,
+      "bytes": 4162
      },
      "mask": {
       "file": "filament/light_off_mask_f039.a8.z",
-      "x": 61,
-      "y": 87,
-      "w": 194,
-      "h": 109,
-      "bytes": 1434
+      "x": 59,
+      "y": 75,
+      "w": 217,
+      "h": 125,
+      "bytes": 2935
      }
     }
    },
    "bytes": {
-    "light_on": 66525,
-    "light_off": 64491
+    "light_on": 64250,
+    "light_off": 61562
    }
   },
   {
@@ -1969,43 +3577,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f040.argb.z",
-      "x": 69,
-      "y": 85,
-      "w": 190,
-      "h": 117,
-      "bytes": 4589
+      "x": 70,
+      "y": 82,
+      "w": 189,
+      "h": 118,
+      "bytes": 4616
      },
      "mask": {
       "file": "filament/light_on_mask_f040.a8.z",
-      "x": 70,
-      "y": 86,
-      "w": 188,
-      "h": 112,
-      "bytes": 1418
+      "x": 68,
+      "y": 77,
+      "w": 201,
+      "h": 125,
+      "bytes": 2943
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f040.argb.z",
-      "x": 69,
-      "y": 85,
-      "w": 190,
-      "h": 117,
-      "bytes": 4381
+      "x": 70,
+      "y": 86,
+      "w": 189,
+      "h": 115,
+      "bytes": 4189
      },
      "mask": {
       "file": "filament/light_off_mask_f040.a8.z",
-      "x": 70,
-      "y": 86,
-      "w": 188,
-      "h": 112,
-      "bytes": 1375
+      "x": 68,
+      "y": 81,
+      "w": 202,
+      "h": 121,
+      "bytes": 2828
      }
     }
    },
    "bytes": {
-    "light_on": 62009,
-    "light_off": 60049
+    "light_on": 59809,
+    "light_off": 57222
    }
   },
   {
@@ -2018,42 +3626,42 @@
      "patch": {
       "file": "filament/light_on_patch_f041.argb.z",
       "x": 80,
-      "y": 84,
+      "y": 79,
       "w": 183,
-      "h": 119,
-      "bytes": 4504
+      "h": 123,
+      "bytes": 4690
      },
      "mask": {
       "file": "filament/light_on_mask_f041.a8.z",
-      "x": 80,
-      "y": 85,
-      "w": 185,
-      "h": 116,
-      "bytes": 1436
+      "x": 78,
+      "y": 79,
+      "w": 187,
+      "h": 126,
+      "bytes": 2719
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f041.argb.z",
       "x": 80,
-      "y": 84,
+      "y": 85,
       "w": 183,
-      "h": 120,
-      "bytes": 4503
+      "h": 117,
+      "bytes": 4238
      },
      "mask": {
       "file": "filament/light_off_mask_f041.a8.z",
-      "x": 80,
-      "y": 85,
-      "w": 182,
-      "h": 116,
-      "bytes": 1427
+      "x": 78,
+      "y": 84,
+      "w": 188,
+      "h": 121,
+      "bytes": 2576
      }
     }
    },
    "bytes": {
-    "light_on": 54659,
-    "light_off": 52586
+    "light_on": 52964,
+    "light_off": 50185
    }
   },
   {
@@ -2065,43 +3673,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f042.argb.z",
-      "x": 90,
-      "y": 83,
-      "w": 177,
-      "h": 124,
-      "bytes": 4989
+      "x": 91,
+      "y": 84,
+      "w": 176,
+      "h": 120,
+      "bytes": 5077
      },
      "mask": {
       "file": "filament/light_on_mask_f042.a8.z",
-      "x": 91,
-      "y": 84,
-      "w": 175,
-      "h": 119,
-      "bytes": 1461
+      "x": 87,
+      "y": 74,
+      "w": 191,
+      "h": 133,
+      "bytes": 2909
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f042.argb.z",
-      "x": 90,
-      "y": 83,
-      "w": 177,
-      "h": 124,
-      "bytes": 4766
+      "x": 91,
+      "y": 85,
+      "w": 176,
+      "h": 119,
+      "bytes": 4496
      },
      "mask": {
       "file": "filament/light_off_mask_f042.a8.z",
-      "x": 91,
-      "y": 84,
-      "w": 175,
-      "h": 119,
-      "bytes": 1441
+      "x": 87,
+      "y": 74,
+      "w": 191,
+      "h": 133,
+      "bytes": 2863
      }
     }
    },
    "bytes": {
-    "light_on": 54435,
-    "light_off": 52526
+    "light_on": 52727,
+    "light_off": 49745
    }
   },
   {
@@ -2113,43 +3721,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f043.argb.z",
-      "x": 101,
-      "y": 83,
-      "w": 170,
-      "h": 124,
-      "bytes": 4918
+      "x": 102,
+      "y": 68,
+      "w": 169,
+      "h": 140,
+      "bytes": 5575
      },
      "mask": {
       "file": "filament/light_on_mask_f043.a8.z",
-      "x": 101,
-      "y": 83,
-      "w": 169,
-      "h": 122,
-      "bytes": 1548
+      "x": 98,
+      "y": 75,
+      "w": 182,
+      "h": 134,
+      "bytes": 2991
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f043.argb.z",
       "x": 101,
-      "y": 83,
+      "y": 68,
       "w": 170,
-      "h": 124,
-      "bytes": 4774
+      "h": 140,
+      "bytes": 5116
      },
      "mask": {
       "file": "filament/light_off_mask_f043.a8.z",
-      "x": 101,
-      "y": 83,
-      "w": 169,
-      "h": 122,
-      "bytes": 1540
+      "x": 98,
+      "y": 73,
+      "w": 182,
+      "h": 136,
+      "bytes": 2945
      }
     }
    },
    "bytes": {
-    "light_on": 61432,
-    "light_off": 59603
+    "light_on": 58200,
+    "light_off": 55241
    }
   },
   {
@@ -2161,43 +3769,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f044.argb.z",
-      "x": 111,
-      "y": 82,
-      "w": 164,
-      "h": 126,
-      "bytes": 5099
+      "x": 112,
+      "y": 83,
+      "w": 171,
+      "h": 124,
+      "bytes": 5645
      },
      "mask": {
       "file": "filament/light_on_mask_f044.a8.z",
-      "x": 112,
-      "y": 83,
-      "w": 162,
-      "h": 124,
-      "bytes": 1599
+      "x": 107,
+      "y": 81,
+      "w": 176,
+      "h": 129,
+      "bytes": 3043
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f044.argb.z",
-      "x": 111,
+      "x": 112,
       "y": 83,
-      "w": 164,
-      "h": 125,
-      "bytes": 5018
+      "w": 168,
+      "h": 124,
+      "bytes": 5029
      },
      "mask": {
       "file": "filament/light_off_mask_f044.a8.z",
-      "x": 112,
-      "y": 83,
-      "w": 162,
-      "h": 124,
-      "bytes": 1588
+      "x": 107,
+      "y": 82,
+      "w": 175,
+      "h": 128,
+      "bytes": 2908
      }
     }
    },
    "bytes": {
-    "light_on": 65373,
-    "light_off": 63282
+    "light_on": 61450,
+    "light_off": 58339
    }
   },
   {
@@ -2209,43 +3817,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f045.argb.z",
-      "x": 123,
+      "x": 124,
       "y": 82,
-      "w": 156,
-      "h": 130,
-      "bytes": 5454
+      "w": 155,
+      "h": 129,
+      "bytes": 5784
      },
      "mask": {
       "file": "filament/light_on_mask_f045.a8.z",
-      "x": 123,
-      "y": 83,
-      "w": 155,
-      "h": 125,
-      "bytes": 1696
+      "x": 115,
+      "y": 82,
+      "w": 182,
+      "h": 130,
+      "bytes": 3255
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f045.argb.z",
-      "x": 123,
-      "y": 82,
+      "x": 124,
+      "y": 83,
       "w": 156,
-      "h": 130,
-      "bytes": 5187
+      "h": 128,
+      "bytes": 5272
      },
      "mask": {
       "file": "filament/light_off_mask_f045.a8.z",
-      "x": 123,
-      "y": 83,
-      "w": 155,
-      "h": 125,
-      "bytes": 1673
+      "x": 115,
+      "y": 72,
+      "w": 182,
+      "h": 140,
+      "bytes": 3294
      }
     }
    },
    "bytes": {
-    "light_on": 69003,
-    "light_off": 66912
+    "light_on": 64461,
+    "light_off": 61359
    }
   },
   {
@@ -2257,43 +3865,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f046.argb.z",
-      "x": 135,
-      "y": 81,
-      "w": 146,
-      "h": 129,
-      "bytes": 5579
+      "x": 127,
+      "y": 79,
+      "w": 155,
+      "h": 130,
+      "bytes": 6417
      },
      "mask": {
       "file": "filament/light_on_mask_f046.a8.z",
-      "x": 134,
+      "x": 127,
       "y": 82,
-      "w": 147,
-      "h": 127,
-      "bytes": 1794
+      "w": 175,
+      "h": 131,
+      "bytes": 3412
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f046.argb.z",
-      "x": 135,
-      "y": 82,
-      "w": 146,
-      "h": 128,
-      "bytes": 5361
+      "x": 127,
+      "y": 83,
+      "w": 154,
+      "h": 129,
+      "bytes": 5550
      },
      "mask": {
       "file": "filament/light_off_mask_f046.a8.z",
-      "x": 135,
+      "x": 127,
       "y": 82,
-      "w": 146,
-      "h": 127,
-      "bytes": 1750
+      "w": 175,
+      "h": 131,
+      "bytes": 3306
      }
     }
    },
    "bytes": {
-    "light_on": 70229,
-    "light_off": 67916
+    "light_on": 65888,
+    "light_off": 62635
    }
   },
   {
@@ -2305,43 +3913,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f047.argb.z",
-      "x": 137,
-      "y": 81,
-      "w": 148,
-      "h": 130,
-      "bytes": 6050
+      "x": 133,
+      "y": 78,
+      "w": 152,
+      "h": 132,
+      "bytes": 6253
      },
      "mask": {
       "file": "filament/light_on_mask_f047.a8.z",
-      "x": 135,
-      "y": 82,
-      "w": 149,
-      "h": 127,
-      "bytes": 1963
+      "x": 124,
+      "y": 73,
+      "w": 171,
+      "h": 141,
+      "bytes": 3889
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f047.argb.z",
-      "x": 137,
-      "y": 81,
-      "w": 147,
-      "h": 130,
-      "bytes": 5836
-     },
-     "mask": {
-      "file": "filament/light_off_mask_f047.a8.z",
       "x": 135,
       "y": 82,
       "w": 149,
-      "h": 127,
-      "bytes": 1921
+      "h": 128,
+      "bytes": 5358
+     },
+     "mask": {
+      "file": "filament/light_off_mask_f047.a8.z",
+      "x": 124,
+      "y": 81,
+      "w": 171,
+      "h": 133,
+      "bytes": 3650
      }
     }
    },
    "bytes": {
-    "light_on": 69384,
-    "light_off": 66863
+    "light_on": 65141,
+    "light_off": 61729
    }
   },
   {
@@ -2353,43 +3961,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f048.argb.z",
-      "x": 133,
-      "y": 81,
-      "w": 153,
-      "h": 133,
-      "bytes": 6123
+      "x": 130,
+      "y": 79,
+      "w": 157,
+      "h": 131,
+      "bytes": 6896
      },
      "mask": {
       "file": "filament/light_on_mask_f048.a8.z",
-      "x": 131,
-      "y": 82,
-      "w": 155,
-      "h": 127,
-      "bytes": 2072
+      "x": 129,
+      "y": 80,
+      "w": 163,
+      "h": 134,
+      "bytes": 3935
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f048.argb.z",
-      "x": 134,
-      "y": 81,
-      "w": 152,
-      "h": 133,
-      "bytes": 6040
-     },
-     "mask": {
-      "file": "filament/light_off_mask_f048.a8.z",
       "x": 131,
       "y": 82,
       "w": 155,
-      "h": 127,
-      "bytes": 2044
+      "h": 128,
+      "bytes": 6032
+     },
+     "mask": {
+      "file": "filament/light_off_mask_f048.a8.z",
+      "x": 130,
+      "y": 81,
+      "w": 161,
+      "h": 133,
+      "bytes": 3760
      }
     }
    },
    "bytes": {
-    "light_on": 68058,
-    "light_off": 65899
+    "light_on": 62983,
+    "light_off": 59512
    }
   },
   {
@@ -2401,43 +4009,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f049.argb.z",
-      "x": 130,
-      "y": 80,
-      "w": 168,
-      "h": 130,
-      "bytes": 6201
+      "x": 125,
+      "y": 78,
+      "w": 173,
+      "h": 132,
+      "bytes": 7190
      },
      "mask": {
       "file": "filament/light_on_mask_f049.a8.z",
-      "x": 127,
-      "y": 82,
-      "w": 160,
-      "h": 127,
-      "bytes": 2197
+      "x": 126,
+      "y": 81,
+      "w": 171,
+      "h": 133,
+      "bytes": 4050
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f049.argb.z",
-      "x": 130,
+      "x": 127,
       "y": 81,
-      "w": 157,
-      "h": 132,
-      "bytes": 6025
+      "w": 160,
+      "h": 129,
+      "bytes": 5970
      },
      "mask": {
       "file": "filament/light_off_mask_f049.a8.z",
-      "x": 128,
-      "y": 82,
-      "w": 159,
-      "h": 127,
-      "bytes": 2177
+      "x": 126,
+      "y": 81,
+      "w": 171,
+      "h": 133,
+      "bytes": 3875
      }
     }
    },
    "bytes": {
-    "light_on": 67961,
-    "light_off": 65781
+    "light_on": 63884,
+    "light_off": 60604
    }
   },
   {
@@ -2449,43 +4057,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f050.argb.z",
-      "x": 127,
-      "y": 77,
-      "w": 160,
-      "h": 132,
-      "bytes": 6205
+      "x": 123,
+      "y": 80,
+      "w": 164,
+      "h": 129,
+      "bytes": 6808
      },
      "mask": {
       "file": "filament/light_on_mask_f050.a8.z",
-      "x": 124,
-      "y": 82,
-      "w": 163,
-      "h": 131,
-      "bytes": 2166
+      "x": 121,
+      "y": 79,
+      "w": 179,
+      "h": 135,
+      "bytes": 4079
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f050.argb.z",
-      "x": 127,
+      "x": 123,
       "y": 81,
-      "w": 160,
+      "w": 164,
       "h": 128,
-      "bytes": 5902
+      "bytes": 5849
      },
      "mask": {
       "file": "filament/light_off_mask_f050.a8.z",
-      "x": 124,
-      "y": 82,
-      "w": 163,
-      "h": 131,
-      "bytes": 2161
+      "x": 123,
+      "y": 81,
+      "w": 177,
+      "h": 133,
+      "bytes": 3897
      }
     }
    },
    "bytes": {
-    "light_on": 67056,
-    "light_off": 65076
+    "light_on": 63703,
+    "light_off": 60424
    }
   },
   {
@@ -2497,43 +4105,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f051.argb.z",
-      "x": 120,
+      "x": 119,
       "y": 80,
-      "w": 166,
+      "w": 168,
       "h": 128,
-      "bytes": 6277
+      "bytes": 6977
      },
      "mask": {
       "file": "filament/light_on_mask_f051.a8.z",
-      "x": 121,
-      "y": 81,
-      "w": 166,
-      "h": 131,
-      "bytes": 2273
+      "x": 119,
+      "y": 80,
+      "w": 177,
+      "h": 133,
+      "bytes": 4248
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f051.argb.z",
-      "x": 120,
+      "x": 119,
       "y": 81,
-      "w": 166,
+      "w": 168,
       "h": 127,
-      "bytes": 6052
+      "bytes": 5603
      },
      "mask": {
       "file": "filament/light_off_mask_f051.a8.z",
-      "x": 120,
+      "x": 119,
       "y": 81,
-      "w": 167,
-      "h": 131,
-      "bytes": 2288
+      "w": 178,
+      "h": 132,
+      "bytes": 4097
      }
     }
    },
    "bytes": {
-    "light_on": 66411,
-    "light_off": 64462
+    "light_on": 62771,
+    "light_off": 59393
    }
   },
   {
@@ -2545,43 +4153,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f052.argb.z",
-      "x": 117,
+      "x": 116,
       "y": 80,
       "w": 169,
-      "h": 131,
-      "bytes": 6746
+      "h": 126,
+      "bytes": 7254
      },
      "mask": {
       "file": "filament/light_on_mask_f052.a8.z",
-      "x": 118,
-      "y": 81,
-      "w": 168,
-      "h": 130,
-      "bytes": 2341
+      "x": 116,
+      "y": 79,
+      "w": 182,
+      "h": 133,
+      "bytes": 4225
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f052.argb.z",
-      "x": 118,
+      "x": 117,
       "y": 80,
       "w": 168,
-      "h": 131,
-      "bytes": 6427
+      "h": 126,
+      "bytes": 6028
      },
      "mask": {
       "file": "filament/light_off_mask_f052.a8.z",
-      "x": 118,
-      "y": 81,
-      "w": 168,
-      "h": 130,
-      "bytes": 2362
+      "x": 116,
+      "y": 80,
+      "w": 182,
+      "h": 132,
+      "bytes": 4095
      }
     }
    },
    "bytes": {
-    "light_on": 65615,
-    "light_off": 63622
+    "light_on": 61238,
+    "light_off": 57835
    }
   },
   {
@@ -2593,43 +4201,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f053.argb.z",
-      "x": 115,
+      "x": 113,
       "y": 80,
-      "w": 169,
-      "h": 129,
-      "bytes": 7178
+      "w": 171,
+      "h": 128,
+      "bytes": 7095
      },
      "mask": {
       "file": "filament/light_on_mask_f053.a8.z",
-      "x": 114,
-      "y": 81,
-      "w": 170,
-      "h": 123,
-      "bytes": 2422
+      "x": 113,
+      "y": 76,
+      "w": 180,
+      "h": 134,
+      "bytes": 4273
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f053.argb.z",
-      "x": 115,
+      "x": 113,
       "y": 80,
-      "w": 169,
-      "h": 129,
-      "bytes": 6790
+      "w": 170,
+      "h": 128,
+      "bytes": 6186
      },
      "mask": {
       "file": "filament/light_off_mask_f053.a8.z",
-      "x": 114,
-      "y": 81,
-      "w": 170,
-      "h": 123,
-      "bytes": 2403
+      "x": 113,
+      "y": 77,
+      "w": 179,
+      "h": 133,
+      "bytes": 4141
      }
     }
    },
    "bytes": {
-    "light_on": 66881,
-    "light_off": 65465
+    "light_on": 62060,
+    "light_off": 58940
    }
   },
   {
@@ -2641,43 +4249,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f054.argb.z",
-      "x": 112,
-      "y": 79,
-      "w": 170,
-      "h": 136,
-      "bytes": 7710
+      "x": 111,
+      "y": 80,
+      "w": 171,
+      "h": 135,
+      "bytes": 8487
      },
      "mask": {
       "file": "filament/light_on_mask_f054.a8.z",
-      "x": 112,
-      "y": 80,
-      "w": 170,
-      "h": 128,
-      "bytes": 2474
+      "x": 111,
+      "y": 74,
+      "w": 180,
+      "h": 134,
+      "bytes": 4311
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f054.argb.z",
-      "x": 112,
+      "x": 111,
       "y": 80,
-      "w": 170,
+      "w": 171,
       "h": 135,
-      "bytes": 7381
+      "bytes": 7395
      },
      "mask": {
       "file": "filament/light_off_mask_f054.a8.z",
-      "x": 112,
-      "y": 80,
-      "w": 170,
-      "h": 128,
-      "bytes": 2484
+      "x": 111,
+      "y": 76,
+      "w": 180,
+      "h": 132,
+      "bytes": 4192
      }
     }
    },
    "bytes": {
-    "light_on": 68080,
-    "light_off": 66297
+    "light_on": 62762,
+    "light_off": 59561
    }
   },
   {
@@ -2689,43 +4297,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f055.argb.z",
-      "x": 110,
+      "x": 107,
       "y": 79,
-      "w": 169,
+      "w": 172,
       "h": 134,
-      "bytes": 7912
+      "bytes": 8389
      },
      "mask": {
       "file": "filament/light_on_mask_f055.a8.z",
       "x": 109,
-      "y": 80,
-      "w": 170,
-      "h": 125,
-      "bytes": 2263
+      "y": 74,
+      "w": 174,
+      "h": 132,
+      "bytes": 3994
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f055.argb.z",
-      "x": 110,
+      "x": 108,
       "y": 79,
-      "w": 169,
-      "h": 133,
-      "bytes": 7518
+      "w": 170,
+      "h": 134,
+      "bytes": 7453
      },
      "mask": {
       "file": "filament/light_off_mask_f055.a8.z",
       "x": 109,
-      "y": 80,
-      "w": 170,
-      "h": 125,
-      "bytes": 2240
+      "y": 74,
+      "w": 173,
+      "h": 132,
+      "bytes": 3962
      }
     }
    },
    "bytes": {
-    "light_on": 66589,
-    "light_off": 65228
+    "light_on": 62442,
+    "light_off": 59715
    }
   },
   {
@@ -2737,43 +4345,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f056.argb.z",
-      "x": 107,
+      "x": 106,
       "y": 78,
-      "w": 170,
-      "h": 129,
-      "bytes": 6896
+      "w": 171,
+      "h": 132,
+      "bytes": 6823
      },
      "mask": {
       "file": "filament/light_on_mask_f056.a8.z",
       "x": 107,
-      "y": 79,
-      "w": 170,
-      "h": 118,
-      "bytes": 1944
+      "y": 74,
+      "w": 172,
+      "h": 129,
+      "bytes": 3761
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f056.argb.z",
-      "x": 103,
+      "x": 106,
       "y": 78,
-      "w": 174,
-      "h": 130,
-      "bytes": 6775
+      "w": 171,
+      "h": 132,
+      "bytes": 6452
      },
      "mask": {
       "file": "filament/light_off_mask_f056.a8.z",
       "x": 107,
-      "y": 79,
-      "w": 170,
-      "h": 118,
-      "bytes": 1970
+      "y": 74,
+      "w": 175,
+      "h": 129,
+      "bytes": 3662
      }
     }
    },
    "bytes": {
-    "light_on": 63558,
-    "light_off": 62059
+    "light_on": 60073,
+    "light_off": 57108
    }
   },
   {
@@ -2785,43 +4393,43 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f057.argb.z",
-      "x": 105,
+      "x": 104,
       "y": 78,
-      "w": 179,
-      "h": 123,
-      "bytes": 6246
+      "w": 181,
+      "h": 122,
+      "bytes": 6302
      },
      "mask": {
       "file": "filament/light_on_mask_f057.a8.z",
       "x": 105,
-      "y": 78,
-      "w": 179,
-      "h": 121,
-      "bytes": 1759
+      "y": 73,
+      "w": 180,
+      "h": 127,
+      "bytes": 3458
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f057.argb.z",
-      "x": 105,
+      "x": 106,
       "y": 78,
       "w": 179,
-      "h": 123,
-      "bytes": 6063
+      "h": 122,
+      "bytes": 5881
      },
      "mask": {
       "file": "filament/light_off_mask_f057.a8.z",
       "x": 105,
-      "y": 78,
-      "w": 179,
-      "h": 121,
-      "bytes": 1773
+      "y": 73,
+      "w": 180,
+      "h": 127,
+      "bytes": 3491
      }
     }
    },
    "bytes": {
-    "light_on": 58294,
-    "light_off": 56539
+    "light_on": 55668,
+    "light_off": 52703
    }
   },
   {
@@ -2836,40 +4444,40 @@
       "x": 103,
       "y": 77,
       "w": 187,
-      "h": 120,
-      "bytes": 5714
+      "h": 119,
+      "bytes": 6067
      },
      "mask": {
       "file": "filament/light_on_mask_f058.a8.z",
       "x": 103,
-      "y": 77,
-      "w": 187,
-      "h": 114,
-      "bytes": 1582
+      "y": 72,
+      "w": 188,
+      "h": 125,
+      "bytes": 3375
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f058.argb.z",
-      "x": 103,
+      "x": 91,
       "y": 77,
-      "w": 187,
-      "h": 120,
-      "bytes": 5447
+      "w": 199,
+      "h": 119,
+      "bytes": 5754
      },
      "mask": {
       "file": "filament/light_off_mask_f058.a8.z",
       "x": 103,
-      "y": 77,
-      "w": 187,
-      "h": 114,
-      "bytes": 1618
+      "y": 71,
+      "w": 188,
+      "h": 126,
+      "bytes": 3337
      }
     }
    },
    "bytes": {
-    "light_on": 51485,
-    "light_off": 49969
+    "light_on": 49350,
+    "light_off": 46338
    }
   },
   {
@@ -2883,41 +4491,41 @@
       "file": "filament/light_on_patch_f059.argb.z",
       "x": 101,
       "y": 76,
-      "w": 195,
-      "h": 118,
-      "bytes": 5044
+      "w": 194,
+      "h": 117,
+      "bytes": 4985
      },
      "mask": {
       "file": "filament/light_on_mask_f059.a8.z",
-      "x": 102,
-      "y": 77,
-      "w": 194,
-      "h": 116,
-      "bytes": 1372
+      "x": 101,
+      "y": 72,
+      "w": 195,
+      "h": 121,
+      "bytes": 3146
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f059.argb.z",
-      "x": 101,
+      "x": 102,
       "y": 76,
-      "w": 195,
-      "h": 117,
-      "bytes": 4883
+      "w": 193,
+      "h": 116,
+      "bytes": 4673
      },
      "mask": {
       "file": "filament/light_off_mask_f059.a8.z",
-      "x": 102,
-      "y": 77,
-      "w": 194,
-      "h": 116,
-      "bytes": 1367
+      "x": 101,
+      "y": 72,
+      "w": 195,
+      "h": 121,
+      "bytes": 3045
      }
     }
    },
    "bytes": {
-    "light_on": 43506,
-    "light_off": 42060
+    "light_on": 41882,
+    "light_off": 38967
    }
   },
   {
@@ -2931,41 +4539,108 @@
       "file": "filament/light_on_patch_f060.argb.z",
       "x": 100,
       "y": 75,
-      "w": 202,
-      "h": 115,
-      "bytes": 5193
+      "w": 201,
+      "h": 110,
+      "bytes": 4952
      },
      "mask": {
       "file": "filament/light_on_mask_f060.a8.z",
       "x": 100,
-      "y": 76,
-      "w": 201,
-      "h": 113,
-      "bytes": 1401
+      "y": 70,
+      "w": 202,
+      "h": 120,
+      "bytes": 3022
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f060.argb.z",
-      "x": 100,
+      "x": 101,
       "y": 75,
-      "w": 201,
-      "h": 115,
-      "bytes": 4964
+      "w": 200,
+      "h": 109,
+      "bytes": 4764
      },
      "mask": {
       "file": "filament/light_off_mask_f060.a8.z",
-      "x": 100,
-      "y": 76,
-      "w": 201,
-      "h": 113,
-      "bytes": 1416
+      "x": 99,
+      "y": 70,
+      "w": 203,
+      "h": 120,
+      "bytes": 2979
+     }
+    }
+   },
+   "display": {
+    "facing": 0.0494,
+    "quad": [
+     [
+      64.96,
+      60.74
+     ],
+     [
+      63.96,
+      77.15
+     ],
+     [
+      54.91,
+      111.88
+     ],
+     [
+      56.18,
+      94.53
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f060.a8.z",
+      "x": 53,
+      "y": 59,
+      "w": 19,
+      "h": 61,
+      "bytes": 387
+     },
+     "uv": {
+      "file": "display/uv_f060.uv.z",
+      "x": 53,
+      "y": 59,
+      "w": 19,
+      "h": 61,
+      "bytes": 951
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f060.a8.z",
+      "x": 53,
+      "y": 59,
+      "w": 19,
+      "h": 61,
+      "bytes": 390
+     },
+     "uv": {
+      "file": "display/uv_f060.uv.z",
+      "x": 53,
+      "y": 59,
+      "w": 19,
+      "h": 61,
+      "bytes": 951
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 210,
+      "light_off": 210
+     },
+     "glare_frac": {
+      "light_on": 0.0268,
+      "light_off": 0.018
      }
     }
    },
    "bytes": {
-    "light_on": 43208,
-    "light_off": 41666
+    "light_on": 40812,
+    "light_off": 37848
    }
   },
   {
@@ -2978,42 +4653,109 @@
      "patch": {
       "file": "filament/light_on_patch_f061.argb.z",
       "x": 98,
-      "y": 74,
-      "w": 153,
-      "h": 48,
-      "bytes": 4092
+      "y": 69,
+      "w": 206,
+      "h": 58,
+      "bytes": 4307
      },
      "mask": {
       "file": "filament/light_on_mask_f061.a8.z",
       "x": 98,
-      "y": 75,
-      "w": 205,
-      "h": 47,
-      "bytes": 1212
+      "y": 69,
+      "w": 206,
+      "h": 58,
+      "bytes": 2651
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f061.argb.z",
-      "x": 98,
-      "y": 74,
-      "w": 204,
-      "h": 52,
-      "bytes": 4171
+      "x": 99,
+      "y": 69,
+      "w": 205,
+      "h": 58,
+      "bytes": 3945
      },
      "mask": {
       "file": "filament/light_off_mask_f061.a8.z",
-      "x": 98,
-      "y": 75,
-      "w": 205,
-      "h": 47,
-      "bytes": 1211
+      "x": 97,
+      "y": 69,
+      "w": 207,
+      "h": 61,
+      "bytes": 2710
+     }
+    }
+   },
+   "display": {
+    "facing": 0.1337,
+    "quad": [
+     [
+      68.16,
+      63.08
+     ],
+     [
+      72.72,
+      79.51
+     ],
+     [
+      63.61,
+      114.62
+     ],
+     [
+      59.34,
+      97.23
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f061.a8.z",
+      "x": 52,
+      "y": 62,
+      "w": 28,
+      "h": 64,
+      "bytes": 502
+     },
+     "uv": {
+      "file": "display/uv_f061.uv.z",
+      "x": 52,
+      "y": 62,
+      "w": 28,
+      "h": 64,
+      "bytes": 2057
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f061.a8.z",
+      "x": 52,
+      "y": 62,
+      "w": 28,
+      "h": 64,
+      "bytes": 471
+     },
+     "uv": {
+      "file": "display/uv_f061.uv.z",
+      "x": 52,
+      "y": 62,
+      "w": 28,
+      "h": 64,
+      "bytes": 2057
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 207,
+      "light_off": 207
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 49970,
-    "light_off": 48958
+    "light_on": 46047,
+    "light_off": 43679
    }
   },
   {
@@ -3025,43 +4767,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f062.argb.z",
-      "x": 96,
+      "x": 97,
       "y": 73,
-      "w": 156,
-      "h": 52,
-      "bytes": 4153
+      "w": 169,
+      "h": 51,
+      "bytes": 4140
      },
      "mask": {
       "file": "filament/light_on_mask_f062.a8.z",
-      "x": 97,
-      "y": 74,
-      "w": 155,
-      "h": 49,
-      "bytes": 1254
+      "x": 96,
+      "y": 68,
+      "w": 209,
+      "h": 66,
+      "bytes": 2797
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f062.argb.z",
-      "x": 97,
-      "y": 73,
-      "w": 156,
+      "x": 98,
+      "y": 74,
+      "w": 169,
       "h": 50,
-      "bytes": 3983
+      "bytes": 3917
      },
      "mask": {
       "file": "filament/light_off_mask_f062.a8.z",
       "x": 97,
-      "y": 74,
-      "w": 155,
-      "h": 51,
-      "bytes": 1259
+      "y": 68,
+      "w": 208,
+      "h": 57,
+      "bytes": 2699
+     }
+    }
+   },
+   "display": {
+    "facing": 0.2177,
+    "quad": [
+     [
+      72.16,
+      65.34
+     ],
+     [
+      82.32,
+      81.67
+     ],
+     [
+      73.23,
+      117.15
+     ],
+     [
+      63.38,
+      99.85
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f062.a8.z",
+      "x": 56,
+      "y": 62,
+      "w": 34,
+      "h": 66,
+      "bytes": 628
+     },
+     "uv": {
+      "file": "display/uv_f062.uv.z",
+      "x": 56,
+      "y": 62,
+      "w": 34,
+      "h": 66,
+      "bytes": 2737
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f062.a8.z",
+      "x": 56,
+      "y": 62,
+      "w": 34,
+      "h": 66,
+      "bytes": 567
+     },
+     "uv": {
+      "file": "display/uv_f062.uv.z",
+      "x": 56,
+      "y": 62,
+      "w": 34,
+      "h": 66,
+      "bytes": 2737
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 207,
+      "light_off": 206
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 55802,
-    "light_off": 54673
+    "light_on": 50930,
+    "light_off": 48088
    }
   },
   {
@@ -3073,43 +4882,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f063.argb.z",
-      "x": 95,
-      "y": 72,
-      "w": 149,
-      "h": 53,
-      "bytes": 3948
+      "x": 92,
+      "y": 70,
+      "w": 198,
+      "h": 56,
+      "bytes": 3894
      },
      "mask": {
       "file": "filament/light_on_mask_f063.a8.z",
-      "x": 96,
-      "y": 73,
-      "w": 148,
-      "h": 52,
-      "bytes": 1286
+      "x": 93,
+      "y": 67,
+      "w": 194,
+      "h": 69,
+      "bytes": 2820
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f063.argb.z",
-      "x": 95,
-      "y": 72,
-      "w": 149,
-      "h": 53,
-      "bytes": 3834
+      "x": 96,
+      "y": 71,
+      "w": 194,
+      "h": 54,
+      "bytes": 3592
      },
      "mask": {
       "file": "filament/light_off_mask_f063.a8.z",
-      "x": 96,
-      "y": 73,
-      "w": 148,
-      "h": 52,
-      "bytes": 1271
+      "x": 95,
+      "y": 67,
+      "w": 192,
+      "h": 58,
+      "bytes": 2734
+     }
+    }
+   },
+   "display": {
+    "facing": 0.301,
+    "quad": [
+     [
+      76.95,
+      67.51
+     ],
+     [
+      92.69,
+      83.6
+     ],
+     [
+      83.69,
+      119.43
+     ],
+     [
+      68.28,
+      102.38
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f063.a8.z",
+      "x": 61,
+      "y": 64,
+      "w": 40,
+      "h": 66,
+      "bytes": 667
+     },
+     "uv": {
+      "file": "display/uv_f063.uv.z",
+      "x": 61,
+      "y": 64,
+      "w": 40,
+      "h": 66,
+      "bytes": 2745
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f063.a8.z",
+      "x": 61,
+      "y": 64,
+      "w": 40,
+      "h": 66,
+      "bytes": 598
+     },
+     "uv": {
+      "file": "display/uv_f063.uv.z",
+      "x": 61,
+      "y": 64,
+      "w": 40,
+      "h": 66,
+      "bytes": 2745
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 206,
+      "light_off": 205
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 62018,
-    "light_off": 59374
+    "light_on": 56511,
+    "light_off": 51893
    }
   },
   {
@@ -3121,43 +4997,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f064.argb.z",
-      "x": 101,
+      "x": 102,
       "y": 71,
-      "w": 134,
-      "h": 54,
-      "bytes": 3144
+      "w": 132,
+      "h": 57,
+      "bytes": 2903
      },
      "mask": {
       "file": "filament/light_on_mask_f064.a8.z",
-      "x": 102,
-      "y": 70,
-      "w": 133,
-      "h": 55,
-      "bytes": 1045
+      "x": 101,
+      "y": 66,
+      "w": 168,
+      "h": 69,
+      "bytes": 2476
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f064.argb.z",
-      "x": 101,
-      "y": 71,
-      "w": 133,
-      "h": 54,
-      "bytes": 3050
+      "x": 83,
+      "y": 72,
+      "w": 151,
+      "h": 111,
+      "bytes": 2738
      },
      "mask": {
       "file": "filament/light_off_mask_f064.a8.z",
       "x": 102,
-      "y": 70,
-      "w": 133,
-      "h": 55,
-      "bytes": 1026
+      "y": 67,
+      "w": 178,
+      "h": 68,
+      "bytes": 2494
+     }
+    }
+   },
+   "display": {
+    "facing": 0.3825,
+    "quad": [
+     [
+      82.5,
+      69.57
+     ],
+     [
+      103.73,
+      85.27
+     ],
+     [
+      94.91,
+      121.44
+     ],
+     [
+      74.01,
+      104.78
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f064.a8.z",
+      "x": 66,
+      "y": 66,
+      "w": 47,
+      "h": 59,
+      "bytes": 640
+     },
+     "uv": {
+      "file": "display/uv_f064.uv.z",
+      "x": 66,
+      "y": 66,
+      "w": 47,
+      "h": 59,
+      "bytes": 3735
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f064.a8.z",
+      "x": 66,
+      "y": 66,
+      "w": 47,
+      "h": 59,
+      "bytes": 596
+     },
+     "uv": {
+      "file": "display/uv_f064.uv.z",
+      "x": 66,
+      "y": 66,
+      "w": 47,
+      "h": 59,
+      "bytes": 3735
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 198,
+      "light_off": 198
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 67506,
-    "light_off": 62791
+    "light_on": 62500,
+    "light_off": 55328
    }
   },
   {
@@ -3169,43 +5112,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f065.argb.z",
-      "x": 116,
-      "y": 70,
-      "w": 109,
-      "h": 56,
-      "bytes": 2333
+      "x": 114,
+      "y": 69,
+      "w": 112,
+      "h": 57,
+      "bytes": 1927
      },
      "mask": {
       "file": "filament/light_on_mask_f065.a8.z",
-      "x": 114,
-      "y": 68,
-      "w": 112,
-      "h": 58,
-      "bytes": 814
+      "x": 112,
+      "y": 63,
+      "w": 178,
+      "h": 76,
+      "bytes": 2087
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f065.argb.z",
-      "x": 116,
-      "y": 70,
-      "w": 109,
-      "h": 56,
-      "bytes": 2272
+      "x": 114,
+      "y": 69,
+      "w": 112,
+      "h": 58,
+      "bytes": 1849
      },
      "mask": {
       "file": "filament/light_off_mask_f065.a8.z",
-      "x": 114,
+      "x": 112,
+      "y": 63,
+      "w": 178,
+      "h": 65,
+      "bytes": 2024
+     }
+    }
+   },
+   "display": {
+    "facing": 0.4618,
+    "quad": [
+     [
+      88.76,
+      71.5
+     ],
+     [
+      115.36,
+      86.68
+     ],
+     [
+      106.8,
+      123.16
+     ],
+     [
+      80.53,
+      107.04
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f065.a8.z",
+      "x": 72,
       "y": 68,
-      "w": 111,
-      "h": 58,
-      "bytes": 810
+      "w": 52,
+      "h": 67,
+      "bytes": 726
+     },
+     "uv": {
+      "file": "display/uv_f065.uv.z",
+      "x": 72,
+      "y": 68,
+      "w": 52,
+      "h": 67,
+      "bytes": 4793
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f065.a8.z",
+      "x": 72,
+      "y": 68,
+      "w": 52,
+      "h": 67,
+      "bytes": 690
+     },
+     "uv": {
+      "file": "display/uv_f065.uv.z",
+      "x": 72,
+      "y": 68,
+      "w": 52,
+      "h": 67,
+      "bytes": 4793
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 191,
+      "light_off": 191
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 69582,
-    "light_off": 63477
+    "light_on": 65853,
+    "light_off": 57091
    }
   },
   {
@@ -3217,43 +5227,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f066.argb.z",
-      "x": 126,
+      "x": 128,
       "y": 69,
-      "w": 89,
-      "h": 58,
-      "bytes": 1830
+      "w": 112,
+      "h": 55,
+      "bytes": 1430
      },
      "mask": {
       "file": "filament/light_on_mask_f066.a8.z",
-      "x": 127,
-      "y": 69,
-      "w": 88,
-      "h": 58,
-      "bytes": 616
+      "x": 121,
+      "y": 64,
+      "w": 120,
+      "h": 75,
+      "bytes": 1502
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f066.argb.z",
-      "x": 126,
+      "x": 128,
       "y": 69,
-      "w": 89,
-      "h": 58,
-      "bytes": 1845
+      "w": 113,
+      "h": 56,
+      "bytes": 1423
      },
      "mask": {
       "file": "filament/light_off_mask_f066.a8.z",
-      "x": 127,
-      "y": 69,
-      "w": 88,
-      "h": 58,
-      "bytes": 621
+      "x": 120,
+      "y": 64,
+      "w": 117,
+      "h": 63,
+      "bytes": 1450
+     }
+    }
+   },
+   "display": {
+    "facing": 0.5379,
+    "quad": [
+     [
+      95.7,
+      73.28
+     ],
+     [
+      127.47,
+      87.8
+     ],
+     [
+      119.26,
+      124.57
+     ],
+     [
+      87.8,
+      109.14
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f066.a8.z",
+      "x": 80,
+      "y": 70,
+      "w": 50,
+      "h": 66,
+      "bytes": 724
+     },
+     "uv": {
+      "file": "display/uv_f066.uv.z",
+      "x": 80,
+      "y": 70,
+      "w": 50,
+      "h": 66,
+      "bytes": 4431
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f066.a8.z",
+      "x": 80,
+      "y": 70,
+      "w": 50,
+      "h": 66,
+      "bytes": 742
+     },
+     "uv": {
+      "file": "display/uv_f066.uv.z",
+      "x": 80,
+      "y": 70,
+      "w": 50,
+      "h": 66,
+      "bytes": 4431
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 189,
+      "light_off": 189
+     },
+     "glare_frac": {
+      "light_on": 0.0071,
+      "light_off": 0.0071
      }
     }
    },
    "bytes": {
-    "light_on": 70472,
-    "light_off": 62486
+    "light_on": 69173,
+    "light_off": 58337
    }
   },
   {
@@ -3268,16 +5345,16 @@
       "x": 131,
       "y": 68,
       "w": 74,
-      "h": 54,
-      "bytes": 1429
+      "h": 51,
+      "bytes": 1037
      },
      "mask": {
       "file": "filament/light_on_mask_f067.a8.z",
-      "x": 131,
-      "y": 69,
-      "w": 74,
-      "h": 57,
-      "bytes": 423
+      "x": 72,
+      "y": 64,
+      "w": 157,
+      "h": 63,
+      "bytes": 1261
      }
     },
     "light_off": {
@@ -3285,23 +5362,90 @@
       "file": "filament/light_off_patch_f067.argb.z",
       "x": 131,
       "y": 68,
-      "w": 74,
-      "h": 58,
-      "bytes": 1409
+      "w": 90,
+      "h": 51,
+      "bytes": 1074
      },
      "mask": {
       "file": "filament/light_off_mask_f067.a8.z",
-      "x": 132,
+      "x": 123,
+      "y": 64,
+      "w": 153,
+      "h": 62,
+      "bytes": 1390
+     }
+    }
+   },
+   "display": {
+    "facing": 0.6103,
+    "quad": [
+     [
+      103.25,
+      74.89
+     ],
+     [
+      139.95,
+      88.63
+     ],
+     [
+      132.16,
+      125.66
+     ],
+     [
+      95.76,
+      111.05
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f067.a8.z",
+      "x": 92,
       "y": 69,
-      "w": 73,
-      "h": 57,
-      "bytes": 421
+      "w": 49,
+      "h": 64,
+      "bytes": 712
+     },
+     "uv": {
+      "file": "display/uv_f067.uv.z",
+      "x": 92,
+      "y": 69,
+      "w": 49,
+      "h": 64,
+      "bytes": 5013
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f067.a8.z",
+      "x": 92,
+      "y": 69,
+      "w": 49,
+      "h": 64,
+      "bytes": 713
+     },
+     "uv": {
+      "file": "display/uv_f067.uv.z",
+      "x": 92,
+      "y": 69,
+      "w": 49,
+      "h": 64,
+      "bytes": 5013
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 174,
+      "light_off": 174
+     },
+     "glare_frac": {
+      "light_on": 0.0186,
+      "light_off": 0.0186
      }
     }
    },
    "bytes": {
-    "light_on": 71290,
-    "light_off": 62361
+    "light_on": 71848,
+    "light_off": 59498
    }
   },
   {
@@ -3313,43 +5457,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f068.argb.z",
-      "x": 92,
-      "y": 68,
-      "w": 102,
-      "h": 56,
-      "bytes": 1546
+      "x": 93,
+      "y": 67,
+      "w": 98,
+      "h": 50,
+      "bytes": 1128
      },
      "mask": {
       "file": "filament/light_on_mask_f068.a8.z",
-      "x": 92,
-      "y": 68,
-      "w": 103,
-      "h": 53,
-      "bytes": 413
+      "x": 91,
+      "y": 63,
+      "w": 119,
+      "h": 96,
+      "bytes": 1047
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f068.argb.z",
-      "x": 92,
-      "y": 68,
-      "w": 102,
-      "h": 53,
-      "bytes": 1523
+      "x": 94,
+      "y": 67,
+      "w": 99,
+      "h": 52,
+      "bytes": 1139
      },
      "mask": {
       "file": "filament/light_off_mask_f068.a8.z",
-      "x": 92,
-      "y": 68,
-      "w": 103,
-      "h": 53,
-      "bytes": 409
+      "x": 89,
+      "y": 63,
+      "w": 134,
+      "h": 97,
+      "bytes": 1170
+     }
+    }
+   },
+   "display": {
+    "facing": 0.6782,
+    "quad": [
+     [
+      111.36,
+      76.32
+     ],
+     [
+      152.7,
+      89.15
+     ],
+     [
+      145.4,
+      126.41
+     ],
+     [
+      104.34,
+      112.77
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f068.a8.z",
+      "x": 101,
+      "y": 71,
+      "w": 55,
+      "h": 63,
+      "bytes": 736
+     },
+     "uv": {
+      "file": "display/uv_f068.uv.z",
+      "x": 101,
+      "y": 71,
+      "w": 55,
+      "h": 63,
+      "bytes": 5110
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f068.a8.z",
+      "x": 101,
+      "y": 71,
+      "w": 55,
+      "h": 63,
+      "bytes": 730
+     },
+     "uv": {
+      "file": "display/uv_f068.uv.z",
+      "x": 101,
+      "y": 71,
+      "w": 55,
+      "h": 63,
+      "bytes": 5110
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 176,
+      "light_off": 176
+     },
+     "glare_frac": {
+      "light_on": 0.0187,
+      "light_off": 0.0187
      }
     }
    },
    "bytes": {
-    "light_on": 71771,
-    "light_off": 61246
+    "light_on": 74606,
+    "light_off": 60551
    }
   },
   {
@@ -3361,43 +5572,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f069.argb.z",
-      "x": 91,
-      "y": 67,
-      "w": 93,
-      "h": 51,
-      "bytes": 1534
+      "x": 92,
+      "y": 68,
+      "w": 89,
+      "h": 46,
+      "bytes": 1283
      },
      "mask": {
       "file": "filament/light_on_mask_f069.a8.z",
-      "x": 91,
-      "y": 68,
-      "w": 93,
-      "h": 51,
-      "bytes": 412
+      "x": 86,
+      "y": 63,
+      "w": 222,
+      "h": 59,
+      "bytes": 1282
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f069.argb.z",
-      "x": 78,
-      "y": 67,
-      "w": 106,
-      "h": 94,
-      "bytes": 1603
+      "x": 93,
+      "y": 68,
+      "w": 88,
+      "h": 46,
+      "bytes": 1231
      },
      "mask": {
       "file": "filament/light_off_mask_f069.a8.z",
-      "x": 91,
-      "y": 68,
-      "w": 93,
-      "h": 51,
-      "bytes": 418
+      "x": 85,
+      "y": 63,
+      "w": 223,
+      "h": 97,
+      "bytes": 1371
+     }
+    }
+   },
+   "display": {
+    "facing": 0.7409,
+    "quad": [
+     [
+      119.97,
+      77.56
+     ],
+     [
+      165.58,
+      89.37
+     ],
+     [
+      158.85,
+      126.82
+     ],
+     [
+      113.48,
+      114.26
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f069.a8.z",
+      "x": 110,
+      "y": 67,
+      "w": 59,
+      "h": 63,
+      "bytes": 780
+     },
+     "uv": {
+      "file": "display/uv_f069.uv.z",
+      "x": 110,
+      "y": 67,
+      "w": 59,
+      "h": 63,
+      "bytes": 5988
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f069.a8.z",
+      "x": 110,
+      "y": 67,
+      "w": 59,
+      "h": 63,
+      "bytes": 785
+     },
+     "uv": {
+      "file": "display/uv_f069.uv.z",
+      "x": 110,
+      "y": 67,
+      "w": 59,
+      "h": 63,
+      "bytes": 5988
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 187,
+      "light_off": 188
+     },
+     "glare_frac": {
+      "light_on": 0.0079,
+      "light_off": 0.0079
      }
     }
    },
    "bytes": {
-    "light_on": 73934,
-    "light_off": 61980
+    "light_on": 76110,
+    "light_off": 60476
    }
   },
   {
@@ -3409,43 +5687,110 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f070.argb.z",
-      "x": 89,
-      "y": 68,
-      "w": 81,
+      "x": 91,
+      "y": 67,
+      "w": 79,
       "h": 47,
-      "bytes": 1550
+      "bytes": 1289
      },
      "mask": {
       "file": "filament/light_on_mask_f070.a8.z",
-      "x": 89,
-      "y": 68,
-      "w": 81,
-      "h": 48,
-      "bytes": 478
+      "x": 71,
+      "y": 64,
+      "w": 118,
+      "h": 53,
+      "bytes": 1173
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f070.argb.z",
-      "x": 89,
-      "y": 68,
-      "w": 81,
+      "x": 92,
+      "y": 67,
+      "w": 78,
       "h": 47,
-      "bytes": 1551
+      "bytes": 1298
      },
      "mask": {
       "file": "filament/light_off_mask_f070.a8.z",
-      "x": 89,
+      "x": 76,
+      "y": 64,
+      "w": 113,
+      "h": 98,
+      "bytes": 1168
+     }
+    }
+   },
+   "display": {
+    "facing": 0.7979,
+    "quad": [
+     [
+      128.99,
+      78.6
+     ],
+     [
+      178.49,
+      89.27
+     ],
+     [
+      172.38,
+      126.89
+     ],
+     [
+      123.11,
+      115.52
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f070.a8.z",
+      "x": 117,
       "y": 68,
-      "w": 82,
-      "h": 48,
-      "bytes": 486
+      "w": 72,
+      "h": 62,
+      "bytes": 831
+     },
+     "uv": {
+      "file": "display/uv_f070.uv.z",
+      "x": 117,
+      "y": 68,
+      "w": 72,
+      "h": 62,
+      "bytes": 6260
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f070.a8.z",
+      "x": 117,
+      "y": 68,
+      "w": 72,
+      "h": 62,
+      "bytes": 844
+     },
+     "uv": {
+      "file": "display/uv_f070.uv.z",
+      "x": 117,
+      "y": 68,
+      "w": 72,
+      "h": 62,
+      "bytes": 6260
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 197,
+      "light_off": 198
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 74695,
-    "light_off": 61829
+    "light_on": 77620,
+    "light_off": 61380
    }
   },
   {
@@ -3457,55 +5802,217 @@
     "light_on": {
      "patch": {
       "file": "filament/light_on_patch_f071.argb.z",
-      "x": 83,
-      "y": 67,
-      "w": 77,
-      "h": 54,
-      "bytes": 1755
+      "x": 43,
+      "y": 68,
+      "w": 117,
+      "h": 74,
+      "bytes": 1595
      },
      "mask": {
       "file": "filament/light_on_mask_f071.a8.z",
-      "x": 44,
-      "y": 65,
-      "w": 116,
-      "h": 89,
-      "bytes": 607
+      "x": 57,
+      "y": 62,
+      "w": 113,
+      "h": 59,
+      "bytes": 1263
      }
     },
     "light_off": {
      "patch": {
       "file": "filament/light_off_patch_f071.argb.z",
-      "x": 83,
-      "y": 67,
-      "w": 77,
-      "h": 54,
-      "bytes": 1764
+      "x": 84,
+      "y": 68,
+      "w": 76,
+      "h": 51,
+      "bytes": 1388
      },
      "mask": {
       "file": "filament/light_off_mask_f071.a8.z",
-      "x": 85,
-      "y": 65,
-      "w": 75,
-      "h": 56,
-      "bytes": 570
+      "x": 57,
+      "y": 62,
+      "w": 113,
+      "h": 59,
+      "bytes": 1238
+     }
+    }
+   },
+   "display": {
+    "facing": 0.8486,
+    "quad": [
+     [
+      138.36,
+      79.41
+     ],
+     [
+      191.29,
+      88.86
+     ],
+     [
+      185.87,
+      126.6
+     ],
+     [
+      133.13,
+      116.53
+     ]
+    ],
+    "light_on": {
+     "gain": {
+      "file": "display/light_on_gain_f071.a8.z",
+      "x": 123,
+      "y": 69,
+      "w": 74,
+      "h": 64,
+      "bytes": 860
+     },
+     "uv": {
+      "file": "display/uv_f071.uv.z",
+      "x": 123,
+      "y": 69,
+      "w": 74,
+      "h": 64,
+      "bytes": 6576
+     }
+    },
+    "light_off": {
+     "gain": {
+      "file": "display/light_off_gain_f071.a8.z",
+      "x": 123,
+      "y": 69,
+      "w": 74,
+      "h": 64,
+      "bytes": 883
+     },
+     "uv": {
+      "file": "display/uv_f071.uv.z",
+      "x": 123,
+      "y": 69,
+      "w": 74,
+      "h": 64,
+      "bytes": 6576
+     }
+    },
+    "qa": {
+     "gain_peak": {
+      "light_on": 204,
+      "light_off": 204
+     },
+     "glare_frac": {
+      "light_on": 0.0,
+      "light_off": 0.0
      }
     }
    },
    "bytes": {
-    "light_on": 78290,
-    "light_off": 65019
+    "light_on": 80590,
+    "light_off": 63990
    }
   }
  ],
  "filament_tint": {
   "what": "the filament currently loaded (active ACE slot), threaded through the printer's feed tubes; base frames show NO filament",
-  "how": "draw base frame (light_on/light_off); if a filament is loaded, draw frames[i].filament[variant].patch (RGBA PNG, straight alpha, blend NORMAL: the strand rendered black over the empty tube), then frames[i].filament[variant].mask (8-bit grey = alpha; image_recolor = filament colour, recolor_opa 255, blend ADDITIVE). Either key may be missing where the strand is not visible at that angle. No filament loaded: base only."
+  "how": "draw base frame (light_on/light_off); if a filament is loaded, draw frames[i].filament[variant].patch (RGBA PNG, straight alpha, blend NORMAL: the strand rendered black over the empty tube; alpha = the smallest that reproduces it within patch_tol LSB, so alpha tracks how strongly a pixel changes), then frames[i].filament[variant].mask (8-bit grey = alpha; image_recolor = filament colour, recolor_opa 255, blend ADDITIVE). Either key may be missing where the strand is not visible at that angle. No filament loaded: base only.",
+  "look": {
+   "ptfe_t": 0.9,
+   "ptfe_haze": 0.0,
+   "accent_w": 600.0,
+   "strand_mm": 3.0,
+   "ptfe_rough": 0.08,
+   "strand_rough": 0.32,
+   "strand_spec": 0.5,
+   "tube_frac": 0.0,
+   "ptfe_far": 0.42,
+   "ptfe_far_ext": 0.05,
+   "accent_cam_w": 60.0,
+   "tube_cam_w": 0.0,
+   "tube_cam_ext_w": null,
+   "tube_gloss": true,
+   "tube_front_w": 0.0,
+   "ptfe_emit": 0.9,
+   "ptfe_emit_ext": 0.09,
+   "patch_alpha": "min",
+   "patch_tol": 2.0,
+   "top_t": 0.32
+  }
+ },
+ "studio": {
+  "view": "AgX",
+  "look": "None",
+  "exposure": 0.0,
+  "rim_scale": 0.8,
+  "top_scale": 1.0,
+  "strip": 0.0,
+  "world": 0.3,
+  "glass_ior": 1.3,
+  "glass_rough": 0.03,
+  "door_t": 0.34,
+  "screen_strength": 1.6,
+  "screen_f0_level": 0.19,
+  "screen_rough": 0.45,
+  "screen_ar": 1.0,
+  "screen_f0": 0.01,
+  "chamber_k": [
+   1.0,
+   0.9,
+   0.78
+  ],
+  "chamber_led": 20.0,
+  "chamber_fill": 14.0,
+  "chamber_fill_low": 6.0,
+  "key": {
+   "loc": [
+    -2.5,
+    -2.9,
+    2.7
+   ],
+   "size": [
+    3.0,
+    2.0
+   ],
+   "w": 300.0,
+   "color": [
+    1.0,
+    0.98,
+    0.95
+   ]
+  },
+  "fill": {
+   "loc": [
+    2.9,
+    -2.1,
+    1.3
+   ],
+   "size": [
+    2.6,
+    2.6
+   ],
+   "w": 40.0,
+   "color": [
+    0.95,
+    0.97,
+    1.0
+   ]
+  }
+ },
+ "display": {
+  "texture": [
+   200,
+   120
+  ],
+  "blend": "additive",
+  "uv_bits": 8,
+  "math": "out = min(255, base + (gain * tex(u, v) + 127) // 255) per channel; tex = sRGB 8-bit face texel; tex(u, v) samples x = u * (W - 1) / 255, y = v * (H - 1) / 255 (bilinear preferred)",
+  "how": "after the filament layers, composite the current status face into frames[i].display[variant] (gain: 8-bit grey, uv: 2 bytes/px u,v interleaved, row-major, same rect). No 'display' key in a frame = the display faces away or is hidden there: show the status elsewhere.",
+  "quad": "texture corners TL, TR, BR, BL (u,v = (0,0), (1,0), (1,1), (0,1)) in frame pixels; pixel (i, j) covers [i, i+1) x [j, j+1)",
+  "white_level": "a white texel at the display centre facing the camera reads ~200/255",
+  "emission_strength_white": 1.6,
+  "qa": "frames[i].display.qa.glare_frac = share of the visible active area where the display-off base is > 48/255 (acceptance < 0.10)"
  },
  "dither6": {
   "method": "bayer4x4, frame-anchored",
   "encode": "(q<<2)|(q>>4)",
   "layers": "bases + NORMAL patch RGB (masks / LEDs / alpha linear)",
-  "zlib_growth_pct": -43.8
+  "zlib_growth_pct": -43.0
  },
  "format": "xrgb8888-zlib",
  "mask_format": "a8-zlib",
@@ -3515,6 +6022,10 @@
   "a8-zlib": "zlib(level 9) of the cropped 8-bit mask (w*h bytes); the runtime expands it into the alpha of an ARGB8888 buffer pre-filled with 0xFF, recolour = the colour, recolor_opa 255, ADDITIVE",
   "argb8888-zlib": "zlib(level 9) of the cropped patch as ARGB8888 (B,G,R,A, straight alpha, RGB = 0 where A = 0), blend NORMAL, drawn before the masks"
  },
- "pack_id": "c52b0a1be8980afdd1922e432ee1ae89a370dfab20b3a6bb3360fa8ca3f83f9f",
+ "display_format": {
+  "gain": "a8-zlib (w*h bytes)",
+  "uv": "zlib(level 9) of w*h*2 bytes, u,v interleaved, row-major, 0..255"
+ },
+ "pack_id": "63aed96f15af30542b8431b8c878de7e6cf9e94ae288125f7e75346030a96a89",
  "packed_from": "../kobra_printer_master"
 }
