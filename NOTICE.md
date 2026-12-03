@@ -9,6 +9,7 @@ third-party works, each under its own license.
 | [Lucide](https://lucide.dev/) icons, SVG sources, pixel-fitted packs and the icon font subset | `tools/icons/src/`, `app/assets/icons/`, `app/assets/lucide-sub.ttf` | ISC, see [`tools/icons/LICENSE`](tools/icons/LICENSE) and [`app/assets/LUCIDE-LICENSE.txt`](app/assets/LUCIDE-LICENSE.txt) |
 | [LVGL](https://github.com/lvgl/lvgl) snapshot implementation (`lv_snapshot.c`) | `native/fx_snapshot/`, compiled into `app/fx_snapshot.so` | MIT, see [`native/fx_snapshot/LVGL-LICENCE.txt`](native/fx_snapshot/LVGL-LICENCE.txt) |
 | [zlib](https://zlib.net/) 1.3.1 | statically linked into `app/hero_tint_worker` (downloaded and checksum-verified at build time) | zlib License |
+| [LZ4](https://github.com/lz4/lz4) 1.10.0 | Linked into `app/libhero_codec.so` and `app/hero_tint_worker` (downloaded and checksum-verified at build time) | BSD 2-Clause, see [`app/LZ4-LICENSE.txt`](app/LZ4-LICENSE.txt) |
 
 Not included, but used at runtime from the printer:
 

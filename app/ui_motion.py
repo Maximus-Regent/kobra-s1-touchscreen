@@ -8,6 +8,10 @@ def ease_out(t):
     return 1 - (1 - t) ** 3
 
 
+def ease_in_out(t):
+    return 4 * t ** 3 if t < .5 else 1 - 4 * (1 - t) ** 3
+
+
 def spring_out(t):
     u = t - 1
     return 1 + 1.65 * u ** 3 + .65 * u ** 2

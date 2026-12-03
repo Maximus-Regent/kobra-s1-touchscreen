@@ -7,6 +7,9 @@ import zlib
 from functools import lru_cache
 from pathlib import Path
 
+import hero_codec
+from turntable import pack_geometry
+
 
 VARIANTS = ('light_on', 'light_off')
 MIN_AVAILABLE_KIB = 68 * 1024
@@ -30,17 +33,17 @@ def asset_key(manifest, stats):
         pack_id = manifest['pack_id']
         if not isinstance(pack_id, str) or not re.fullmatch(r'[0-9a-f]{64}', pack_id):
             raise ValueError('invalid pack_id')
-        return pack_id
     import hashlib
 
-    identity = hashlib.sha256(b'lvgl-argb8888-additive-v1\0')
+    # Include codec and content metadata (including LZ4 CRCs), even with a publisher pack ID.
+    identity = hashlib.sha256(b'lvgl-argb8888-additive-v2\0')
     identity.update(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode())
     identity.update(json.dumps(sorted(stats.items()), separators=(',', ':')).encode())
     return identity.hexdigest()
 
 
-def frame_name(row, variant):
-    return row.get(variant, f"{variant}/f{row['index']:03d}.z")
+def frame_name(row, variant, codec='z'):
+    return row.get(variant, f"{variant}/f{row['index']:03d}.{codec}")
 
 
 def frame_order(count):
@@ -60,6 +63,8 @@ def worker_plan(assets, stream):
         bases, layers = assets.frames[index]
         for light in (1, 0):
             stream.write(pack('<II', index, light))
+            if assets.codec == 'lz4':
+                stream.write(pack('<I', assets.checksums[index][light]))
             path, size = bases[light]
             base = (path, 0, 0, assets.width, assets.height, size)
             for entry in (base, *layers[light]):
@@ -75,7 +80,8 @@ def worker_plan(assets, stream):
 
 def worker_command(binary, assets, cache, signature, parent):
     return ['nice', '-n', '19', str(binary), str(cache), signature, assets.identity,
-            str(assets.width), str(assets.height), str(assets.count), str(parent)]
+            str(assets.width), str(assets.height), str(assets.count), str(parent),
+            *(['lz4'] if assets.codec == 'lz4' else [])]
 
 
 @lru_cache(maxsize=12)
@@ -124,11 +130,20 @@ def composite_patch(pixels, width, rect, patch):
             src += 4
 
 
-def inflate(path, expected, packed_size=None):
+def inflate(path, expected, packed_size=None, codec='z', checksum=None):
     with path.open('rb') as handle:
-        encoded = handle.read(packed_size + 1 if packed_size is not None else expected + 4097)
+        encoded = handle.read(packed_size + 1 if packed_size is not None else hero_codec.encoded_limit(expected, codec) + 1)
     if packed_size is not None and len(encoded) != packed_size:
         raise ValueError(f'asset length changed: {path}')
+    if codec == 'lz4':
+        import ctypes as c
+
+        if len(encoded) > hero_codec.encoded_limit(expected, codec):
+            raise ValueError(f'oversized LZ4 asset {path}')
+        hero_codec.verify_crc(encoded, checksum)
+        pixels = bytearray(expected)
+        hero_codec.decode(c.c_char_p(encoded), len(encoded), (c.c_uint8 * expected).from_buffer(pixels), expected)
+        return pixels
     inflater = zlib.decompressobj()
     pixels = inflater.decompress(encoded, expected + 1)
     if len(pixels) != expected or not inflater.eof or inflater.unused_data:
@@ -138,13 +153,12 @@ def inflate(path, expected, packed_size=None):
 
 def load_manifest(root):
     manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
-    if manifest['format'].lower() != 'xrgb8888-zlib':
-        raise ValueError('tint worker requires xrgb8888-zlib base frames')
-    width, height = manifest['width'], manifest['height']
-    if not 0 < width <= 336 or not 0 < height <= 428:
-        raise ValueError('invalid hero frame size')
+    codec = hero_codec.BASE_EXT.get(manifest['format'].lower())
+    if codec not in ('z', 'lz4'):
+        raise ValueError('tint worker requires compressed XRGB8888 base frames')
+    width, height, count, _ = pack_geometry(manifest)
     frames = sorted(manifest['frames'], key=lambda row: row['index'])
-    if [row['index'] for row in frames] != list(range(manifest['frame_count'])) or not frames:
+    if [row['index'] for row in frames] != list(range(count)):
         raise ValueError('invalid frame indices')
     stats = {}
     packed = 'pack_id' in manifest
@@ -163,7 +177,9 @@ def load_manifest(root):
         if 'spool_masks' in row or 'empty_patches' in row:
             raise ValueError('Home requires the printer-only asset pack')
         for variant in VARIANTS:
-            record(frame_name(row, variant), row.get('bytes', {}).get(variant), width * height * 4 + 4096)
+            hero_codec.frame_crc(row, variant, codec)
+            record(frame_name(row, variant, codec), row.get('bytes', {}).get(variant),
+                   hero_codec.encoded_limit(width * height * 4, codec))
             layers = row.get('filament', {}).get(variant, {})
             for kind, bpp in (('patch', 4), ('mask', 1)):
                 rect = layers.get(kind)
@@ -207,6 +223,7 @@ def generate(root, cache, sig):
         raise InterruptedError('insufficient available memory')
     manifest, frames, identity = load_manifest(root)
     width, height = manifest['width'], manifest['height']
+    codec = hero_codec.BASE_EXT[manifest['format'].lower()]
     sized_pack = 'pack_id' in manifest
     color = int(key, 16)
     tables = tuple(channel_table((color >> shift) & 255) for shift in (0, 8, 16))
@@ -226,7 +243,7 @@ def generate(root, cache, sig):
             if parent and os.getppid() != parent:
                 raise InterruptedError('parent app exited')
             row = frames[index]
-            pending = [(variant, dest / variant / f'f{index:03d}.z') for variant in VARIANTS]
+            pending = [(variant, dest / variant / f'f{index:03d}.{codec}') for variant in VARIANTS]
             pending = [(variant, path) for variant, path in pending if not path.is_file()]
             if not pending:
                 continue
@@ -236,8 +253,11 @@ def generate(root, cache, sig):
                 minimum_available = min(minimum_available, available_kib())
                 if minimum_available < CHILD_MIN_AVAILABLE_KIB:
                     raise InterruptedError('insufficient available memory')
-                pixels = bytearray(inflate(root / frame_name(row, variant), width * height * 4,
-                                           row['bytes'][variant] if sized_pack else None))
+                pixels = inflate(root / frame_name(row, variant, codec), width * height * 4,
+                                 row['bytes'][variant] if sized_pack else None, codec,
+                                 hero_codec.frame_crc(row, variant, codec))
+                if codec == 'z':
+                    pixels = bytearray(pixels)
                 layers = row.get('filament', {}).get(variant, {})
                 patch = layers.get('patch')
                 mask = layers.get('mask')
@@ -249,7 +269,12 @@ def generate(root, cache, sig):
                     alpha = inflate(root / mask['file'], mask['w'] * mask['h'],
                                     mask['bytes'] if sized_pack else None)
                     composite(pixels, width, mask, alpha, tables)
-                atomic_write(path, zlib.compress(pixels, COMPRESSION_LEVEL))
+                if codec == 'lz4':
+                    block = hero_codec.encode_block(pixels)
+                    payload = block + zlib.crc32(block).to_bytes(4, 'little')
+                else:
+                    payload = zlib.compress(pixels, COMPRESSION_LEVEL)
+                atomic_write(path, payload)
                 written += 1
         atomic_write(dest / 'complete', (identity + '\n').encode())
         for path in cache.iterdir():

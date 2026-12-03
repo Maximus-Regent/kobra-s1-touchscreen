@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Exercise Home hero input, actual LVGL damage, and asynchronous frame publication.
+
+KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-hero-scrub.py
+KOBRA_HERO_DIR can point to any compatible pack, including a 120-frame fixture.
+"""
+import ctypes as c
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import zlib
+
+APP = Path(__file__).resolve().parents[2] / 'app'
+sys.path[:0] = [os.environ['KOBRA_HOST_LVGL'], str(APP)]
+
+import lvgl as lv
+import hero_codec
+from hero3d import Hero3D, _Pixels
+from hero_layout import HOME_HERO_RECT
+
+
+def widget_event(widget, callback, code):
+    if '_callbacks' not in vars(widget):
+        widget._callbacks = {}
+    widget.add_event_cb(callback, code, None)
+
+
+def check_native_codec():
+    codec = hero_codec.library()
+    if codec is None:
+        assert not os.environ.get('KOBRA_HERO_CODEC_LIB'), 'could not load the requested host codec'
+        return
+    raw = bytearray(bytes(range(256)) * 400)
+    encoded = hero_codec.encode_block(raw)
+    target = c.create_string_buffer(len(raw))
+    source = c.c_char_p(encoded)
+    hero_codec.decode(source, len(encoded), target, len(raw))
+    assert target.raw == raw
+    checksum = zlib.crc32(encoded)
+    hero_codec.verify_crc(encoded, checksum)
+    corrupt = bytearray(encoded)
+    corrupt[len(corrupt) // 2] ^= 1
+    try:
+        hero_codec.verify_crc(corrupt, checksum)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('accepted a same-length LZ4 CRC mismatch')
+    assert codec.kobra_lz4_decode(source, len(encoded) - 1, target, len(raw)) != 0
+    assert codec.kobra_lz4_decode(source, len(encoded), target, len(raw) - 1) != 0
+
+    w, h = 7, 7
+    mask = bytearray((index * 13) % 53 for index in range(w * h))
+    alpha = (c.c_uint8 * len(mask)).from_buffer(mask)
+    rgba = c.create_string_buffer(w * h * 4)
+    expected = _Pixels(w * h * 4)
+    expected.view[3::4] = mask
+    expected.add_tube_rim(mask, w, h, 0x110804)
+    codec.kobra_expand_mask(rgba, alpha, w, h, 0x110804)
+    assert rgba.raw == expected.view
+
+
+def run():
+    ffi, lib = lv.ffi, lv._lvgl
+    lv.init()
+    display = lv.display_create(800, 480)
+    pixels = ffi.new('uint8_t[]', 800 * 480 * 4)
+    display.set_buffers(pixels, None, 800 * 480 * 4, lv.DISPLAY_RENDER_MODE.PARTIAL)
+    lib.lv_display_set_color_format(display._pointer, 0x11)
+    areas = []
+
+    @ffi.callback('void (*)(lv_display_t*, lv_area_t*, uint8_t*)')
+    def flush(_display, area, _pixels):
+        areas.append((area.x1, area.y1, area.x2, area.y2))
+        lib.lv_display_flush_ready(_display)
+
+    display.set_flush_cb(flush)
+    touch = lv.indev_create()
+    touch.set_type(lv.INDEV_TYPE.POINTER)
+    touch.set_display(display)
+    touch.get_read_timer().pause()
+    x, y, pressed = 0, 0, False
+
+    @ffi.callback('void (*)(lv_indev_t*, lv_indev_data_t*)')
+    def read(_touch, data):
+        data.point.x, data.point.y, data.state = x, y, pressed
+
+    touch.set_read_cb(read)
+    x0, y0, _, _ = HOME_HERO_RECT
+    light = False
+    cache_allowed = True
+    with tempfile.TemporaryDirectory() as cache:
+        hero = Hero3D(APP, display, touch, lambda: light, lambda: True, lambda: False, cache,
+                      widget_event=widget_event, delete_widgets=lambda widget: widget.delete(), can_cache=lambda: cache_allowed)
+        hero.set_color(0x3778c2)
+        assert hero.attach_home(lv.screen_active())
+        if os.environ.get('KOBRA_HERO_DISPLAY_LIB'):
+            assert hero.set_display_status(('ready', 0, 0, None))
+            if hero.shown.display is not None:
+                assert hero.shows_display_status
+        x, y = x0 + 35, y0 + 130
+        tick = time.monotonic()
+
+        def pump(seconds):
+            nonlocal tick
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                elapsed_ms = int((time.monotonic() - tick) * 1000)
+                if elapsed_ms > 0:
+                    tick += elapsed_ms / 1000
+                    lv.tick_inc(elapsed_ms)
+                lv.timer_handler()
+                time.sleep(.001)
+
+        def wait_for(check):
+            end = time.monotonic() + 2
+            while not check() and time.monotonic() < end:
+                pump(.004)
+            assert check(), (hero.phase, hero.frame, hero.position)
+
+        pump(.035)
+        areas.clear()
+        real_decode = hero.frames.decode
+        entered, release = threading.Event(), threading.Event()
+        decode_threads = []
+
+        def gated_decode(key):
+            decode_threads.append(threading.get_ident())
+            entered.set()
+            if not release.wait(2):
+                raise AssertionError('test did not release the decoder')
+            return real_decode(key)
+
+        hero.frames.decode = gated_decode
+        pressed = True
+        touch.read()
+        assert hero.pressed
+        x += 84
+        touch.read()
+        assert entered.wait(.5)
+        assert hero.frame == 0 and hero.position != 0
+        assert decode_threads == [hero.frames.thread.ident] and decode_threads[0] != threading.get_ident()
+        # Supersede a request before its decode finishes, across a direction reversal.
+        x -= 40
+        touch.read()
+        target = round(44 * (5 / 7) / hero.assets.step)
+        release.set()
+        wait_for(lambda: hero.frame == target and areas)
+        assert all(x0 <= left <= right < x0 + hero.assets.width and
+                   y0 <= top <= bottom <= min(479, y0 + hero.assets.height - 1)
+                   for left, top, right, bottom in areas), areas
+        assert areas, 'LVGL never flushed the updated hero'
+
+        # Fresh movement produces a coast. A held finger releases without one.
+        for _ in range(7):
+            x += 18
+            touch.read()
+            pump(.011)
+        before = hero.position
+        pressed = False
+        touch.read()
+        assert hero.phase == 'coast'
+        wait_for(lambda: hero.timer is None and hero.phase == 'idle')
+        assert hero.position > before and hero.frame == round(hero.position) % hero.assets.count
+        assert hero.frames.cache and hero.frames.cache_bytes <= hero.frames.max_bytes
+        current = hero.shown
+        cache_allowed = False
+        hero.shed_frames()
+        assert not hero.frames.cache and hero.shown is current
+
+        pressed = True
+        touch.read()
+        x -= 42
+        touch.read()
+        pump(.10)
+        pressed = False
+        touch.read()
+        assert hero.phase != 'coast'
+        wait_for(lambda: hero.timer is None)
+        assert not hero.frames.cache
+        assert hero.frame
+        wait_for(lambda: hero.timer is None)
+        hero.return_due = 0
+        hero.update(hero.color, allow_intro=True)
+        assert hero.phase == 'return'
+        wait_for(lambda: hero.frame == 0 and hero.timer is None)
+
+        light = True
+        hero.set_color(0x110804)
+        hero.update(hero.color, allow_intro=False, front=True)
+        wait_for(lambda: hero.frame == 0 and hero.variant and hero.shown.key[2] == 0x110804)
+        assert hero.timer is None
+        attempts = []
+
+        def out_of_memory_once(key):
+            attempts.append(time.perf_counter())
+            if len(attempts) == 1:
+                raise MemoryError('fixture OOM')
+            return real_decode(key)
+
+        hero.frames.decode = out_of_memory_once
+        light = False
+        hero.update(hero.color, allow_intro=False, front=True)
+        wait_for(lambda: not hero.variant and hero.timer is None)
+        assert hero.ok and len(attempts) == 2 and attempts[1] - attempts[0] >= .25
+
+        def unexpected(key):
+            raise RuntimeError('fixture decoder failure')
+
+        hero.frames.decode = unexpected
+        light = True
+        hero.update(hero.color, allow_intro=False, front=True)
+        wait_for(lambda: not hero.ok)
+        assert hero.timer is None and not hero.variant
+        thread = hero.frames.thread
+        hero.image.delete()
+        thread.join(timeout=1)
+        assert not thread.is_alive()
+
+
+if __name__ == '__main__':
+    check_native_codec()
+    run()
+    print('Home hero scrub, damage, coast, colour/light switch and memory shed passed')

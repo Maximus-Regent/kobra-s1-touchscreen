@@ -71,7 +71,8 @@ def stat(path, *args, **kwargs):
 with patch('os.stat', stat):
     assets = _Assets(packed)
     manifest, frames, identity = load_manifest(packed)
-assert assets.identity == identity == manifest['pack_id']
+assert assets.identity == identity
+assert identity != manifest['pack_id']
 
 digest = hashlib.sha256(b'kobra-hero-pack-v1\0')
 for row in frames:
@@ -82,7 +83,7 @@ for row in frames:
         payload = (packed / name).read_bytes()
         assert len(payload) == size
         digest.update(name.encode() + b'\0' + hashlib.sha256(payload).digest())
-assert digest.hexdigest() == identity
+assert digest.hexdigest() == manifest['pack_id']
 
 with tempfile.TemporaryDirectory(dir=fixture) as directory:
     legacy = Path(directory)

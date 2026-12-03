@@ -213,6 +213,17 @@ class Renderer:
         actual_view = app.view[1]
         if actual_view != view or lv.screen_active()._pointer != app.scr._pointer or app.failed_view:
             raise RuntimeError(f'{name}: wanted {view}, got {app.view!r} (failed view {app.failed_view!r})')
+        if view == 'home' and (busy := app.current.snapshot_busy) is not None:
+            deadline = time.perf_counter() + 3
+            while busy():
+                if time.perf_counter() >= deadline:
+                    raise RuntimeError(f'{name}: Home hero did not settle before capture')
+                # Let the decoder run without shifting later cases on the synthetic clock.
+                time.sleep(.002)
+                hero = app.current.hero3d
+                if hero.timer is not None:
+                    hero.timer.ready()
+                lv.timer_handler()
         if overlay and not app.modal_open():
             raise RuntimeError(f'{name}: expected an open overlay')
         lv._lvgl.lv_refr_now(lv.ffi.NULL)

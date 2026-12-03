@@ -15,12 +15,14 @@
 #include <time.h>
 #include <unistd.h>
 #include <zlib.h>
+#include "lz4.h"
+#include "lz4hc.h"
 
 #ifndef HERO_TINT_MEMINFO
 #define HERO_TINT_MEMINFO "/proc/meminfo"
 #endif
 
-enum { RUN_MEMORY_KIB = 63 * 1024, MAX_FRAMES = 360 };
+enum { RUN_MEMORY_KIB = 63 * 1024, MAX_WIDTH = 800, MAX_HEIGHT = 480, MAX_FRAMES = 360 };
 static int run_memory_kib = RUN_MEMORY_KIB;
 static int grow_memory_kib = 0;
 
@@ -98,7 +100,12 @@ static unsigned read_u32(void)
     return bytes[0] | (unsigned)bytes[1] << 8 | (unsigned)bytes[2] << 16 | (unsigned)bytes[3] << 24;
 }
 
-static void read_asset(struct asset *asset, unsigned width, unsigned height, unsigned bpp)
+static size_t encoded_limit(unsigned bytes, int lz4)
+{
+    return lz4 ? (size_t)LZ4_compressBound((int)bytes) : bytes + 4096u;
+}
+
+static void read_asset(struct asset *asset, unsigned width, unsigned height, unsigned bpp, int lz4)
 {
     unsigned length = read_u32();
     asset->bytes = 0;
@@ -114,11 +121,11 @@ static void read_asset(struct asset *asset, unsigned width, unsigned height, uns
     asset->path[length] = '\0';
     if (strlen(asset->path) != length || asset->x >= width || asset->y >= height ||
         !asset->w || !asset->h || asset->w > width - asset->x || asset->h > height - asset->y ||
-        !asset->bytes || asset->bytes > asset->w * asset->h * bpp + 4096)
+        !asset->bytes || asset->bytes > encoded_limit(asset->w * asset->h * bpp, lz4))
         fail("invalid asset bounds or size", asset->path);
 }
 
-static void decode(const struct asset *asset, unsigned bpp, uint8_t *encoded, uint8_t *pixels)
+static void decode(const struct asset *asset, unsigned bpp, uint8_t *encoded, uint8_t *pixels, int lz4, uint32_t checksum)
 {
     FILE *file = fopen(asset->path, "rb");
     if (!file)
@@ -129,6 +136,13 @@ static void decode(const struct asset *asset, unsigned bpp, uint8_t *encoded, ui
     if (size != asset->bytes || extra != EOF || error)
         fail("asset length changed", asset->path);
     uLong input = size, output = asset->w * asset->h * bpp;
+    if (lz4) {
+        if (crc32(0, encoded, (uInt)input) != checksum)
+            fail("LZ4 asset CRC mismatch", asset->path);
+        if (LZ4_decompress_safe((const char *)encoded, (char *)pixels, (int)input, (int)output) != (int)output)
+            fail("invalid LZ4 asset", asset->path);
+        return;
+    }
     if (uncompress2(pixels, &output, encoded, &input) != Z_OK ||
         input != size || output != asset->w * asset->h * bpp)
         fail("invalid zlib asset", asset->path);
@@ -228,10 +242,11 @@ static int regular_file(const char *path)
 
 int main(int argc, char **argv)
 {
-    if (argc != 8 || !hex(argv[2], 6) || !hex(argv[3], 64))
-        fail("expected CACHE RGB PACK_ID WIDTH HEIGHT FRAMES PARENT", "");
+    if ((argc != 8 && !(argc == 9 && !strcmp(argv[8], "lz4"))) || !hex(argv[2], 6) || !hex(argv[3], 64))
+        fail("expected CACHE RGB PACK_ID WIDTH HEIGHT FRAMES PARENT [lz4]", "");
+    int lz4 = argc == 9;
     const char *cache = argv[1], *sig = argv[2], *identity = argv[3];
-    unsigned width = number(argv[4], 336), height = number(argv[5], 428), count = number(argv[6], MAX_FRAMES);
+    unsigned width = number(argv[4], MAX_WIDTH), height = number(argv[5], MAX_HEIGHT), count = number(argv[6], MAX_FRAMES);
     pid_t parent = (pid_t)number(argv[7], INT_MAX);
     const char *adaptive = getenv("KOBRA_TINT_MIN_KIB");
     if (adaptive && !strcmp(adaptive, "45056")) {
@@ -242,7 +257,10 @@ int main(int argc, char **argv)
     }
     check_budget(parent);
 
-    size_t size = width * height * 4, capacity = size + 4096;
+    size_t size = width * height * 4, capacity = encoded_limit((unsigned)size, 0);
+    size_t base_limit = encoded_limit((unsigned)size, lz4) + (lz4 ? 4 : 0);
+    if (base_limit > capacity)
+        capacity = base_limit;
     uint8_t *base = allocate_frame(size, 2 * size + capacity);
     uint8_t *layer = allocate_frame(size, size + capacity);
     uint8_t *encoded = allocate_frame(capacity, capacity);
@@ -271,31 +289,41 @@ int main(int argc, char **argv)
     for (unsigned i = 0; i < 2 * count; ++i) {
         check_budget(parent);
         unsigned index = read_u32(), light = read_u32();
+        uint32_t checksum = lz4 ? read_u32() : 0;
         if (index >= count || light >= 2 || seen[index][light]++)
             fail("invalid frame plan index", "");
         struct asset assets[3];
         for (unsigned j = 0; j < 3; ++j)
-            read_asset(&assets[j], width, height, j == 2 ? 1 : 4);
+            read_asset(&assets[j], width, height, j == 2 ? 1 : 4, j == 0 && lz4);
         if (!assets[0].bytes || assets[0].w != width || assets[0].h != height)
             fail("missing full base frame", "");
         char name[16];
-        snprintf(name, sizeof name, "f%03u.z", index);
+        snprintf(name, sizeof name, "f%03u.%s", index, lz4 ? "lz4" : "z");
         joined(path, variants[light], name);
         if (regular_file(path))
             continue;
-        decode(&assets[0], 4, encoded, base);
+        decode(&assets[0], 4, encoded, base, lz4, checksum);
         for (unsigned j = 1; j < 3; ++j) {
             if (!assets[j].bytes)
                 continue;
             unsigned bpp = j == 2 ? 1 : 4;
-            decode(&assets[j], bpp, encoded, layer);
+            decode(&assets[j], bpp, encoded, layer, 0, 0);
             composite(base, width, &assets[j], layer, colour, bpp);
         }
         uLong length = capacity;
         if (grow_memory_kib)
             check_budget(parent);
-        if (compress2(encoded, &length, base, size, 3) != Z_OK)
-            fail("cannot compress tint frame", path);
+        if (lz4) {
+            length = LZ4_compress_HC((const char *)base, (char *)encoded, (int)size, (int)capacity - 4,
+                                     LZ4HC_CLEVEL_DEFAULT);
+            if (!length)
+                fail("cannot compress LZ4 tint frame", path);
+            uint32_t crc = crc32(0, encoded, (uInt)length);
+            for (unsigned shift = 0; shift < 32; shift += 8)
+                encoded[length++] = (uint8_t)(crc >> shift);
+        } else if (compress2(encoded, &length, base, size, 3) != Z_OK) {
+            fail("cannot compress zlib tint frame", path);
+        }
         atomic_write(path, encoded, length);
     }
     if (fgetc(stdin) != EOF || ferror(stdin))
