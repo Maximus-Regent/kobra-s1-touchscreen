@@ -1,7 +1,7 @@
 """Background PNG decoding with a bounded cache of display-size LVGL sources."""
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 import ctypes as ct
+from functools import cached_property
 import hashlib
 import logging
 import mmap
@@ -145,13 +145,6 @@ class ThumbnailCache:
         self._memory_warned = False
         self._publish_warned = False
         self.worker = None
-        try:
-            self.decoder = PngDecoder()
-        except (OSError, AttributeError) as error:
-            log.warning('Thumbnail decoder lookup %s failed (%s %r)',
-                        getattr(error, 'name', None) or 'libpng16.so.16',
-                        type(error).__name__, error, exc_info=True)
-            self.decoder = None
         self.timer = lv.timer_create(self._pump, 80, None)
         self.timer.pause()
 
@@ -161,6 +154,16 @@ class ThumbnailCache:
             self._detach(lv.ffi.cast('lv_obj_t *', target))
 
         self._release = release
+
+    @cached_property
+    def decoder(self):
+        try:
+            return PngDecoder()
+        except (OSError, AttributeError) as error:
+            log.warning('Thumbnail decoder lookup %s failed (%s %r)',
+                        getattr(error, 'name', None) or 'libpng16.so.16',
+                        type(error).__name__, error, exc_info=True)
+            return None
 
     def apply(self, image, path, stat, width, height):
         lv = self.lv
@@ -341,6 +344,8 @@ class ThumbnailCache:
 
     def _submit(self, notify, fn, *args):
         if self.worker is None:
+            from concurrent.futures import ThreadPoolExecutor
+
             self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='thumbs',
                                              initializer=lower_worker_priority)
         future = self.worker.submit(fn, *args)

@@ -459,7 +459,7 @@ Home (pri) 376 + Restart screen (n) 384.
 | **Error (command failed)** | Error card (§3.12). | Dismiss on OK, navigation, or when the start error resolves. |
 | **Error (print/printer)** | Error screen (§4.10). | One primary that gets the user moving again. |
 | **Offline** | §4.11; after 45 s the recovery actions appear in the action row. | `OFFLINE` fills the left status slot. Readings keep their last values. |
-| **Dimmed / wake** | Backlight to 70/255 after 3 min idle (browse, print, done); no UI change, so there's nothing to redraw. The wake tap is swallowed (`GUARD`), so it never presses anything. Attention states (paused, error, done, offline) wake the screen. | |
+| **Dimmed / wake** | Backlight fades to 70/255 after 3 min idle (browse, print, done). A touch wakes the display and is consumed until lift. Attention changes, including a late filament runout, wake the screen. Brightening starts after the refreshed frame is complete. | |
 | **Pressed** | Fill change on the touch-down frame (§1.3); motion owns the release. | |
 | **Selected** | 3 px `TX` outline for a choice, `S3` for navigation. Active filament can carry its accent outline. | |
 

@@ -45,7 +45,7 @@ Set these variables in the app's launch environment. The packaged defaults are r
 | `KOBRA_ICON_FMT` | `A8` | Icon pack format |
 | `KOBRA_HERO_DIR`, `KOBRA_ACE_DIR`, `KOBRA_CACHE` | under the app dir | Override the asset and cache paths |
 | `KOBRA_DEBUG`, `KOBRA_DEMO`, `KOBRA_TAB`, `KOBRA_FILE` | unset | Diagnostics, demo states (`printing`, `paused`), and the start tab and file for development |
-| `KOBRA_PERF`, `KOBRA_PERF_PATH`, `KOBRA_PROFILE_STARTUP`, `KOBRA_INSTANT_NAV_TRACE` | off | Instrumentation |
+| `KOBRA_PERF`, `KOBRA_PERF_PATH`, `KOBRA_PROFILE_STARTUP`, `KOBRA_PROFILE_WAKE`, `KOBRA_INSTANT_NAV_TRACE` | off | Instrumentation |
 
 The supervisor sets `UI_NICE=10` (and `UI_NICE_START`) and `TZ`, and it appends the vendor library directory to
 the Python child's `LD_LIBRARY_PATH`. `kms-tunables.sh` exposes four system-wide kernel tunables:

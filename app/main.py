@@ -11,7 +11,7 @@ PROFILE_STARTUP = os.environ.get('KOBRA_PROFILE_STARTUP') == '1'
 if PROFILE_STARTUP:
     _startup_profile = [('main entered', time.monotonic())]
 
-from functools import lru_cache
+from functools import cached_property, lru_cache
 import gc
 import logging
 import logging.handlers
@@ -57,7 +57,7 @@ from heap_trim import HeapTrim  # noqa: E402
 from fbdev_180 import DisplayPipeline
 from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SNAPSHOT_LIMIT, available_kib
 from memory_budget import GROW_KIB, GROW_MARGIN_KIB, REARM_KIB, TINT_CANCEL_KIB, TINT_RESERVE_KIB, MemoryBudget
-from kms_restore import set_backlight
+from kms_restore import backlight_can_ramp, set_backlight
 from queued_pointer import QueuedPointer  # noqa: E402
 from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_image_source, thumbnail_source
@@ -65,7 +65,8 @@ from ui_events import GROWTH_INVALIDATED, GROWTH_READY, MEMORY_CHANGED, WakePipe
 from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
 from ui_motion import (Motion, LinearFill, ScrollSurface, FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
-                       PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK)
+                       PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK,
+                       BrightnessRamp, BACKLIGHT_DIM_S, BACKLIGHT_WAKE_S)
 from ui_type import GlyphWarmup, create_font
 from touch_gesture import Contact
 if PROFILE_STARTUP:
@@ -84,12 +85,13 @@ elif tuned_error is not None:
 
 ICONS = '/useremain/rinkhals/.current/opt/rinkhals/ui/assets/MaterialIcons-Regular.ttf'
 DEBUG = os.environ.get('KOBRA_DEBUG')
+PROFILE_WAKE = os.environ.get('KOBRA_PROFILE_WAKE') == '1'
 DEMO = os.environ.get('KOBRA_DEMO')  # "printing" | "paused" to preview a state without printing
 
 
-def startup_event(event):
+def startup_event(event, uptime=None):
     # Linux CLOCK_MONOTONIC shares the boot origin with /proc/uptime during startup.
-    log.info('[startup uptime=%.3f] %s', time.monotonic(), event)
+    log.info('[startup uptime=%.3f] %s', time.monotonic() if uptime is None else uptime, event)
 
 
 W, H = 800, 480
@@ -173,9 +175,13 @@ LUCIDE = os.path.join(HERE, 'assets', 'lucide-sub.ttf')
 def font(size, w='m'):
     k = (size, w)
     if k not in _fonts:
+        if PROFILE_STARTUP:
+            begin = time.monotonic()
         path = (LUCIDE if w == 'i' else CJK if w == 'cjk' else
                 os.path.join(HERE, 'fonts', 'Inter-%s.ttf' % WEIGHTS[w]))
         _fonts[k] = create_font(path, size, w)
+        if PROFILE_STARTUP:
+            startup_event('font %s %d px loaded (%.1fms)' % (w, size, (time.monotonic() - begin) * 1000))
     return _fonts[k]
 
 
@@ -199,11 +205,15 @@ class Icons:
             self.ok = True
         except Exception as e:
             log.info('icon pack unavailable (%s); using the Lucide font', e)
+
+    @cached_property
+    def glyphs(self):
         try:
             import json
-            self.glyphs = json.load(open(os.path.join(HERE, 'assets', 'lucide-sub.json')))
-        except Exception:
-            self.glyphs = {}
+            with open(os.path.join(HERE, 'assets', 'lucide-sub.json')) as index:
+                return json.load(index)
+        except (OSError, ValueError):
+            return {}
 
     def get(self, name, size):
         k = '%s_%d' % (name, size)
@@ -1335,9 +1345,9 @@ class App:
         self.growth_rail_remaining = 0
         self.growth_rail_retry = 0
         self.visible_file_paths = frozenset()
-        self.initial_status_deadline = time.monotonic() + OFFLINE_GRACE_S
+        status_started = time.monotonic()
+        self.initial_status_deadline = status_started + OFFLINE_GRACE_S
         self.moon = Moon(notify=self.ui_wake.notify, defer_background=tab != 'start')
-        self.backlight(255)
         if HOTPATH_TUNING:
             # Collect imports before the input device starts accepting touches.
             gc.collect()
@@ -1345,6 +1355,8 @@ class App:
         global MOTION, _thumb_cache, ICONS_
         ICONS_ = Icons()
         self.glyph_warmup = GlyphWarmup(_fonts, font)
+        if PROFILE_STARTUP:
+            startup_event('LVGL and icon pack initialized')
         self.disp = lv.linux_fbdev_create()
         lv.linux_fbdev_set_file(self.disp, '/dev/fb0')
         self.disp.set_rotation(lv.DISPLAY_ROTATION._180)
@@ -1371,6 +1383,9 @@ class App:
         self.press_fbdev_until = 0.0
         # Record scanout before Motion clears its press flag on REFR_READY.
         widget_event(self.disp, self.note_press_paint, lv.EVENT_CODE.REFR_READY)
+        self.wake_ready_us = 0
+        self.wake_trace = None
+        self.brightness = BrightnessRamp(lv, self.backlight_step, backlight_can_ramp)
         MOTION = Motion(lv, self.disp, widget_event)
         self.finish_contact_safe = safe(self.finish_contact)
         self.contact_timer = lv.timer_create(self.finish_contact_safe, FRAME_MS, None)
@@ -1505,17 +1520,16 @@ class App:
                 time.sleep(.25)
             self.start_file = self.moon.files[int(os.environ.get('KOBRA_FILE', '0'))]['path'] if self.moon.files else None
         self.tab = tab
-        deadline = time.monotonic() + .35
-        while not self.moon.state.get('online'):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            time.sleep(min(.02, remaining))
+        deadline = (time.monotonic() if self.boot_player_pending or tab == 'start' else status_started) + .35
+        if not self.moon.state.get('online'):
+            self.moon.wait_initial_status(max(0., deadline - time.monotonic()))
         widget_event(self.disp, self.startup_frame, lv.EVENT_CODE.REFR_READY)
         self.update_priority()
+        if PROFILE_STARTUP:
+            build = time.monotonic()
         self.render()
         if PROFILE_STARTUP:
-            startup_event('first view built: %s' % self.view[1])
+            startup_event('first view built: %s (%.1fms)' % (self.view[1], (time.monotonic() - build) * 1000))
             setup = time.monotonic()
         # The optional player has released fb0 before we snapshot it into KMS pages.
         self.display_pipeline = self.create_display_pipeline()
@@ -1538,6 +1552,10 @@ class App:
         # than just the end of LVGL drawing into the back page.
         scanout_ns = self.display_pipeline.present(wait_all=True) if self.display_pipeline is not None else None
         if not self.first_frame_rendered:
+            if PROFILE_STARTUP:
+                startup_event('first complete frame: %s (%s)' %
+                              (self.view[1], 'KMS' if scanout_ns is not None else 'fbdev flush'),
+                              scanout_ns / 1e9 if scanout_ns is not None else None)
             reveal = self.boot_reveal
             if scanout_ns is not None and reveal and reveal.buffer is not None:
                 frame = reveal.frame
@@ -1671,7 +1689,7 @@ class App:
         return self.snapshots is not None and self.snapshots.reject_press(timestamp_us)
 
     def guard(self, for_press=False):
-        if self.dimmed:
+        if self.dimmed or self._wake_pending:
             return True
         if not self.moon.state.get('online') and self.view != VIEWS['offline']:
             return True
@@ -1682,15 +1700,18 @@ class App:
 
     def wake_on_press(self):
         self.last_touch = time.monotonic()
+        report_us = getattr(self.pointer, 'press_timestamp_us', None)
+        if self.dimmed:
+            self.wake('touch', report_us)
+            return True
+        if self._wake_pending or (report_us is not None and report_us < self.wake_ready_us):
+            return True
         if self.memory_budget is not None:
             home = self.screens.get(BROWSE_VIEWS['home'])
             if (hero := getattr(home, 'hero3d', None)) is not None:
                 hero.stop_tint()
         if self.snapshots is not None:
             self.snapshots.note_input(self.last_touch)
-        if self.dimmed:
-            self.wake()
-            return True
         return False
 
     def touch_pressed(self):
@@ -1981,34 +2002,75 @@ class App:
             self.reset_files_motion(view)
 
     def backlight(self, v):
-        set_backlight(v)
+        return set_backlight(v)
+
+    def backlight_step(self, value):
+        written = self.backlight(value)
+        if value == 255 and self.wake_trace is not None:
+            source, started_ns = self.wake_trace
+            elapsed = (time.monotonic_ns() - started_ns) / 1e6
+            log.info('[wake] %s %s %.1fms', source, 'full brightness requested' if written is not False
+                     else 'full brightness write failed', elapsed)
+            self.wake_trace = None
+        return written
 
     def dim(self):
-        self._wake_pending = False
-        self.backlight(DIM_LEVEL)
         self.dimmed = True
         if (hero := self.active_home_hero()) is not None:
             hero.suspend()
+            hero.stop_tint()
+        self.brightness.fade_to(DIM_LEVEL, BACKLIGHT_DIM_S)
 
-    def wake(self):
+    def wake(self, source='attention', report_us=None):
         if DEBUG:
             log.info('dbg wake')
+        if PROFILE_WAKE:
+            clock = 'evdev' if report_us is not None else 'dispatch'
+            self.wake_trace = f'{source}/{clock}', report_us * 1000 if report_us is not None else time.monotonic_ns()
         self._wake_pending = True
         self.dimmed = False
         self.last_touch = time.monotonic()
         self.request_update()
 
-    def show_bright_frame(self):
-        if self.snapshots is not None and self.snapshots.pipelined_active:
-            self.snapshots.cancel()
-            self.backlight(255)
-            return
-        if self.display_pipeline is not None:
-            self.display_pipeline.service()
+    def present_current_frame(self):
+        display = self.display_pipeline
+        if display is not None:
+            display.service()
+        kms = display is not None and display.drm_fd is not None
         lv.refr_now(self.disp)
-        if self.display_pipeline is not None:
-            self.display_pipeline.present(wait_all=True)
+        if display is None:
+            return False
+        display.present(wait_all=True)
+        if kms and display.drm_fd is None:
+            # A failed flip switches the display to fbdev and requests a redraw.
+            display.service()
+            lv.refr_now(self.disp)
+        return display.drm_fd is not None
+
+    def show_bright_frame(self):
+        self.present_current_frame()
         self.backlight(255)
+        self.request_update()
+
+    def service_display_wake(self):
+        if self.snapshots is not None and self.snapshots.transition is not None:
+            self.snapshots.cancel()
+            return
+        # Resolve queued printer state, including an attention overlay, while
+        # the old frame is still dim. Keep speculative work blocked until paint.
+        self.update_due(self.update_timer)
+        if not self.present_current_frame():
+            # A complete fbdev write has no flip event. Allow the panel to scan it.
+            time.sleep((FRAME_MS + 1) / 1000)
+        available_ns = time.monotonic_ns()
+        self.wake_ready_us = available_ns // 1000
+        self._wake_pending = False
+        if self.wake_trace is not None:
+            source, started_ns = self.wake_trace
+            log.info('[wake] %s first interactive frame %.1fms', source, (available_ns - started_ns) / 1e6)
+        self.brightness.fade_to(255, BACKLIGHT_WAKE_S)
+        if self.memory_budget is not None:
+            self.schedule_growth()
         self.request_update()
 
     def hard_exit(self, code):
@@ -3060,7 +3122,8 @@ class App:
             if (target > 0 or self.view == BROWSE_VIEWS['controls']) and now < stamp + 4 < deadline:
                 deadline = stamp + 4
         if not finger:
-            if not self.dimmed and self.view[0] in ('browse', 'print', 'done'):
+            if (not self.dimmed and not self._wake_pending and not getattr(self.pointer, 'physical_down', False)
+                    and self.view[0] in ('browse', 'print', 'done')):
                 deadline = min(deadline, self.last_touch + DIM_AFTER)
             if not modal:
                 if self.display_pipeline is not None:
@@ -3197,11 +3260,16 @@ class App:
         if not self.moon.busy.get('filament'):
             self.load_progress = 0.0, None
         state = self.pstate()
-        attention_changed = self.attn != (want[0], state)
+        runout = state == 'paused' and paused_runout(self.st())[0]
+        notice = self.moon.notice
+        attention = want[0], state, runout, notice[2] if notice is not None and notice[1] else None
+        previous = self.attn
+        attention_changed = previous != attention
         if attention_changed:
-            if self.attn is not None and self.dimmed:
+            if self.dimmed and previous is not None and (
+                    previous[:2] != attention[:2] or runout or attention[3] is not None):
                 self.wake()
-            self.attn = want[0], state
+            self.attn = attention
         retry = self.current is not self.screens.get(want) and now >= self.retry_at
         finishing_effect = (self.snapshots is not None and self.snapshots.transition is not None
                             and self.printmode.target(now) != self.printmode.lean)
@@ -3216,7 +3284,7 @@ class App:
                 if not finger:
                     self.refresh_overlay()
             elif not self.dimmed and self.printmode.allow_live(
-                    now, immediate=attention_changed or pk != self.last_live_pending):
+                    now, immediate=self._wake_pending or attention_changed or pk != self.last_live_pending):
                 self.last_live_pending = pk
                 # The offline timeout can elapse without a new state snapshot.
                 if not finger and (self.parts_changed(self.current) or want == VIEWS['offline']):
@@ -3255,7 +3323,9 @@ class App:
         if not self._wake_pending and now >= self.last_k3 + 5:
             self.last_k3 = now
             self.keep_stock_paused()
-        if not self.dimmed and not finger and now >= self.last_touch + DIM_AFTER and want[0] in ('browse', 'print', 'done'):
+        if (not self.dimmed and not self._wake_pending and not finger
+                and not getattr(self.pointer, 'physical_down', False)
+                and now >= self.last_touch + DIM_AFTER and want[0] in ('browse', 'print', 'done')):
             self.dim()
 
     def collect_idle_garbage(self, now):
@@ -3604,7 +3674,10 @@ class App:
     # ---------------------------------------------------------------- screens: browse
     def mount_home_hero(self, view, face_status):
         from hero3d import Hero3D, loaded_filament_color
-        from rich_tints import RichTints
+        if PROFILE_STARTUP and not self.first_frame_rendered:
+            pack_start = time.monotonic()
+        else:
+            pack_start = None
 
         def colour():
             state = self.st()
@@ -3628,13 +3701,17 @@ class App:
                       self.guard, is_printing=self.printmode.lean_requested,
                       lean=lambda: self.printmode.lean,
                       widget_event=widget_event, delete_widgets=delete_widgets)
+        if pack_start is not None:
+            startup_event('Home hero pack and buffers initialized (%.1fms)' % ((time.monotonic() - pack_start) * 1000))
+            frame_start = time.monotonic()
         hero.set_color(colour())
-        if not hero.attach_home(view.root):
+        attached = hero.attach_home(view.root)
+        if pack_start is not None:
+            startup_event('first Home hero frame loaded (%.1fms)' % ((time.monotonic() - frame_start) * 1000))
+        if not attached:
             self.mount_static_hero(view)
             return
         view.hero3d = hero
-        if self.memory_budget is not None:
-            view.rich_tints = RichTints(hero, self.memory_budget.can_grow)
         widget_event(view.root, lambda _: hero.suspend(), lv.EVENT_CODE.SCREEN_UNLOADED)
         view.wake_deadline = hero.wake_deadline
         view.snapshot_busy = lambda: hero.boot_frozen or hero.phase != 'idle' or hero.timer is not None
@@ -3876,10 +3953,12 @@ class App:
         if _thumb_cache.waiting:
             return
         home = self.screens.get(BROWSE_VIEWS['home'])
-        tints = getattr(home, 'rich_tints', None)
-        if tints is not None:
-            from rich_tints import loaded_colours
+        if (hero := getattr(home, 'hero3d', None)) is not None:
+            from rich_tints import RichTints, loaded_colours
 
+            if not hasattr(home, 'rich_tints'):
+                home.rich_tints = RichTints(hero, self.memory_budget.can_grow)
+            tints = home.rich_tints
             colours = loaded_colours(self.st().get('mmu'))
             active = tints.hero.cache_sig
             if active is not None:
@@ -5646,6 +5725,8 @@ class App:
         previous_fd = signal.set_wakeup_fd(self.ui_wake.write_fd, warn_on_full_buffer=False)
         self.kms_loop_running = True
         try:
+            if PROFILE_STARTUP:
+                startup_event('input dispatch ready')
             # The Rinkhals fbdev driver installs LVGL's monotonic clock.
             while not _stop_requested:
                 self.ui_priority.service()
@@ -5670,8 +5751,7 @@ class App:
                             display.resume_flushes()
                             self.request_update()
                 if self._wake_pending:
-                    self._wake_pending = False
-                    self.show_bright_frame()
+                    self.service_display_wake()
                 sliding = self.rail_slide_active()
                 if not sliding and self.rail_target is None:
                     if (release_work := getattr(self, 'rail_release_work', None)) is not None and not self.touching():
@@ -5710,7 +5790,8 @@ class App:
                     if not self.press_frame_pending():
                         self.read_touch()
                         continue
-                if self._wake_pending or (display is not None and display.service()):
+                if (self._wake_pending and (self.snapshots is None or self.snapshots.transition is None)
+                        or (display is not None and display.service())):
                     continue
                 input_deferred = self.press_frame_pending()
                 if not input_deferred and self.pointer.reports.queue:
@@ -5771,8 +5852,14 @@ if __name__ == '__main__':
     signal.signal(signal.SIGTERM, stop_requested)
     try:
         if PROFILE_STARTUP:
+            try:
+                with open('/proc/self/stat') as stat:
+                    ticks = int(stat.read().rsplit(') ', 1)[1].split()[19])
+                startup_event('process started', ticks / os.sysconf('SC_CLK_TCK'))
+            except (IndexError, OSError, ValueError):
+                log.warning('Process start time unavailable')
             for event, uptime in _startup_profile:
-                log.info('[startup uptime=%.3f] %s', uptime, event)
+                startup_event(event, uptime)
         try:
             with open('/proc/self/oom_score_adj', 'w') as f:
                 f.write('250')

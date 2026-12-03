@@ -15,6 +15,9 @@ Every PR updates the `Unreleased` section.
 - Center the Home title on the shared top-bar baseline and show its live status face on the printer model.
 - Keep Files paging and its neighbouring page under the finger, and use the shared flick and rebound easing for
   Settings, Controls and the start-sheet slot picker. Extended slot catalogs peek past the first four cards.
+- Fade the panel backlight on idle dim and wake. The first touch only wakes the display, and late filament runout
+  wakes it even when the print was already paused.
+- Bring up the first warm-start view before warming temperature glyphs and starting Moonraker background workers.
 
 ### Fixed
 
