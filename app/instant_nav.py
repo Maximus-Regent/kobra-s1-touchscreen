@@ -59,7 +59,7 @@ class Transition:
     def __init__(self, snapshot, effect, reverse):
         self.snapshot, self.effect, self.reverse = snapshot, effect, reverse
         self.step = 0
-        self.frames = 22 if effect == 'slide' else 17
+        self.frames = STEPS[effect]
         self.cancelled = False
         self.finishing = False
 
