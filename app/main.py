@@ -473,11 +473,14 @@ TAPS = {}
 PRESS_COLORS = {}
 PRESSED_FILLS = {}
 PRESS_RELEASES = {}
+CONTACT_PRESS = None
 
 
 def _tap_down(e):
+    global CONTACT_PRESS
     if not GUARD[0](True):
-        show_press(e.get_current_target_obj())
+        CONTACT_PRESS = e.get_current_target_obj()
+        show_press(CONTACT_PRESS)
 
 
 def set_spool_press(o, pressed):
@@ -502,7 +505,13 @@ def show_press(o):
 
 
 def _tap_up(e):
-    o = e.get_current_target_obj()
+    release_press(e.get_current_target_obj())
+
+
+def release_press(o):
+    global CONTACT_PRESS
+    if CONTACT_PRESS is o:
+        CONTACT_PRESS = None
     key = o._pointer
     pressed_opa = PRESSED_FILLS.pop(key, None)
     if pressed_opa is None:
@@ -534,9 +543,13 @@ def _tap_up(e):
     MOTION.start(o, draw, PRESS_OUT, done=done)
 
 
-def _tap_pressing(e):
-    if PRESSED_FILLS and GUARD[0](True):
-        _tap_up(e)
+def cancel_contact_press():
+    o = CONTACT_PRESS
+    if o is not None:
+        release_press(o)
+        cancel_hold = getattr(o, '_cancel_hold', None)
+        if cancel_hold is not None:
+            cancel_hold(None)
 
 
 def settle_presses():
@@ -557,7 +570,11 @@ def _tap_click(e):
 
 
 def _tap_delete(e):
-    key = e.get_current_target_obj()._pointer
+    global CONTACT_PRESS
+    o = e.get_current_target_obj()
+    if CONTACT_PRESS is o:
+        CONTACT_PRESS = None
+    key = o._pointer
     TAPS.pop(key, None)
     PRESS_COLORS.pop(key, None)
     PRESSED_FILLS.pop(key, None)
@@ -569,7 +586,6 @@ def press_feedback(o, pressed):
         return
     PRESS_COLORS[o._pointer] = pressed
     widget_event(o, _tap_down, lv.EVENT_CODE.PRESSED)
-    widget_event(o, _tap_pressing, lv.EVENT_CODE.PRESSING)
     for event in (lv.EVENT_CODE.RELEASED, lv.EVENT_CODE.PRESS_LOST, lv.EVENT_CODE.INDEV_RESET):
         widget_event(o, _tap_up, event)
     widget_event(o, _tap_delete, lv.EVENT_CODE.DELETE)
@@ -975,16 +991,12 @@ def hold(o, cb, w, h, secs=HOLD_SECONDS, color=BAD, pad_left=0, hint=None):
             hint()
         up(e)
 
-    def pressing(e):
-        if armed and GUARD[0](True):
-            up(e)
-
     def disarm(_):
         nonlocal armed
         armed = False
 
     widget_event(o, down, lv.EVENT_CODE.PRESSED)
-    widget_event(o, pressing, lv.EVENT_CODE.PRESSING)
+    o._cancel_hold = up
     widget_event(o, released, lv.EVENT_CODE.RELEASED)
     for event in (lv.EVENT_CODE.PRESS_LOST, lv.EVENT_CODE.INDEV_RESET):
         widget_event(o, up, event)
@@ -1697,7 +1709,7 @@ class App:
         if down and (self.contact is None or self.contact_released):
             self.start_contact(x, y, us)
         elif self.contact is not None and not self.contact_released:
-            self.contact.move(x, y, us)
+            self.move_contact(x, y, us)
             if not down:
                 self.release_contact(us)
                 self.contact_timer.ready()
@@ -1726,7 +1738,14 @@ class App:
 
     def sample_contact(self):
         if not self.observes_reports and self.contact is not None:
-            self.contact.move(*self.point(), time.monotonic_ns() // 1000)
+            self.move_contact(*self.point(), time.monotonic_ns() // 1000)
+
+    def move_contact(self, x, y, us):
+        contact = self.contact
+        dragged = contact.dragged
+        contact.move(x, y, us)
+        if not dragged and contact.dragged:
+            cancel_contact_press()
 
     def release_contact(self, us):
         contact = self.contact
