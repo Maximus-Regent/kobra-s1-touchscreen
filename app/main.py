@@ -1355,6 +1355,7 @@ class App:
         self.rail_press = None
         self.rail_files_pending = False
         self.rail_moon_view = None
+        self.rail_release_work = None
         self.snapshots_enabled = os.environ.get('KOBRA_INSTANT_NAV', '1') == '1'
         self.disp.get_refr_timer().set_period(FRAME_MS)
         lv.anim_get_timer().set_period(FRAME_MS)
@@ -1798,10 +1799,13 @@ class App:
             self._up()    # releasing outside a clickable target may not send RELEASED
         self.contact_timer.pause()
         self.rail_press = None
-        self.moon.set_touching(False)
         self.contact = None
-        if not self.printmode.lean and (hero := self.active_home_hero()) is not None:
-            hero.interaction(False)
+        hero = self.active_home_hero() if not self.printmode.lean else None
+        if self.rail_target is not None and self.render_pending and self.kms_loop_running:
+            # Metadata and the source hero can resume once scanout owns the endpoint.
+            self.rail_release_work = (hero,)
+        else:
+            self.finish_release_work(hero)
         releases, self.files_releases = self.files_releases, []
         for contact, us in releases:
             if self.current is contact.files_view and not self.guard() and not self.modal_open():
@@ -1812,6 +1816,12 @@ class App:
             self.growth_previews = None
             self.schedule_growth()
         self.request_update()
+
+    def finish_release_work(self, hero):
+        self.rail_release_work = None
+        self.moon.set_touching(False)
+        if hero is not None and not self.printmode.lean:
+            hero.interaction(False)
 
     def snap_files(self, contact, us):
         animate = self.printmode.speculative
@@ -2023,17 +2033,13 @@ class App:
         screen = self.screens.get(key)
         if (screen is None or self.guard(True) or self.modal_open() or self.toast_obj is not None
                 or self.memory_pressure or self.printmode.lean_requested() or not rail.allow_effect()
-                or self.frame_pending is not None or self.moon.busy.get('filament')
-                or (key == BROWSE_VIEWS['controls'] and self.targets)
-                or (key == BROWSE_VIEWS['filament'] and (self.dry_started or self.dryer()['on']))):
+                or self.frame_pending is not None):
             return
         state = self.st()
         previous_state, self._state = self._state, state
         started = time.monotonic()
         try:
-            if (self.pstate() not in ('standby', 'complete') or self.in_print
-                    or (state.get('webhooks') or {}).get('state') not in (None, 'ready')
-                    or self.parts_changed(screen, thermals=True)
+            if (not self.can_project_rail_labels(screen)
                     or any(ptr in PRESS_RELEASES or ptr in PRESSED_FILLS for ptr in screen.rail_buttons)):
                 return
             entry = rail.entries.get(key)
@@ -2362,7 +2368,8 @@ class App:
         read_ahead = self.files_thumbs.allow_read_ahead
         hero = getattr(screen, 'hero3d', None)
         lamp_changed = hero is not None and hero.ok and not hero.boot_frozen and hero.variant != bool(moon.light)
-        face_pending = hero is not None and self.first_frame_rendered and hero.display_status is None
+        face_pending = (hero is not None and hero.ok and hero.image is not None and not hero.boot_frozen
+                        and self.first_frame_rendered and hero.display_status is None)
         return (lamp_changed or face_pending or (self.memory_budget is None and
                                  getattr(screen, 'files_read_ahead', read_ahead) != read_ahead) or
                 getattr(screen, 'files_ready', self.files_thumbs.ready_revision) != self.files_thumbs.ready_revision or
@@ -2456,7 +2463,22 @@ class App:
             self.use_view(previous)
 
     def prepare_rail_snapshot(self, screen):
-        self.prepare_snapshot(screen, rail=True)
+        rail = self.snapshots
+        entry = rail.entries.get(screen.key)
+        if (entry is not None and entry.screen is screen and self.can_project_rail_labels(screen)
+                and entry.stamp == self.snapshot_stamp(screen) and entry.view_key == rail.view_key(screen)):
+            self.project_rail_labels(screen)
+        else:
+            self.prepare_snapshot(screen, rail=True)
+
+    def can_project_rail_labels(self, screen):
+        return (self.pstate() in ('standby', 'complete') and not self.in_print
+                and (self.st().get('webhooks') or {}).get('state') in (None, 'ready')
+                and not self.moon.busy.get('filament')
+                and not (screen.key == BROWSE_VIEWS['controls'] and self.targets)
+                and not (screen.key == BROWSE_VIEWS['filament'] and (self.dry_started or self.dryer()['on']))
+                and not (screen.key == BROWSE_VIEWS['home'] and self.heating_step())
+                and not self.parts_changed(screen, thermals=True))
 
     def project_rail_labels(self, screen):
         previous = self.current
@@ -5349,7 +5371,9 @@ class App:
                     self._wake_pending = False
                     self.show_bright_frame()
                 sliding = self.rail_slide_active()
-                if not sliding:
+                if not sliding and self.rail_target is None:
+                    if (release_work := getattr(self, 'rail_release_work', None)) is not None and not self.touching():
+                        self.finish_release_work(*release_work)
                     if (moon_view := getattr(self, 'rail_moon_view', None)) is not None:
                         self.rail_moon_view = None
                         self.moon.set_view(moon_view)
@@ -5399,6 +5423,12 @@ class App:
                         if (MEMORY_CHANGED in events or not self.moon.state.get('online')
                                 or self.pstate() not in ('standby', 'complete')):
                             self.snapshots.cancel()
+                    elif self.rail_target is not None:
+                        events = self.ui_wake.drain()
+                        if MEMORY_CHANGED in events or not self.moon.state.get('online'):
+                            self.handle_wake(events)
+                        else:
+                            deferred_wakes.update(events)
                     else:
                         self.handle_wake()
                 self.service_rail_press()

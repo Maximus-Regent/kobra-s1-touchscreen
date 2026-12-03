@@ -46,6 +46,12 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Keep scheduler sampling off the tab submit path. Opt-in slide tracing now reads the UI thread's own clocks and
+  one scheduler counter, instead of scanning every thread in `/proc`. A thermal-only release reuses the label-only
+  projection from the press. The screen load, hero idle rearm and metadata wake run after the slide endpoint.
+  On the panel, release to first queue fell from 59.04 / 209.00 ms (p50 / p95, L17.10-REL, tracing on) to
+  14.83 / 45.80 ms (tracing off).
+
 - Draw the Runout status face in amber (`WARN`), using the r4.3 face manifest. Lift dark spool tints (HSL
   lightness below 0.30) on the ACE image so black and charcoal spools stay visible in their bays.
 
@@ -70,6 +76,12 @@ Every PR updates the `Unreleased` section.
 - Update deploy and rollback with sequence journal recovery, two verified backups outside the app list,
   a 20-second same-PID health trial, and shared ACE/MMU idle checks. Allow fully idle terminal print states
   and package instant-navigation libraries when present. Include the owner guide and host rehearsal.
+
+### Known issues
+
+- Touch-down to settled tab slides misses the 150 ms median gate on four of five tabs by up to 3.1 ms
+  (144.2–153.1 ms, 45 ms synthetic contacts, L17.11-REL panel hold). Release to settled is 97.6–106.5 ms. The
+  maintainer accepted this miss for the release candidate.
 
 ## [0.9.0-rc1] - 2026-12-02
 
