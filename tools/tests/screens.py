@@ -6,12 +6,14 @@ from collections import defaultdict, deque
 from concurrent.futures import Future
 from contextlib import contextmanager
 import faulthandler
+import fcntl
 from html import escape
 from importlib.util import module_from_spec, spec_from_file_location
 import json
 import os
 from pathlib import Path
 import resource
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,7 @@ SCRIPT = Path(__file__).resolve()
 ROOT = SCRIPT.parents[2]
 SIZE = (800, 480)
 WORKER_TIMEOUT = 150
+BASELINE_PREFIX = '.screens-baseline-'
 EPOCH = 1_790_767_800
 JOB = 'Lift handle.gcode.3mf'
 LONG_JOB = 'Storage compartment with reinforced mounting brackets and extra long hinges - revised production sample.gcode.3mf'
@@ -346,49 +349,106 @@ def render_worker(source, output):
 class Git:
     def __init__(self, root):
         self.root = root
-        self.executable = 'git'
-        status = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=root, capture_output=True)
-        if status.returncode:
-            if 'microsoft' not in os.uname().release.lower():
-                raise RuntimeError(f'Could not open the Git checkout at {root}')
-            # WSL's Git cannot read a Windows-created linked worktree's gitdir path.
-            self.executable = 'git.exe'
+        self.temp = Path(tempfile.gettempdir()).resolve()
+        if self.usable('git'):
+            self.executable = 'git'
+            return
+        if 'microsoft' not in os.uname().release.lower():
+            raise RuntimeError(f'--baseline needs Git and Git LFS that can read the checkout at {root}')
+        if not self.usable('git.exe'):
+            raise RuntimeError(f'--baseline needs Git and Git LFS that can read {root}. '
+                               'Install Git LFS in WSL or make Git for Windows with Git LFS available on PATH.')
+        self.executable = 'git.exe'
+        windows_temp = subprocess.check_output(['cmd.exe', '/d', '/c', 'echo %TEMP%'], cwd='/mnt/c', text=True).strip()
+        self.temp = self.host_path(windows_temp).resolve()
 
-    def run(self, *args, cwd=None):
-        return subprocess.check_output([self.executable, *args], cwd=cwd or self.root, text=True,
+    def usable(self, executable):
+        try:
+            return all(subprocess.run([executable, *args], cwd=self.root, capture_output=True).returncode == 0
+                       for args in (('rev-parse', '--show-toplevel'), ('lfs', 'version')))
+        except FileNotFoundError:
+            return False
+
+    def host_path(self, path):
+        if self.executable == 'git.exe':
+            path = subprocess.check_output(['wslpath', '-u', path], text=True).strip()
+        return Path(path)
+
+    def run(self, *args, cwd=None, pass_fds=()):
+        return subprocess.check_output([self.executable, *args], cwd=cwd or self.root, encoding='utf-8',
+                                       pass_fds=pass_fds,
                                        env={**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1', 'GIT_NO_LAZY_FETCH': '1',
                                             'GIT_TERMINAL_PROMPT': '0'}).strip()
 
+    def prune_baselines(self):
+        # Git's general prune can remove other users' worktrees. Only reclaim our registered staging paths.
+        for record in self.run('worktree', 'list', '--porcelain', '-z').split('\0\0'):
+            heading, _, attributes = record.partition('\0')
+            raw = heading.removeprefix('worktree ')
+            candidate = Path(raw)
+            if candidate.name != 'tree' or not candidate.parent.name.startswith(BASELINE_PREFIX):
+                continue
+            # A WSL and a Windows Git process can share a repository but record different path styles.
+            if self.executable == 'git.exe' and raw.startswith('/') and not raw.startswith('//'):
+                continue
+            if self.executable == 'git' and not candidate.is_absolute():
+                continue
+            tree = self.host_path(raw)
+            stage = tree.parent
+            reported_stale = any(field.startswith('prunable ') for field in attributes.split('\0'))
+            # Git may expand the Windows short path returned for %TEMP%.
+            in_temp = stage.parent.is_dir() and stage.parent.samefile(self.temp)
+            if not in_temp or stage.is_symlink() or tree.is_symlink():
+                if reported_stale and not tree.exists():
+                    self.run('worktree', 'remove', '--force', raw)
+                continue
+            try:
+                lease = (stage / 'lease').open('rb')
+            except FileNotFoundError:
+                if reported_stale and not tree.exists():
+                    self.run('worktree', 'remove', '--force', raw)
+                continue
+            with lease:
+                try:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                # Another invocation may have removed this worktree while we were reading the list.
+                if stage.is_dir() and (tree.is_dir() or reported_stale):
+                    self.run('worktree', 'remove', '--force', raw, pass_fds=(lease.fileno(),))
+                    shutil.rmtree(stage)
+
     @contextmanager
     def worktree(self, commit):
-        # Native git.exe needs a Windows path, so stage beside the checkout on that volume.
-        parent = self.root if self.executable == 'git.exe' else None
-        with tempfile.TemporaryDirectory(prefix='.screens-baseline-', dir=parent) as temporary:
+        with tempfile.TemporaryDirectory(prefix=BASELINE_PREFIX, dir=self.temp) as temporary:
             tree = Path(temporary) / 'tree'
             git_path = str(tree)
-            if parent is not None:
+            if self.executable == 'git.exe':
                 git_path = subprocess.check_output(['wslpath', '-w', git_path], text=True).strip()
-            self.run('worktree', 'add', '--quiet', '--detach', '--no-checkout', git_path, commit)
-            try:
-                # This is a disposable index. Check out renderer inputs only, including the app's LFS files.
-                self.run('checkout', 'HEAD', '--', 'app', cwd=tree)
-                hero = 'native/hero_display/hero_display.c'
-                if self.run('ls-tree', 'HEAD', hero, cwd=tree):
-                    self.run('checkout', 'HEAD', '--', hero, cwd=tree)
-                self.run('lfs', 'checkout', 'app/**', cwd=tree)
-                yield tree
-            finally:
-                self.run('worktree', 'remove', '--force', git_path)
+            with (tree.parent / 'lease').open('xb') as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                held = (lease.fileno(),)
+                self.run('worktree', 'add', '--quiet', '--detach', '--no-checkout', git_path, commit, pass_fds=held)
+                try:
+                    # This is a disposable index. Check out renderer inputs only, including the app's LFS files.
+                    self.run('checkout', 'HEAD', '--', 'app', cwd=tree, pass_fds=held)
+                    hero = 'native/hero_display/hero_display.c'
+                    if self.run('ls-tree', 'HEAD', hero, cwd=tree, pass_fds=held):
+                        self.run('checkout', 'HEAD', '--', hero, cwd=tree, pass_fds=held)
+                    self.run('lfs', 'checkout', 'app/**', cwd=tree, pass_fds=held)
+                    yield tree, held
+                finally:
+                    self.run('worktree', 'remove', '--force', git_path, pass_fds=held)
 
 
-def run_render(source, output):
+def run_render(source, output, *, pass_fds=()):
     output.mkdir()
     started = time.perf_counter()
     log = output / 'renderer.log'
     try:
         with log.open('w', encoding='utf-8') as stream:
             result = subprocess.run([sys.executable, '-B', str(SCRIPT), '--worker', str(source), str(output)],
-                                    stdout=stream, stderr=subprocess.STDOUT, timeout=WORKER_TIMEOUT,
+                                    stdout=stream, stderr=subprocess.STDOUT, timeout=WORKER_TIMEOUT, pass_fds=pass_fds,
                                     env={**os.environ, 'PYTHONHASHSEED': '0'})
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(f'Render exceeded {WORKER_TIMEOUT} s. See {log}') from error
@@ -528,6 +588,7 @@ def main():
         if args.baseline:
             git = Git(ROOT)
             commit = git.run('rev-parse', '--verify', '--end-of-options', f'{args.baseline}^{{commit}}')
+            git.prune_baselines()
         output = args.output or Path(tempfile.mkdtemp(prefix='kobra-screens-'))
         if args.output:
             output.mkdir(parents=True)
@@ -535,8 +596,8 @@ def main():
         print(f'Screen report: {output}', flush=True)
         current = run_render(ROOT, output / 'current')
         if args.baseline:
-            with git.worktree(commit) as tree:
-                baseline = run_render(tree, output / 'baseline')
+            with git.worktree(commit) as (tree, held):
+                baseline = run_render(tree, output / 'baseline', pass_fds=held)
             if current['cases'].keys() != baseline['cases'].keys():
                 raise RuntimeError('Baseline and current renders produced different case sets')
             percentages = compare(output, current['cases'], f'{args.baseline} ({commit[:12]})',

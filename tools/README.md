@@ -53,6 +53,8 @@ KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-growth-deadline.py al
 From the repository root in Linux or WSL, run the current checkout and compare it with a local ref such as
 `origin/main`. Use the [host LVGL build](design/host/README.md), Python with Pillow 10.1 or newer, `cc`, and
 Git LFS with the app assets already in the local cache. The baseline checkout uses that cache offline.
+WSL falls back to Windows Git and Git LFS when its own Git or Git LFS cannot serve the checkout. The fallback
+stages the baseline in Windows `%TEMP%`. Baseline runs clean up abandoned screenshot worktrees at startup.
 
 ```sh
 KOBRA_HOST_LVGL=/home/z/design-host/pylv /home/z/venv-design/bin/python -B tools/tests/screens.py --baseline origin/main
