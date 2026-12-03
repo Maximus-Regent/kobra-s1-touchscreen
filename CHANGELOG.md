@@ -6,6 +6,10 @@ Every PR updates the `Unreleased` section.
 
 ## [Unreleased]
 
+### Changed
+
+- Center the Home title on the shared top-bar baseline and show its live status face on the printer model.
+
 ### Fixed
 
 - Fit UI icons at their native canvas sizes with consistent stroke weights. Give the Files empty state,
@@ -17,8 +21,7 @@ Every PR updates the `Unreleased` section.
   the pinned binary, and the health trial rolls back a build that logs `Using normal rail navigation`.
 
 - Fix the walkthrough-2 findings:
-  - Home shows a status word beside the dot, even when the model faces away. Heating shows the current and
-    target temperatures. The loaded spool is named by colour and "Loaded", and a runout slot gets an amber ring.
+  - The loaded spool is named by colour and "Loaded", and a runout slot gets an amber ring.
   - The hero tube follows confirmed toolhead telemetry in LEAN and RICH. An unloaded, unknown or unresolved
     slot shows the bare tube. Dark filament gets a one-pixel light rim.
   - After a runout, Resume stays dim until the feed is verified. A short tap shows load guidance. The

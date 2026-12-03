@@ -131,8 +131,6 @@ DIM_AFTER, DIM_LEVEL = int(os.environ.get('KOBRA_DIM_AFTER', '180')), 70
 ACTIVE = ('printing', 'paused')
 OFFLINE_GRACE_S = 3.0
 
-HOME_STATUS_COLOR = {'ready': OK, 'printing': SILVER, 'paused': WARN, 'runout': WARN,
-                     'heating': HEAT, 'error': BAD, 'offline': TX3}
 VIEWS = {name: (name, name) for name in ('offline', 'print', 'done', 'error')}
 BROWSE_VIEWS = {name: ('browse', name) for name in ('home', 'files', 'start', 'filament', 'controls', 'settings')}
 BROWSE_TABS = tuple(BROWSE_VIEWS[name] for name in ('home', 'filament', 'files', 'controls', 'settings'))
@@ -3255,26 +3253,19 @@ class App:
                 widget_event(it, self.lose_rail_press, code)
             buttons.append(it._pointer)
 
-    def topbar(self, x0, title=None, left=None, full=False, status=None, offline=False, parent=None, overline=None, overline_color=TX3):
-        """Top bar row (y 8..56): [left pill | title (+ status)] ... nozzle · bed · clock · Light pill."""
+    def topbar(self, x0, title=None, left=None, full=False, offline=False, parent=None, overline=None, overline_color=TX3):
+        """Top bar row (y 8..56): [left pill | title] ... nozzle · bed · clock · Light pill."""
         parent = parent if parent is not None else self.scr
         cy = TOP_Y + TOP_H // 2
         rx = W - M - 112                       # Light pill 672..784
         cx = x0
-        status_refs = None
         if overline:
             text(parent, overline, x0, baseline(40, 'label'), 'label', overline_color, ls=1)
         if left:
             left(cx, TOP_Y)
             cx += 120 + 16
         if title:
-            if status:
-                text(parent, title, cx, baseline(27, 'title'), 'title')
-                dot = box(parent, cx, 36, 10, 10, bg=status[1], r=CIRCLE)
-                label = text(parent, status[0], cx + 18, baseline(47, 'body'), 'body', TX, width=206)
-                status_refs = dot, label
-            else:
-                text(parent, title, cx, baseline(40, 'title'), 'title')
+            text(parent, title, cx, baseline(40, 'title'), 'title')
         light_label = sun = None
         if not offline:
             light, sun = pill(parent, rx - 12, TOP_Y, 124, 'Light', 'sun', cb=self.toggle_light)
@@ -3305,7 +3296,6 @@ class App:
         u()
         self.upd.append(u)
         self.current.rail_labels.append(u)
-        return status_refs
 
     def toggle_light(self):
         self.moon.send('light', on=not self.moon.light, what='Light')
@@ -3527,7 +3517,7 @@ class App:
 
         self.mount_home_hero(self.current, face_status)
         self.rail()
-        dot, label = self.topbar(X0, 'Kobra S1', status=('Ready', OK))
+        self.topbar(X0, 'Kobra S1')
         rx, rw = STATUS_X, STATUS_W
         by = BODY_Y + 160 + G
         card = Region(self.scr, rx, BODY_Y, rw, 160)
@@ -3584,7 +3574,6 @@ class App:
             printing, starting = ps in ACTIVE, self.frame_pending == 'start'
             face = face_status()
             heating = face[0] == 'heating'
-            self.home_status(dot, label, face)
             recent = self.moon.files
             hist = next((j for j in self.moon.history if j.get('exists', True)), None)
             last = hist['filename'] if hist else (recent[0]['path'] if recent else None)
@@ -3617,28 +3606,6 @@ class App:
 
         self.current.parts.append(refresh)
         self.upd.append(live)
-
-    def home_status(self, dot, label, face):
-        from hero_display import display_status_text
-
-        kind = face[0]
-        color = HOME_STATUS_COLOR[kind]
-        caption = display_status_text(face)
-        if kind == 'heating':
-            heat = self.heating_step()
-            caption = 'Heating %d°→%d°' % heat[1:] if heat else 'Starting…'
-        elif kind == 'runout':
-            caption = 'Out of filament'
-        elif kind == 'offline' and not self.moon.last_online:
-            caption = 'Starting…'
-        elif kind == 'ready' and (busy := self.moon.busy.get('filament')):
-            caption = 'Loading filament…' if busy.startswith('Loading') else 'Unloading filament…'
-            color = SILVER
-        self.setx('home_status', label, caption)
-        if self.cache.get('home_status_color', OK) != color:
-            self.cache['home_status_color'] = color
-            self.snapshot_widget_changing(dot)
-            set_fill(dot, color)
 
     def sorted_files(self):
         files = self.moon.files
