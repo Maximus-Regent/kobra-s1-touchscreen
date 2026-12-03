@@ -1,8 +1,8 @@
 {
  "name": "Anycubic ACE Pro (front, for the Filament screen)",
  "version": 1,
- "width": 368,
- "height": 280,
+ "width": 384,
+ "height": 296,
  "background": "#000000",
  "format": "xrgb8888-zlib",
  "slots": [
@@ -14,213 +14,216 @@
  "camera": {
   "elevation_deg": 10.0,
   "yaw_deg": 0.0,
-  "lens_mm": 246.907
+  "lens_mm": 249.938
  },
  "draw": "base -> empty_patches for the runs of adjacent empty slots (NORMAL) -> spool_masks of the loaded slots (ADDITIVE, recolour = slot colour) -> led of the highlighted slot (ADDITIVE, recolour = highlight colour). LVGL 9 maths as in tools/heroimg.py.",
  "spool_masks": {
   "1": {
    "file": "spool/s1.a8.z",
-   "x": 36,
-   "y": 39,
-   "w": 90,
-   "h": 135,
-   "bytes": 5621
+   "x": 34,
+   "y": 41,
+   "w": 96,
+   "h": 145,
+   "bytes": 7278
   },
   "2": {
    "file": "spool/s2.a8.z",
-   "x": 40,
-   "y": 39,
-   "w": 147,
-   "h": 135,
-   "bytes": 5727
+   "x": 38,
+   "y": 41,
+   "w": 159,
+   "h": 144,
+   "bytes": 7583
   },
   "3": {
    "file": "spool/s3.a8.z",
-   "x": 182,
-   "y": 38,
-   "w": 146,
-   "h": 136,
-   "bytes": 5728
+   "x": 188,
+   "y": 41,
+   "w": 159,
+   "h": 144,
+   "bytes": 7483
   },
   "4": {
    "file": "spool/s4.a8.z",
-   "x": 242,
-   "y": 39,
-   "w": 90,
-   "h": 135,
-   "bytes": 5569
+   "x": 254,
+   "y": 41,
+   "w": 96,
+   "h": 145,
+   "bytes": 7077
   }
  },
  "empty_patches": {
   "1": {
    "file": "spool/e1.argb.z",
-   "x": 33,
-   "y": 57,
-   "w": 309,
-   "h": 117,
-   "bytes": 9977
+   "x": 30,
+   "y": 53,
+   "w": 128,
+   "h": 133,
+   "bytes": 10315
   },
   "2": {
    "file": "spool/e2.argb.z",
-   "x": 96,
-   "y": 60,
-   "w": 123,
-   "h": 113,
-   "bytes": 7175
+   "x": 60,
+   "y": 56,
+   "w": 165,
+   "h": 129,
+   "bytes": 8896
   },
   "3": {
    "file": "spool/e3.argb.z",
-   "x": 153,
-   "y": 57,
-   "w": 119,
-   "h": 117,
-   "bytes": 7471
+   "x": 162,
+   "y": 52,
+   "w": 134,
+   "h": 133,
+   "bytes": 8314
   },
   "4": {
    "file": "spool/e4.argb.z",
-   "x": 159,
-   "y": 60,
-   "w": 184,
-   "h": 114,
-   "bytes": 9866
+   "x": 165,
+   "y": 47,
+   "w": 192,
+   "h": 138,
+   "bytes": 11310
   },
   "12": {
    "file": "spool/e12.argb.z",
-   "x": 32,
-   "y": 57,
-   "w": 310,
-   "h": 118,
-   "bytes": 14853
+   "x": 29,
+   "y": 53,
+   "w": 203,
+   "h": 133,
+   "bytes": 16496
   },
   "23": {
    "file": "spool/e23.argb.z",
    "x": 59,
-   "y": 60,
-   "w": 234,
-   "h": 114,
-   "bytes": 13728
+   "y": 52,
+   "w": 244,
+   "h": 133,
+   "bytes": 15748
   },
   "34": {
    "file": "spool/e34.argb.z",
-   "x": 94,
-   "y": 60,
-   "w": 249,
-   "h": 115,
-   "bytes": 16370
+   "x": 96,
+   "y": 47,
+   "w": 262,
+   "h": 139,
+   "bytes": 18451
   },
   "123": {
    "file": "spool/e123.argb.z",
-   "x": 32,
-   "y": 57,
+   "x": 29,
+   "y": 52,
    "w": 310,
-   "h": 118,
-   "bytes": 20030
+   "h": 134,
+   "bytes": 22704
   },
   "234": {
    "file": "spool/e234.argb.z",
-   "x": 58,
-   "y": 60,
-   "w": 285,
-   "h": 115,
-   "bytes": 21071
+   "x": 57,
+   "y": 47,
+   "w": 300,
+   "h": 139,
+   "bytes": 23779
   },
   "1234": {
    "file": "spool/e1234.argb.z",
-   "x": 32,
-   "y": 57,
-   "w": 310,
-   "h": 118,
-   "bytes": 26242
+   "x": 29,
+   "y": 47,
+   "w": 329,
+   "h": 139,
+   "bytes": 29285
   }
  },
  "leds": {
   "1": {
    "file": "led/l1.a8.z",
-   "x": 49,
-   "y": 146,
+   "x": 48,
+   "y": 167,
    "w": 69,
-   "h": 66,
-   "bytes": 2061
+   "h": 47,
+   "bytes": 978
   },
   "2": {
    "file": "led/l2.a8.z",
-   "x": 106,
-   "y": 146,
-   "w": 77,
-   "h": 66,
-   "bytes": 2088
+   "x": 121,
+   "y": 167,
+   "w": 69,
+   "h": 47,
+   "bytes": 957
   },
   "3": {
    "file": "led/l3.a8.z",
-   "x": 185,
-   "y": 146,
-   "w": 76,
-   "h": 66,
-   "bytes": 2146
+   "x": 194,
+   "y": 167,
+   "w": 69,
+   "h": 47,
+   "bytes": 1016
   },
   "4": {
    "file": "led/l4.a8.z",
-   "x": 249,
-   "y": 146,
-   "w": 70,
-   "h": 66,
-   "bytes": 2097
+   "x": 267,
+   "y": 167,
+   "w": 69,
+   "h": 47,
+   "bytes": 987
   }
  },
  "bays": {
   "1": {
-   "x0": 54,
-   "x1": 116,
-   "y0": 57,
-   "y1": 250
+   "x0": 52,
+   "x1": 119,
+   "y0": 60,
+   "y1": 267
   },
   "2": {
-   "x0": 122,
-   "x1": 180,
-   "y0": 57,
-   "y1": 250
+   "x0": 125,
+   "x1": 187,
+   "y0": 60,
+   "y1": 267
   },
   "3": {
-   "x0": 188,
-   "x1": 246,
-   "y0": 57,
-   "y1": 250
+   "x0": 197,
+   "x1": 259,
+   "y0": 60,
+   "y1": 267
   },
   "4": {
-   "x0": 252,
-   "x1": 314,
-   "y0": 57,
-   "y1": 250
+   "x0": 265,
+   "x1": 332,
+   "y0": 60,
+   "y1": 267
   }
  },
  "base": "base.z",
  "render": {
-  "supersampling": 3,
-  "samples": 256,
-  "mask_samples": 128,
+  "supersampling": 4,
+  "samples": 384,
+  "mask_samples": 192,
   "highlight_peak": 216.0,
   "led_strength": 80.0,
-  "bloom": 1.5,
-  "halo": 0.7,
-  "halo_sigma": 10.0,
+  "bloom": 0.65,
+  "halo": 0.35,
+  "halo_sigma": 7.0,
   "world_rot": 95.0,
-  "lid_kick": 0.2,
-  "lid_t": 0.45,
-  "lid_haze": 0.02,
-  "side_px": 22,
-  "lip": 0.85,
+  "lid_kick": 0.17,
+  "lid_t": 0.59,
+  "lid_haze": 0.01,
+  "side_px": 16,
+  "lip": 0.42,
   "lip_px": 2,
-  "fil_band": 0.08,
+  "fil_band": 0.045,
   "band_mm": 2.0,
   "fil_rough": 0.28,
   "fil_aniso": 0.9,
   "fil_coat": 0.12,
   "flange": "#141518",
-  "flange_rough": 0.55,
+  "flange_rough": 0.51,
   "flange_bevel_mm": 0.8,
   "fil_lead": 1,
   "smooth_wind": 0,
-  "wind_depth_mm": 0.15,
+  "wind_depth_mm": 0.26,
+  "wind_pitch_mm": 2.8,
+  "sharpen": 0.32,
+  "filter": "lanczos3",
   "flange_key_only": 1,
   "studio": {
    "view": "AgX",
@@ -235,7 +238,9 @@
    "door_t": 0.34,
    "screen_strength": 1.6,
    "screen_f0_level": 0.19,
-   "screen_rough": 0.4,
+   "screen_rough": 0.45,
+   "screen_ar": 1.0,
+   "screen_f0": 0.01,
    "chamber_k": [
     1.0,
     0.9,
@@ -280,35 +285,35 @@
    }
   },
   "times_s": {
-   "base": 20.9,
-   "ref": 8.3,
-   "s1": 10.2,
-   "s2": 10.6,
-   "s3": 9.4,
-   "s4": 8.7,
-   "e1": 13.6,
-   "e2": 11.3,
-   "e3": 16.4,
-   "e4": 8.7,
-   "e12": 8.7,
-   "e23": 9.2,
-   "e34": 9.1,
-   "e123": 8.8,
-   "e234": 14.5,
-   "e1234": 10.9,
-   "l1": 15.7,
-   "l2": 9.5,
-   "l3": 9.0,
-   "l4": 8.8
+   "base": 0.0,
+   "ref": 0.0,
+   "s1": 0.0,
+   "s2": 0.0,
+   "s3": 0.0,
+   "s4": 0.0,
+   "e1": 0.0,
+   "e2": 0.0,
+   "e3": 0.0,
+   "e4": 0.0,
+   "e12": 0.0,
+   "e23": 0.0,
+   "e34": 0.0,
+   "e123": 0.0,
+   "e234": 0.0,
+   "e1234": 0.0,
+   "l1": 0.0,
+   "l2": 0.0,
+   "l3": 0.0,
+   "l4": 19.0
   }
  },
  "dither6": {
   "method": "bayer4x4, frame-anchored",
   "encode": "(q<<2)|(q>>4)",
   "layers": "bases + NORMAL patch RGB (masks / LEDs / alpha linear)",
-  "zlib_growth_pct": -46.4
+  "zlib_growth_pct": -44.9
  },
- "base_bytes": 53972,
+ "base_bytes": 66984,
  "mask_format": "a8-zlib",
  "patch_format": "argb8888-zlib",
  "formats": {
@@ -316,6 +321,6 @@
   "a8-zlib": "zlib(level 9) of the cropped 8-bit mask (w*h bytes); the runtime expands it into the alpha of an ARGB8888 buffer pre-filled with 0xFF, recolour = the colour, recolor_opa 255, ADDITIVE",
   "argb8888-zlib": "zlib(level 9) of the cropped patch as ARGB8888 (B,G,R,A, straight alpha, RGB = 0 where A = 0), blend NORMAL, drawn before the masks"
  },
- "pack_id": "ce53f18d015ae8dd2257b34299b8ed52acaef4f1d40cb91fb1d9ee366e610b61",
- "packed_from": "../ace_master"
+ "pack_id": "98d8d1fbcd04fff287bf17c349a7d2f2bb5e49b815973d12338c5e1516ade2ad",
+ "packed_from": "../panel-master"
 }

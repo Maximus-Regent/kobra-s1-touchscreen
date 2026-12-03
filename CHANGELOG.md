@@ -93,6 +93,9 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Render the Filament screen’s ACE Pro at 384×296, with clearer smoked glass, sharper spool rims and a legible
+  badge at panel scale. Both ACE pack sizes use the same live filament colours, empty bays and selection LEDs.
+
 - Keep scheduler sampling off the tab submit path. Opt-in slide tracing now reads the UI thread's own clocks and
   one scheduler counter, instead of scanning every thread in `/proc`. A thermal-only release reuses the label-only
   projection from the press. The screen load, hero idle rearm and metadata wake run after the slide endpoint.

@@ -7,7 +7,7 @@ runtime assets the app ships:
 - **Home hero, the printer alone.** A 72-frame turntable, 336×428, drawn 1:1 at (104, 52). Every frame comes in
   light-on and light-off states, plus a filament-strand patch and tint mask, so the feed tube shows the loaded
   filament's real colour. → `app/hero/kobra_printer/`
-- **ACE Pro, for the Filament screen.** One straight-front still, 368×280, with per-slot spool tint masks,
+- **ACE Pro, for the Filament screen.** One straight-front still, 384×296, with per-slot spool tint masks,
   empty-bay patches and tray-LED glows. → `app/assets/ace/`
 
 <p align="center"><img src="../docs/media/renders/front_right.png" width="420" alt="Hero still"></p>
@@ -39,18 +39,25 @@ Blender 5.3 (5.2 also works). On Windows, Git Bash finds it at the default insta
 ```sh
 cd model3d
 ./build_all.sh quick      # smoke test: 4 frames, low samples
-./build_all.sh            # full: about 1.1 h on an RTX 3060 Laptop GPU with OptiX
+./build_all.sh            # full render and pack
 ```
 
 | Step | Time (RTX 3060 Laptop) |
 |---|---|
 | Printer turntable (on + off + strand passes) | ~45 min |
-| ACE still (base, 4 masks, 10 empty runs, 4 LEDs) | ~4 min |
+| ACE pack (4× supersampling, 4 masks, 10 empty runs, 4 LEDs) | ~20 min |
 | Stills | ~10 min |
 
 Then copy `device/kobra_printer/` to `app/hero/kobra_printer/` and `device/ace/` to `app/assets/ace/`, rebake
 the boot assets ([native/README.md](../native/README.md#boot-assets)), and regenerate the app manifest
 (`scripts/verify.sh --update`).
+
+To render the ACE at native 4K for media, run this from `model3d/`. The still uses the scene’s filament
+colours and physical winding pitch.
+
+```sh
+blender -b -P blender/render_ace.py -- --require-gpu --still /path/to/ace-front-4k.png
+```
 
 Generated masters, packs and renders are git-ignored. The saved scene `blender/kobra_s1_combo.blend` is tracked
 in Git LFS: it is the base scene `build_kobra.py` saved on 2026-12-02 (modules, rig and look-dev; the render scripts

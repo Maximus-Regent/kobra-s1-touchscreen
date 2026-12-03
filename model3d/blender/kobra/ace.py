@@ -607,10 +607,10 @@ def build_rear():
 
 
 # ============================================================================= spools
-def _wind_profile(n_per=6, depth=0.42, crown=0.5):
+def _wind_profile(n_per=6, depth=0.42, crown=0.5, pitch=FIL_PITCH):
     """Closed (axial, r) loop for the wound filament: inner barrel -> grooved outer surface."""
     half = SPOOL_W / 2 - FLANGE_T - 0.15
-    strands = int(round(2 * half / FIL_PITCH))
+    strands = int(round(2 * half / pitch))
     pitch = 2 * half / strands
     outer = []
     for i in range(strands * n_per + 1):

@@ -1,7 +1,8 @@
 """ACE Pro on its own, for the Filament screen (2026-12-02).
 
-blender -b -P render_ace.py -- [--w 368 --h 280] [--ss 3] [--elev 10] [--samples 256] [--mask-samples 128]
+blender -b -P render_ace.py -- [--w 384 --h 296] [--ss 4] [--elev 10] [--samples 384] [--mask-samples 192]
                                [--out ../device/ace_master]
+blender -b -P render_ace.py -- --still /path/to/ace.png
 
 The owner keeps the ACE Pro beside the printer, so the Home hero is the printer alone and the ACE gets its own
 asset: one straight-front still (the official product angle, ~10 deg above), same studio rig and look-dev as the
@@ -32,38 +33,36 @@ def args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     p = argparse.ArgumentParser()
     p.add_argument("--blend", default=os.path.join(HERE, "kobra_s1_combo.blend"))
-    p.add_argument("--w", type=int, default=368)
-    p.add_argument("--h", type=int, default=280)
-    p.add_argument("--ss", type=int, default=3)
+    p.add_argument("--w", type=int, default=384)
+    p.add_argument("--h", type=int, default=296)
+    p.add_argument("--ss", type=int, default=4)
     p.add_argument("--elev", type=float, default=10.0)
     p.add_argument("--yaw", type=float, default=0.0, help="turntable angle (0 = straight front)")
-    p.add_argument("--samples", type=int, default=256)
-    p.add_argument("--mask-samples", type=int, default=128)
-    p.add_argument("--margin", type=float, default=0.03)
-    p.add_argument("--floor-px", type=int, default=14)
+    p.add_argument("--samples", type=int, default=384)
+    p.add_argument("--mask-samples", type=int, default=192)
+    p.add_argument("--margin", type=float, default=0.018)
+    p.add_argument("--floor-px", type=int, default=12)
     p.add_argument("--fade-px", type=int, default=10)
-    p.add_argument("--side-px", type=int, default=22,
-                   help="smoothstep the left/right outer columns to black (the floor pool is wider than the frame; "
-                        "the body spans x 25..342, so 22 px never touches it)")
+    p.add_argument("--side-px", type=int, default=16, help="fade the floor reflection to black at the side edges")
     p.add_argument("--peak", type=float, default=216.0)
-    p.add_argument("--sharpen", type=float, default=0.25)
+    p.add_argument("--sharpen", type=float, default=0.32)
     p.add_argument("--led-w", type=float, default=80.0, help="tray LED emission strength (W/m2-ish)")
-    p.add_argument("--bloom", type=float, default=1.5, help="LED bloom amount (fraction of the core)")
-    p.add_argument("--halo", type=float, default=0.7, help="peak of the wide LED halo (fraction of full white)")
-    p.add_argument("--halo-sigma", type=float, default=10.0, help="LED halo radius (gaussian sigma, px)")
-    p.add_argument("--lip", type=float, default=0.85,
+    p.add_argument("--bloom", type=float, default=0.65, help="LED bloom amount (fraction of the core)")
+    p.add_argument("--halo", type=float, default=0.35, help="peak of the wide LED halo (fraction of full white)")
+    p.add_argument("--halo-sigma", type=float, default=7.0, help="LED halo radius (gaussian sigma, px)")
+    p.add_argument("--lip", type=float, default=0.42,
                    help="selected bay: lit lip along the tray's top edge under the bay (fraction of white; 0 = off)")
     p.add_argument("--lip-px", type=int, default=2, help="lit lip height (px)")
     p.add_argument("--world-rot", type=float, default=95.0,
                    help="studio HDRI rotation (deg) for this still; the rig's 120 mirrors a hot spot as a "
                         "floating dash in the lid front")
-    p.add_argument("--lid-kick", type=float, default=0.2,
+    p.add_argument("--lid-kick", type=float, default=0.17,
                    help="lid-only copy of the Top light, as a fraction of it (0 = keep the Top on the lid)")
-    p.add_argument("--lid-t", type=float, default=0.45,
+    p.add_argument("--lid-t", type=float, default=0.59,
                    help="ACE lid smoke transmission (materials.py: 0.34; the official front photo shows a lighter smoke)")
-    p.add_argument("--lid-haze", type=float, default=0.02,
+    p.add_argument("--lid-haze", type=float, default=0.01,
                    help="ACE lid diffuse haze (materials.py: 0.06 veils the spools milky; 0 loses the lid top against black)")
-    p.add_argument("--fil-band", type=float, default=0.08,
+    p.add_argument("--fil-band", type=float, default=0.045,
                    help="wound-filament layer banding: fine HORIZONTAL bands (around the circumference), albedo "
                         "1-band..1 = +-band/2 (0 = off; review r4: <= +-4 %%)")
     p.add_argument("--band-mm", type=float, default=2.0, help="band feature size around the circumference (mm)")
@@ -72,13 +71,14 @@ def args():
                    help="wound-filament anisotropy, tangent around the spool axis -> horizontal sheen band")
     p.add_argument("--fil-coat", type=float, default=0.12, help="wound-filament clear-coat weight (look.py: 0.25)")
     p.add_argument("--flange", default="#141518", help="spool flange colour (sRGB hex)")
-    p.add_argument("--flange-rough", type=float, default=0.55, help="spool flange roughness (satin, not glossy)")
+    p.add_argument("--flange-rough", type=float, default=0.51, help="spool flange roughness (satin, not glossy)")
     p.add_argument("--flange-bevel", type=float, default=0.8,
                    help="flange rim bevel (mm): its key-side facet catches the Key as a 1-px specular edge")
     p.add_argument("--smooth-wind", type=int, default=0,
                    help="1 = shade the winding with its smooth cylinder normal (test only: loses the ridges' light)")
-    p.add_argument("--wind-depth", type=float, default=0.15,
-                   help="strand ridge depth (mm) of the rebuilt winding (scene: 0.42; its 37-deg ridge flanks alias at 1:1)")
+    p.add_argument("--wind-depth", type=float, default=0.26, help="strand groove depth in mm for the panel render")
+    p.add_argument("--wind-pitch", type=float, default=2.8,
+                   help="panel winding pitch in mm, widened enough to resolve at 1:1")
     p.add_argument("--fil-lead", type=int, default=1, help="1 = show the loose filament end (spool -> feed inlet)")
     p.add_argument("--hide", default="", help="debug: comma list of name substrings to hide (look-dev tests)")
     p.add_argument("--studio", default="r4", help="r4 = kobra/studio.py product lighting (same as the printer hero)")
@@ -88,6 +88,8 @@ def args():
     p.add_argument("--out", default=os.path.join(HERE, "..", "device", "ace_master"))
     p.add_argument("--keep-hi", action="store_true")
     p.add_argument("--only", default="base,mask,empty,led")
+    p.add_argument("--still", help="render a native 3840-wide 16-bit PNG with the scene's spool colours")
+    p.add_argument("--require-gpu", action="store_true", help="stop before rendering if Cycles cannot use a GPU")
     return p.parse_known_args(argv)[0]
 
 
@@ -98,8 +100,11 @@ look.apply()
 import post
 
 sc = bpy.context.scene
-W, H, SS = A.w, A.h, A.ss
+W, H, SS = (3840, round(3840 * A.h / A.w), 1) if A.still else (A.w, A.h, A.ss)
 rig.setup_render(W * SS, H * SS, A.samples)
+if A.require_gpu and sc.cycles.device != "GPU":
+    raise RuntimeError("Cycles could not start an OptiX or CUDA render")
+sc.render.filter_size = 1.0
 sc.render.dither_intensity = 0.0
 sc.render.image_settings.color_depth = "16"
 sc.render.image_settings.compression = 15
@@ -108,9 +113,6 @@ cam = sc.camera
 cd = cam.data
 OUT = os.path.abspath(A.out)
 HI = os.path.join(OUT, "_hi")
-for d in ("spool", "led", ""):
-    os.makedirs(os.path.join(OUT, d), exist_ok=True)
-os.makedirs(HI, exist_ok=True)
 FIN = dict(sharpen=A.sharpen, fade_px=A.fade_px, peak=A.peak / 255.0, side_px=A.side_px)
 
 # ------------------------------------------------------------------ the ACE alone, on the floor
@@ -200,7 +202,11 @@ def lid_glass(t, haze):
     """Override the lid smoke (materials.py: T 0.34, haze 0.06).  The haze is a diffuse veil lit by the studio;
     against the official photo it reads milky and softens the spools behind it."""
     ior, rough = (STUDIO["glass_ior"], STUDIO["glass_rough"]) if STUDIO is not None else (1.585, 0.02)
-    C.glass("ACE_LidSmoke", tint=C.srgb("#8C9096"), rough=rough, ior=ior, total_T=t, haze=haze)
+    C.glass("ACE_LidSmoke", tint=C.srgb("#8F9195"), rough=rough, ior=ior, total_T=t, haze=haze)
+    # The clear guide sits behind two lid surfaces. Limit its reflection so its
+    # vertical fins read as hardware without competing with the winding grooves.
+    if bpy.data.objects.get("ACE_LidInsert"):
+        C.glass("ACE_GuideClear", tint=C.srgb("#EBEDF0"), rough=0.22, ior=1.18, total_T=0.96)
     print(f"[lid] glass T {t}, haze {haze}, ior {ior}, rough {rough}")
 
 
@@ -214,15 +220,10 @@ def _wind(m):
             (max(c[2] for c in bb) - min(c[2] for c in bb)) / 2)
 
 
-def wind_depth(depth):
-    """Review r4 (P1-3.3/4): the scene winding has a 0.42 mm ridge per 1.75 mm strand (ace._wind_profile), whose
-    +-37 deg flanks catch the Key/Fill as one highlight line per strand.  At panel scale (~1.15 mm/px) a strand is
-    ~1.5 px, beyond Nyquist, so those lines alias into irregular vertical dashes -- the 'cracks' and, where the
-    Key-side light is strongest (slot 1), the smeared 'label ghost'.  Rebuild the winding with shallower ridges
-    (same profile and phase, render-time only): the flanks stay lit, the per-strand contrast drops below what
-    the 1:1 decimation can alias."""
+def panel_winding(depth, pitch):
+    """Resolve the winding on the panel; the still keeps stock filament dimensions."""
     from kobra import ace as K
-    prof = K._wind_profile(depth=depth)
+    prof = K._wind_profile(depth=depth, pitch=pitch)
     for n, xc in enumerate(K.SPOOL_X, start=1):
         ob = bpy.data.objects.get(f"Filament_S{n}")
         if ob is None:
@@ -234,7 +235,7 @@ def wind_depth(depth):
         for poly in me.polygons:
             poly.use_smooth = True
         ob.data = me
-    print(f"[fil] winding ridges {depth} mm")
+    print(f"[fil] winding grooves {depth} mm, pitch {pitch} mm")
 
 
 def filament_look(rough, aniso, coat, smooth_wind):
@@ -374,6 +375,18 @@ def spool_flanges(color, rough, bevel_mm):
 
 if (A.lid_t, A.lid_haze) != (0.34, 0.06):
     lid_glass(A.lid_t, A.lid_haze)
+if not A.still:
+    # Optical sizing keeps the lettering and orange badge readable at panel scale.
+    logo = bpy.data.objects["ACE_Logo"]
+    logo.location.x -= 0.003
+    logo.data.size *= 1.7
+    logo.data.offset = 0.00011
+    pro = bpy.data.objects["ACE_LogoPro"].data
+    pro.size *= 1.5
+    pro.offset = 0.00008
+    badge = bpy.data.objects["ACE_LogoProBox"]
+    badge.scale.x *= 1.45
+    badge.scale.y *= 1.45
 bpy.context.view_layer.update()
 
 
@@ -412,11 +425,12 @@ def fit():
     cd.sensor_height = 24.0
     lo_x, hi_x, lo_y, hi_y = extent(P)
     aspect = W / H
-    k = min((1 - 2 * A.margin - A.floor_px / H) / (hi_y - lo_y), (1 - 2 * A.margin) * aspect / ((hi_x - lo_x) * aspect))
+    floor_fraction = A.floor_px / A.h
+    k = min((1 - 2 * A.margin - floor_fraction) / (hi_y - lo_y), (1 - 2 * A.margin) / (hi_x - lo_x))
     cd.lens = 85 * k
     bpy.context.view_layer.update()
     lo_x, hi_x, lo_y, hi_y = extent(P)
-    cd.shift_y += lo_y - A.floor_px / H
+    cd.shift_y += lo_y - floor_fraction
     cd.shift_x += ((lo_x + hi_x) / 2 - 0.5) * aspect
     bpy.context.view_layer.update()
     lo_x, hi_x, lo_y, hi_y = extent(P)
@@ -427,8 +441,8 @@ fit()
 
 # ------------------------------------------------------------------ helpers
 FIL = [bpy.data.materials.get(f"Filament_S{s}") for s in (1, 2, 3, 4)]
-if abs(A.wind_depth - 0.42) > 1e-6:
-    wind_depth(A.wind_depth)
+if not A.still:
+    panel_winding(A.wind_depth, A.wind_pitch)
 filament_look(A.fil_rough, A.fil_aniso, A.fil_coat, A.smooth_wind)
 if A.fil_band > 0:
     filament_banding(A.fil_band, A.band_mm)
@@ -483,6 +497,7 @@ def render(path, samples, adaptive=True, seed=7):
     sc.render.use_border = False
     sc.render.filepath = path
     t = time.time()
+    print(f"[ace] rendering {os.path.basename(path)} at {W * SS}x{H * SS}, {samples} samples", flush=True)
     bpy.ops.render.render(write_still=True)
     return time.time() - t
 
@@ -544,6 +559,15 @@ def gauss(a, sigma):
 
 
 # ------------------------------------------------------------------ passes
+if A.still:
+    still = os.path.abspath(A.still)
+    os.makedirs(os.path.dirname(still), exist_ok=True)
+    print(f"[ace] native {W}x{H} still in {render(still, A.samples):.1f}s: {still}")
+    sys.exit(0)
+
+for d in ("spool", "led", "_hi"):
+    os.makedirs(os.path.join(OUT, d), exist_ok=True)
+
 only = set(A.only.split(","))
 man = {"name": "Anycubic ACE Pro (front, for the Filament screen)", "version": 1, "width": W, "height": H,
        "background": "#000000", "format": "png-master", "slots": [1, 2, 3, 4],
@@ -637,6 +661,7 @@ man["render"] = {"supersampling": SS, "samples": A.samples, "mask_samples": A.ma
                  "fil_rough": A.fil_rough, "fil_aniso": A.fil_aniso, "fil_coat": A.fil_coat,
                  "flange": A.flange, "flange_rough": A.flange_rough, "flange_bevel_mm": A.flange_bevel,
                  "fil_lead": A.fil_lead, "smooth_wind": A.smooth_wind, "wind_depth_mm": A.wind_depth,
+                 "wind_pitch_mm": A.wind_pitch, "sharpen": A.sharpen, "filter": "lanczos3",
                  "flange_key_only": A.flange_key_only,
                  "studio": ({k: (list(v) if isinstance(v, tuple) else v) for k, v in STUDIO.items()
                              if not isinstance(v, dict)} | {k: dict(v) for k, v in STUDIO.items() if isinstance(v, dict)})
