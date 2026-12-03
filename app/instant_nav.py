@@ -110,9 +110,16 @@ class RailSnapshots:
                 log.warning('instant-nav slow capture=%s capture_ms=%.1f input_since_start_ms=%.1f',
                             name, (ended - started) * 1000, (now - started) * 1000)
 
-    def invalidate(self, _event):
+    def invalidate(self, event):
         entry = self.entries.get(self.active.key) if self.active is not None else None
         if entry is not None and entry.screen is self.active:
+            if self.effect == 'cut':
+                native, ffi = self.lv._lvgl, self.lv.ffi
+                ptr = native.lv_event_get_param(event._pointer)
+                # Cut snapshots are captured with the rail at rest. Its only
+                # live changes within this strip are press feedback.
+                if ptr != ffi.NULL and ffi.cast('lv_area_t *', ptr)[0].x2 < WIDTH - CONTENT:
+                    return
             entry.dirty = True
 
     def sync_backend(self):
@@ -216,21 +223,28 @@ class RailSnapshots:
     def view_busy(screen):
         return screen.snapshot_busy is not None and screen.snapshot_busy()
 
-    @staticmethod
-    def view_key(screen):
-        return screen.snapshot_key() if screen.snapshot_key is not None else None
+    def view_key(self, screen):
+        key = screen.snapshot_key() if screen.snapshot_key is not None else None
+        if self.effect == 'cut' and (hero := getattr(screen, 'hero3d', None)) is not None:
+            return key, hero.from_cache
+        return key
 
     @staticmethod
     def matches(entry, screen, stamp, view_key):
         return (entry.screen is screen and not entry.dirty and entry.revision == screen.snapshot_revision
                 and entry.stamp == stamp and entry.view_key == view_key)
 
-    def candidate(self, previous, screen, parts_changed, stamp):
+    def cached_destination(self, previous, screen, stamp):
         if previous is None or previous.key not in self.keys or screen is None:
             return None
         entry = self.entries.get(screen.key) if self.sync_backend() is not None else None
         if (entry is not None and not self.view_busy(screen)
-                and self.matches(entry, screen, stamp(screen), self.view_key(screen)) and not parts_changed(screen)):
+                and self.matches(entry, screen, stamp(screen), self.view_key(screen))):
+            return entry
+
+    def candidate(self, previous, screen, parts_changed, stamp):
+        entry = self.cached_destination(previous, screen, stamp)
+        if entry is not None and not parts_changed(screen):
             return entry
 
     def start(self, previous, entry):

@@ -23,6 +23,8 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Reuse safe tab-cut snapshots after projecting live widgets and checking that rail press feedback has settled.
+
 - Grow RICH caches from memory events, use releasable pixel mappings, and shed the optional buffers when entering LEAN.
 
 - Update deploy and rollback with sequence journal recovery, two verified backups outside the app list,
