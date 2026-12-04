@@ -180,6 +180,10 @@ Run the framebuffer sweeps with the printer font available locally to check CJK 
 "${PYTHON:-python3}" -B tools/tests/check-screens-layout.py --sweep --cjk-font /path/to/NotoSansHans-Medium.otf
 ```
 
+Set the optional KOBRA_HOST_CJK_FONT environment variable to the path of the vendor Noto Sans Hans
+font for the CJK filename arm. Without it, the matrix checks that CJK characters display legible
+Unicode hints. Both arms check the bundled Arabic and Hebrew fallback fonts.
+
 ## Documentation media
 
 Run `python3 tools/publish-renders.py --masters /path/to/4k-stills` to publish native Cycles PNGs and the README's

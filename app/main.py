@@ -81,14 +81,15 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_BODY
                      HAIR, HEAT, HOTPATH_TUNING, IC, IC_L, IC_S, LIGHT, M, OK, ONPRI, ONPRI2, PAD, PRI, PRI_P,
                      QR_LIGHT, R_CARD, R_CTL, R_DLG, R_IN, RAIL_W, S, S2, S3, SEL_W, SILVER, T, TOP_H, TOP_Y,
                      TX, TX2, TX3, TX_DISABLED_SUB, TXOFF, W, WARN, WELL, X0,
-                     GlyphWarmup, _fonts, accent, balance_lines, baseline, box, color_dist, color_name, fit_lines,
+                     GlyphWarmup, _fonts, accent, baseline, box, color_dist, color_name, fit_lines,
                      font, hero_readout, hsl, icon, image_dsc_from_bin, image_from_dsc, lh, lv_color, measure,
-                     middle_ellipsis, mix, name_text, preview_placeholder, recolor, rgb, ring_of, scroll_clip,
+                     mix, name_text, preview_placeholder, recolor, rgb, ring_of, scroll_clip,
                      set_fill, startup_event,
-                     status_lines, text, text_font, ty, wrap)
+                     status_lines, text, ty, wrap)
 from controls_layout import controls_tabs, move_status
 from touch_gesture import Contact
 from start_layout import CHOICE_PITCH, CHOICE_Y, PREVIEW_H, draw_pending_choices, draw_slot_colors, filename_scroll, start_title
+from file_title import directory_context, refresh_file_title
 from files_motion import clear_grid_image, fill_preview, finish_preview, make_grid, move_grids, warm_preview
 if PROFILE_STARTUP:
     _startup_profile.append(('imports loaded', time.monotonic()))
@@ -3892,20 +3893,7 @@ class App:
         if changed:
             files_hidden(tile, path is None)
             tile.file_path = path
-            if path:
-                title = short_name(path)
-                face = text_font(title, 'label')
-                inter = font(*T['label'][:2])
-                native = face._pointer
-                tile.name.set_style_text_font(face, 0)
-                offset = native.base_line - native.line_height + inter._pointer.line_height - inter._pointer.base_line
-                tile.name.set_y(116 + offset)
-                tile.name.set_style_text_line_space(lh('label') - native.line_height if face != inter else 0, 0)
-                ink = lambda value: measure(value, 'label', face)
-                lines = balance_lines(title, 192, ink)
-                if len(lines) > 2:
-                    lines = [lines[0], middle_ellipsis(title[len(lines[0]):].lstrip(), 192, ink)]
-                tile.name.set_text('\n'.join(lines))
+        changed = refresh_file_title(tile, path, self.moon, short_name) or changed
         if pixels is not tile.preview_pixels:
             trace = _thumb_cache.trace
             start = time.monotonic_ns() if trace is not None else None
@@ -4019,6 +4007,7 @@ class App:
         delete = Region(self.scr, X0 + 440 + G, ACT_Y, 216, ACT_H)
         submit = Region(self.scr, X0, ACT_Y, 440, ACT_H)
         prior_plan = None
+        directory = ''
         rows = []
         labels = {}
         known = None
@@ -4047,10 +4036,11 @@ class App:
                            on_hold=None if in_use else lambda: self.delete_file(path))
 
         def refresh():
-            nonlocal prior_plan, rows, labels, known, present
+            nonlocal prior_plan, rows, labels, known, present, directory
             path, files = self.start_file, self.moon.files
             if known is None or known[0] != path or known[1] is not files:
                 present = bool(path and any(f['path'] == path for f in files))
+                directory = directory_context(path, files, short_name) if present else ''
                 known = path, files
             path = path if present else None
             m = self.meta(path) if path else None
@@ -4065,7 +4055,7 @@ class App:
             cw = CW if n == 1 else (CW - G) // 2
             changed = missing.update(not present, draw_missing, not present)
             changed = thumb.update((path, thumbnail_key(m), m is not None), draw_thumb, path, m) or changed
-            changed = details.update((path, m), self.start_header, path, m) or changed
+            changed = details.update((path, m, directory), self.start_header, path, m, directory) or changed
             waiting = path is not None and m is None
             changed = pending.update(waiting, draw_pending_choices, waiting) or changed
             for i, region in enumerate(slots):
@@ -4097,11 +4087,11 @@ class App:
 
         self.current.parts.append(refresh)
 
-    def start_header(self, parent, path, m):
+    def start_header(self, parent, path, m, directory):
         if not path:
             return
         w = CW - 272
-        start_title(parent, short_name(path), w, tap, lambda: self.show_start_filename(path))
+        start_title(parent, short_name(path), directory, w, tap, lambda: self.show_start_filename(path))
         label_y = baseline(220, 'caption') - BODY_Y
         if m is None:
             for i in range(3):
@@ -4118,7 +4108,7 @@ class App:
 
     def show_start_filename(self, path):
         panel, close = self.open_overlay(80, 84, 640, 312)
-        self.overlay_scroll = filename_scroll(panel, os.path.basename(path), MOTION)
+        self.overlay_scroll = filename_scroll(panel, path, MOTION)
         button(panel, 24, 224, 592, 64, 'Close', 's2', cb=close)
 
     def start_slot_tile(self, parent, cw, path, row, gate, want, loaded):

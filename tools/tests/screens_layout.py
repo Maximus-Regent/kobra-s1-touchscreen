@@ -121,7 +121,7 @@ class Layout:
         value = obj.get_text().strip()
         return bool(value) and not all(0xe000 <= ord(char) <= 0xf8ff for char in value)
 
-    def label(self, obj, clip, flag):
+    def label(self, obj, clip, flag, *, check_glyphs=False):
         lv = self.lv
         value = obj.get_text()
         expected = self.sources.get(obj._pointer, value)
@@ -134,6 +134,9 @@ class Layout:
         draw = self.ink.draw
         if draw.opa <= 2:
             return None
+        if check_glyphs and self.ink.missing:
+            codes = ', '.join(f'U+{cp:04X}' for cp in sorted(self.ink.missing))
+            flag('missing glyph', expected, f'{expected!r} has unavailable glyphs {codes}', len(self.ink.missing))
         face = draw.font
         font_size = self.fonts.get(face, face.line_height)
         if font_size < MIN_TEXT:
@@ -270,7 +273,7 @@ class Layout:
                      MIN_GAP - gap)
         return min(gaps, default=None)
 
-    def check(self, app, image):
+    def check(self, app, image, *, check_glyphs=False):
         findings = []
         observed = []
 
@@ -291,7 +294,7 @@ class Layout:
                     continue
                 if self.is_text(obj):
                     observed.append(obj.get_text())
-                    measured = self.label(obj, clip, flag)
+                    measured = self.label(obj, clip, flag, check_glyphs=check_glyphs)
                     if measured is not None:
                         ink, text_clip = measured
                         if ink is not None:

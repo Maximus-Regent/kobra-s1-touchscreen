@@ -141,11 +141,13 @@ class Renderer:
         self.thumbnails = make_thumbnails(work)
         self.dark_thumbnail = make_dark_thumbnail(work / 'dark.png')
         for key in tuple(os.environ):
-            if key.startswith('KOBRA_') and key not in ('KOBRA_HOST_LVGL', 'KOBRA_HOST_SWSCALE', 'KOBRA_HERO_CODEC_LIB'):
+            if key.startswith('KOBRA_') and key not in ('KOBRA_HOST_LVGL', 'KOBRA_HOST_SWSCALE', 'KOBRA_HERO_CODEC_LIB', 'KOBRA_HOST_CJK_FONT'):
                 del os.environ[key]
         os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_HERO_TINT_WORKER='0', KOBRA_INSTANT_NAV='0',
                           KOBRA_CACHE=str(work / 'cache'), KOBRA_MOONRAKER='http://127.0.0.1:1',
                           KOBRA_ADAPTIVE_RAM='0', KOBRA_PRINTMODE='0', TZ='UTC')
+        if cjk := os.environ.get('KOBRA_HOST_CJK_FONT'):
+            os.environ['KOBRA_CJK_FONT'] = cjk
         hero_source = source / 'native/hero_display/hero_display.c'
         if hero_source.is_file():
             library = work / 'host-hero-display.so'
@@ -232,7 +234,7 @@ class Renderer:
             self.app.handle_wake()
             self.lv.timer_handler()
 
-    def shot(self, name, view, *, labels=(), overlay=False):
+    def shot(self, name, view, *, labels=(), overlay=False, check_glyphs=False):
         app, lv = self.app, self.lv
         self.pump()
         actual_view = app.view[1]
@@ -255,7 +257,7 @@ class Renderer:
         pixels = bytes(lv.ffi.buffer(self.framebuffer))
         image = Image.frombytes('RGB', SIZE, pixels, 'raw', 'BGRX')
         image.save(self.output / f'{name}.png', compress_level=1)
-        observed, findings, metrics = self.layout.check(app, image)
+        observed, findings, metrics = self.layout.check(app, image, check_glyphs=check_glyphs)
         for expected in labels:
             if not any(expected in text for text in observed):
                 findings.append({'check': 'scenario label', 'subject': expected, 'severity': 1,
@@ -564,6 +566,51 @@ class Renderer:
         self.shot('print-done-restored', 'done', labels=('Print again',))
         self.print_live_cases()
         self.thumbnail_cases()
+        self.filename_cases()
+
+    def filename_cases(self):
+        app = self.app
+        arabic = 'حامل البكرة الطويل للطابعة فوق طاولة العمل حامل البكرة للطابعة (PLA 12.5).gcode.3mf'
+        hebrew = 'מחזיק סליל למדפסת ליד שולחן העבודה וסליל נוסף ליד החלון 15.gcode.3mf'
+        cjk = '測試スプールホルダー線軸支架印刷テスト長い名前の試作品線軸支架.gcode.3mf'
+        emoji = ['Bracket 🧵.gcode.3mf', 'Bracket 😀.gcode.3mf', 'Bracket 👩‍🔧.gcode.3mf']
+        left, right = 'workshop/a/Bracket.gcode.3mf', 'workshop/b/Bracket.gcode.3mf'
+        updated = hasattr(self.main, 'refresh_file_title')
+        self.state(printer_state())
+        app.done_seen = app.print_seq
+        self.files([arabic, hebrew, cjk, *emoji])
+        app.nav('files')
+        expects = ['[U+1F9F5]', '[U+1F600]'] if updated else []
+        if updated:
+            expects += ['[U+6E2C]'] if not os.environ.get('KOBRA_HOST_CJK_FONT') else ['測試']
+            # Assert the visual word order and connected Arabic form at the right edge.
+            expects += ['ﻞﻣﺎﺣ', 'קיזחמ']
+        self.shot('files-international-names', 'files', labels=expects, check_glyphs=True)
+
+        for suffix, path in (('arabic', arabic), ('hebrew', hebrew), ('cjk', cjk)):
+            app.open_start(path)
+            self.shot(f'start-long-{suffix}', 'start', check_glyphs=True)
+            app.show_start_filename(path)
+            labels = ('Full filename', 'PLA 12.5') if updated and suffix == 'arabic' else ('Full filename',)
+            self.shot(f'filename-long-{suffix}', 'start', overlay=True, labels=labels, check_glyphs=True)
+            app.close_overlay()
+
+        state = printer_state('printing')
+        state['print_stats']['filename'] = arabic
+        self.state(state)
+        self.shot('print-international-name', 'print', check_glyphs=True)
+        self.state(printer_state())
+        app.done_seen = app.print_seq
+        self.files([left, right])
+        app.nav('files')
+        self.shot('files-duplicate-names', 'files', labels=('…/a/', '…/b/') if updated else ('Bracket',))
+        for suffix, path in (('a', left), ('b', right)):
+            app.open_start(path)
+            self.shot(f'start-duplicate-name-{suffix}', 'start', labels=(f'…/{suffix}/',) if updated else ())
+            app.show_start_filename(path)
+            self.shot(f'filename-duplicate-name-{suffix}', 'start', overlay=True, labels=(path,) if updated else ())
+            app.close_overlay()
+        self.hold_shots('start', 'delete-duplicate-name', 'Delete')
 
     def print_live_cases(self):
         self.state(printer_state())
@@ -647,7 +694,8 @@ class Renderer:
 def check_assets(app):
     # Catch an unhydrated checkout before LVGL silently falls back to placeholder art.
     for name in ('boot-assets/startup.raw', 'boot-assets/hero.raw', 'assets/ace/base.z',
-                 'assets/icons/icons.pack', 'hero/kobra_printer/manifest.json'):
+                 'assets/icons/icons.pack', 'hero/kobra_printer/manifest.json',
+                 'fonts/Filename-Arabic.ttf', 'fonts/Filename-Hebrew.ttf'):
         path = app / name
         if path.is_file():
             with path.open('rb') as asset:
