@@ -48,6 +48,7 @@ Every PR updates the `Unreleased` section.
   is unavailable. Keep the existing thumbnail colors, cache format, and worker priority.
 - Require a separate hold confirmation before printing with unverified file material or slot assignments.
 - Paint the visible Files page before warming its neighbor, reuse filename layouts, and retain prepared grid pixels through drag settle.
+- Update the active Move button in place during a jog and reuse touch callback trampolines across widgets.
 - Fail pull request checks on new or worse screen layout findings and verify CI dependency downloads by SHA-256.
 - Reuse a spare Home hero pixel buffer and stop the render timer when a held pose is settled.
 - Reverse #42’s glyph reset on entering Print. Keep warmed glyphs across Print and LEAN to improve
