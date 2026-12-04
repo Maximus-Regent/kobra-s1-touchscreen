@@ -87,6 +87,38 @@ def check_tiles(r, bounds, *, locked):
     return evidence
 
 
+def jog_through_ack(r, bounds, next_bounds):
+    tiles = move_tiles(r)
+    jog = tiles[bounds]
+    next_jog = tiles[next_bounds]
+    callbacks = tuple(jog.get_event_dsc(i).get_cb() for i in range(jog.get_event_count()))
+    assert len(callbacks) == 6 and len(set(callbacks)) == 4
+    assert callbacks == tuple(next_jog.get_event_dsc(i).get_cb() for i in range(next_jog.get_event_count()))
+    before = len(r.posts())
+    with fixture.hold_post_reply(r, GCODE) as held:
+        touch_tile(r, bounds)
+        r.wait(lambda: held.is_set() and 'Moving…' in r.labels())
+        assert move_tiles(r) == tiles
+        assert r.labels(jog) == ('−10', 'Moving…')
+        # The first press adds one motion cleanup handler.
+        assert jog.get_event_count() == len(callbacks) + 1
+        x0, y0, x1, y1 = bounds
+        r.pointer[:] = [(x0 + x1) // 2, (y0 + y1) // 2, True]
+        r.wait(lambda: r.main.CONTACT_PRESS is jog)
+    r.wait(lambda: not r.app.moon.busy.get('jog'))
+    # Force this refresh before lift. The normal update loop defers work while held.
+    assert r.app.refresh_parts()
+    assert r.main.CONTACT_PRESS is None
+    assert move_tiles(r) == tiles
+    assert r.labels(jog) == ('−10',)
+    assert jog.get_event_count() == len(callbacks) + 1
+    notice = r.app.moon.notice
+    r.pointer[2] = False
+    r.run_for(.15)
+    assert r.app.moon.notice is notice
+    assert len(r.posts()) == before + 3 and r.app.moon._jobs.empty()
+
+
 def replay(r, baseline):
     app = r.app
     app.nav('controls')
@@ -121,7 +153,10 @@ def replay(r, baseline):
                    for step in (-10, -1, 1, 10))
     for bounds, expected in zip(idle, scripts):
         previous = len(r.posts())
-        touch_tile(r, bounds)
+        if not baseline and expected == ['G91', 'G1 X-10 F6000', 'G90']:
+            jog_through_ack(r, bounds, idle[3])
+        else:
+            touch_tile(r, bounds)
         r.wait(lambda: len(r.posts()) == previous + len(expected))
         r.wait(lambda: not app.moon.command('motors_off') and not app.moon.busy.get('move')
                and 'Moving…' not in r.labels())

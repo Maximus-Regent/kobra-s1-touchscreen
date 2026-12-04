@@ -91,6 +91,8 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_RIM,
 from controls_layout import controls_tabs, move_status
 from spool_pixels import SPOOL_SIZES, colored_spool
 from catalogue_ui import catalogue_state, done_actions, files_status_panel, rerun_state
+from controls_jog import move_jog_rows, refresh_jogs
+from widget_events import event_trampolines
 from touch_gesture import Contact
 from start_review import draw_unverified_hint, metadata_unverified, printer_ready, reject_start, review_button, start_allowed
 from start_layout import CHOICE_PITCH, CHOICE_Y, PREVIEW_H, draw_pending_choices, draw_slot_colors, filename_scroll, start_title
@@ -233,6 +235,9 @@ def safe(fn):
 
 
 def widget_event(o, fn, code):
+    shared = _TAP_EVENTS.get(fn)
+    if shared is not None:
+        return o.add_event_cb(shared, code, None)
     # Rinkhals' generated binding defaults to a class-wide callback registry.
     # Limit these callbacks to the lifetime of their widget.
     if '_callbacks' not in vars(o):
@@ -391,6 +396,9 @@ def _tap_delete(e):
     PRESS_COLORS.pop(key, None)
     PRESSED_FILLS.pop(key, None)
     PRESS_RELEASES.pop(key, None)
+
+
+_TAP_EVENTS = event_trampolines(_tap_down, _tap_up, _tap_delete, _tap_click)
 
 
 def press_feedback(o, pressed, opacity=None):
@@ -4574,6 +4582,7 @@ class App:
         viewport = scroll_clip(self.scr, x0, 136, w, height)
         heat = box(viewport, 0, 0, w, height)
         move = Region(viewport, 0, 0, w, height)
+        jogs = {}
         lists = {'heat': ScrollSurface(viewport, heat, 'y', height),
                  'move': ScrollSurface(viewport, move.obj, 'y', height)}
         view = self.current
@@ -4606,11 +4615,17 @@ class App:
             if shown == 'move':
                 printing, busy = self.printing(), bool(self.moon.busy.get('move'))
                 homed = self.homed() if not printing and not busy else ''
-                pending = tuple(key for key in ('motors_off', *(('jog', axis, step)
-                                for axis in homed.upper() for step in (-10, -1, 1, 10)))
-                                if self.moon.command(key))
-                changed = move.update((printing, busy, homed, pending),
-                                      self.controls_move, w, printing, busy, homed, pending) or changed
+                motors = bool(self.moon.command('motors_off'))
+                changed = move.update((printing, busy, homed, motors),
+                                      self.controls_move, w, printing, busy, homed, motors, jogs) or changed
+                for tile in refresh_jogs(jogs, self.moon.command):
+                    # Replacing the old tree canceled a contact spanning an acknowledgement.
+                    if CONTACT_PRESS is not None and CONTACT_PRESS.get_parent() is move.obj:
+                        cancel_contact_press()
+                    if PRESS_RELEASES.pop(tile._pointer, None) is not None:
+                        MOTION.stop(tile)
+                        tile.remove_state(lv.STATE.USER_1)
+                    changed = True
             return changed
 
         self.current.parts.append(refresh)
@@ -4721,7 +4736,8 @@ class App:
                 tt = 0 if not self.printing() else tt + -d   # stepping below a useful temp means Off (never mid-print)
         self.set_target(obj, cmd, int(min(tt, cap)), step=d)
 
-    def controls_move(self, parent, w, printing, busy, homed, pending):
+    def controls_move(self, parent, w, printing, busy, homed, motors, jogs):
+        jogs.clear()
         if busy and not printing:
             text(parent, 'Homing…', 0, 28, 'title')
             text(parent, 'Wait for homing to finish before moving the printer.', 0, 60, 'caption', TX2, width=w)
@@ -4731,36 +4747,18 @@ class App:
                       IC['home'], sub='X Y Z', cb=None if printing else lambda: self.move_command(
                           script='G28', timeout=180, long=True, tag='move', what='Homing', done='Homed'))
         hint = outline_flash(home) if not printing and homed != 'xyz' else None
-        motors = not printing and 'motors_off' in pending
+        motors = not printing and motors
         button(parent, bw + 8, 4, bw, 72, 'Disabling…' if motors else 'Motors off',
                'dim' if printing else 'busy' if motors else 'n', IC['power'],
                cb=None if printing else lambda: self.move_command(
                    key='motors_off', script='M84', what='Motors off', done='Motors off'))
         move_status(parent, 2 * (bw + 8) + 6, bw, printing, homed)
-        for i, (ax, lab, feed) in enumerate((('X', 'X', 6000), ('Y', 'Y', 6000), ('Z', 'Z · Bed', 600))):
-            y = 88 + i * 84
-            enabled = not printing and ax.lower() in homed
-            text(parent, lab, 0, y + ty(36, 'title'), 'title', TX if enabled else TX3, width=96)
-            sw = (w - 108 - 24) // 4
-            for j, s in enumerate((-10, -1, 1, 10)):
-                label = ('%+d' % s).replace('-', '\u2212')
-                direction = ('Bed up' if s < 0 else 'Bed down') if ax == 'Z' else None
-                x = 108 + j * (sw + 8)
-                if enabled:
-                    key = ('jog', ax, s)
-                    moving = key in pending
-                    jog = button(parent, x, y, sw, 72, label, 'busy' if moving else 'n', size=22,
-                                 sub='Moving…' if moving else direction,
-                                 cb=lambda ax=ax, s=s, feed=feed, key=key: self.move_command(
-                                     ax, key=key, scripts=['G91', 'G1 %s%d F%d' % (ax, s, feed)],
-                                     after=['G90'], tag='jog', what='Move'))
-                    if moving:
-                        tap(jog, self.show_jog_busy)
-                else:
-                    tile = button(parent, x, y, sw, 72, label, 'dim', size=22, sub=direction)
-                    action = None if printing else self.show_jog_busy if self.moon.busy.get('jog') else hint
-                    if action is not None:
-                        tap(tile, action)
+
+        def jog(ax, s, feed, key):
+            self.move_command(ax, key=key, scripts=['G91', 'G1 %s%d F%d' % (ax, s, feed)],
+                              after=['G90'], tag='jog', what='Move')
+
+        move_jog_rows(parent, w, printing, homed, hint, self.moon, self.show_jog_busy, jog, jogs, button, tap)
 
     def move_command(self, axis=None, **command):
         homing = self.moon.busy.get('move')
