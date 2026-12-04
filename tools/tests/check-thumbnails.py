@@ -8,16 +8,19 @@ to collect a paired sample. KOBRA_HOST_SWSCALE points at the host vendor ABI shi
 import argparse
 from collections import defaultdict
 from colorsys import rgb_to_hsv
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import math
 import os
 from pathlib import Path
+import shutil
 import statistics
 import tempfile
+from threading import Event
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from PIL import Image, ImageDraw
@@ -75,6 +78,193 @@ def check_dark_pixels(pixels):
         relative_luma = sum(weight * ((channel / 255 + .055) / 1.055) ** 2.4
                             for weight, channel in zip((.2126, .7152, .0722), rendered))
         assert .115 < relative_luma < .126, (original, rendered)
+
+
+def check_3mf_fallback(work, moon, thumbs):
+    path = work / 'damaged-preview.gcode.3mf'
+    large = work / 'preview-0.png'
+    small = work / 'preview-0-small.png'
+    # Keep a valid IHDR so the corruption is only found during full decode.
+    corrupt = large.read_bytes()[:33]
+
+    def pack(large_png, extra_bad=0):
+        with ZipFile(path, 'w') as archive:
+            archive.writestr('Metadata/slice_info.config', '<config/>')
+            archive.writestr('Metadata/plate_1.gcode', '; total layer number: 240')
+            archive.writestr('Metadata/plate_1_512x512.png', large_png)
+            for index in range(extra_bad):
+                archive.writestr(f'Metadata/plate_1_bad{index}.png', corrupt)
+            archive.write(small, 'Metadata/plate_1.png')
+
+    pack(corrupt, extra_bad=2)
+    exhausted = moon._meta_3mf(path.name, lambda: None)
+    assert exhausted['layers'] == 240 and 'thumb' not in exhausted
+    pack(corrupt)
+    stat = path.stat()
+    revision = (path.name, stat.st_mtime_ns, stat.st_size)
+    legacy = Path(moon.CACHE) / f'{moon._tag(*revision)}_thumb_plate.png'
+    legacy.parent.mkdir(exist_ok=True)
+    legacy.write_bytes(corrupt)
+    with (patch.object(thumbs, 'available_kib', return_value=0),
+          patch.object(shutil, 'copyfileobj') as copy):
+        deferred = moon._meta_3mf(path.name, lambda: None)
+        copy.assert_not_called()
+    assert deferred['layers'] == 240
+    assert 'thumb' not in deferred
+    client = moon.Moon.__new__(moon.Moon)
+    client._meta = {path.name: deferred}
+    client._meta_fail = {}
+    retry_at = deferred['_preview_retry_at']
+    with patch.object(moon.time, 'monotonic', return_value=retry_at - 100):
+        assert not client._meta_retry_due(revision)
+    with patch.object(moon.time, 'monotonic', return_value=retry_at):
+        assert client._meta_retry_due(revision)
+    staging = legacy.parent / 'plate-preview.tmp'
+    staging.write_bytes(b'previous interrupted copy')
+    selected = moon._meta_3mf(path.name, lambda: None)
+    assert selected['_revision'] == revision and selected['layers'] == 240
+    assert selected['thumb_w'] == selected['thumb_h'] == 288
+    cached = Path(selected['thumb'])
+    assert cached.read_bytes() == small.read_bytes()
+    identity = cached.stat().st_ino
+    assert moon._meta_3mf(path.name, lambda: None) == selected
+    assert cached.stat().st_ino == identity
+    assert not list(cached.parent.glob('*.tmp'))
+    staging.write_bytes(b'next interrupted copy')
+    client._meta_ready = Event()
+    client._want = SimpleNamespace(get_nowait=Mock(side_effect=StopIteration))
+    with patch.object(moon, '_lower_worker_priority'):
+        try:
+            client._meta_loop()
+        except StopIteration:
+            pass
+    assert not staging.exists()
+
+    pack(large.read_bytes())
+    fixed = moon._meta_3mf(path.name, lambda: None)
+    assert fixed['_revision'] != revision and fixed['thumb'] != selected['thumb']
+    assert fixed['thumb_w'] == fixed['thumb_h'] == 512
+    assert Path(fixed['thumb']).read_bytes() == large.read_bytes()
+    moon._prune_cache({moon._tag(*fixed['_revision'])})
+    assert not cached.exists() and not legacy.exists() and Path(fixed['thumb']).exists()
+    print('3MF preview fallback, flash-free deferral, retry, stale staging cleanup and cache identity passed')
+
+
+def check_concurrent_preview_memory(work, moon, thumbs, policy, cache):
+    image = work / 'max-preview.png'
+    Image.new('RGBA', (1024, 1024), (30, 80, 120, 255)).save(image)
+    name = 'concurrent.gcode.3mf'
+    with ZipFile(work / name, 'w') as archive:
+        archive.writestr('Metadata/slice_info.config', '<config/>')
+        archive.write(image, 'Metadata/plate_1.png')
+
+    files_started, plate_queued, release_files = Event(), Event(), Event()
+    tint_running, release_tint = Event(), Event()
+    held = {'tint': 0, 'png': 0}
+    samples, admitted = [], []
+    files_workspace = 9728  # Files' 4 MiB source, crop and scratch.
+    worker_floor_kib = 49 * 1024 + 512
+    initial = policy.TINT_START_KIB + policy.TINT_RESERVE_KIB + files_workspace
+
+    def available():
+        return initial - sum(held.values())
+
+    def tint():
+        held['tint'] = policy.TINT_RESERVE_KIB
+        samples.append(available())
+        tint_running.set()
+        assert release_tint.wait(5)
+        held['tint'] = 0
+
+    decode = cache.decoder.decode_path
+
+    def measured_decode(path, *, admit, **kwargs):
+        def reserve(kib):
+            if not admit(kib):
+                return False
+            assert held['png'] == 0
+            held['png'] = kib
+            admitted.append(kib)
+            samples.append(available())
+            if path == str(image):
+                files_started.set()
+                assert release_files.wait(5)
+            return True
+
+        try:
+            return decode(path, admit=reserve, **kwargs)
+        finally:
+            if path != str(image):
+                held['png'] = 0
+
+    def decode_tile():
+        try:
+            return cache.files._decode_tile((str(image),), lambda: True, True, name)
+        finally:
+            held['png'] = 0
+
+    submit = cache._submit
+
+    def notify_submission(*args):
+        future = submit(*args)
+        if cache._plate_active:
+            plate_queued.set()
+        return future
+
+    with (patch.object(thumbs, 'available_kib', available),
+          patch.object(cache, 'tint_running', tint_running.is_set),
+          patch.object(cache.decoder, 'decode_path', measured_decode),
+          patch.object(cache, '_submit', notify_submission),
+          ThreadPoolExecutor(max_workers=2) as callers):
+        try:
+            bake = callers.submit(tint)
+            assert tint_running.wait(5)
+            tile = cache.submit(decode_tile)
+            assert files_started.wait(5)
+            plate = callers.submit(moon._meta_3mf, name, lambda: None, cache.validate_plate)
+            assert plate_queued.wait(5) and cache.decode_active()
+            assert admitted == [files_workspace] and not plate.done()
+            release_files.set()
+            assert tile.result(timeout=5)[0] is not None
+            assert plate.result(timeout=5)['thumb_w'] == 1024
+            assert admitted == [files_workspace, 4608] and min(samples) >= worker_floor_kib
+            # The refused request catches a lowered gate even if admitted samples stay at 52 MiB.
+            with patch.object(thumbs, 'available_kib', return_value=policy.TINT_START_KIB + files_workspace - 1):
+                try:
+                    cache.submit(decode_tile).result(timeout=5)
+                except thumbs.FallbackPaused:
+                    pass
+                else:
+                    raise AssertionError('Files admitted a decode into the running tint budget')
+        finally:
+            release_files.set()
+            release_tint.set()
+        bake.result(timeout=5)
+    print(f'Files, 3MF and tint contention kept {min(samples) / 1024:.0f} MiB available in the host budget model')
+
+
+def check_disk_parked_warmup(main, cache, metadata):
+    hero = SimpleNamespace(cache_sig=None)
+    tints = SimpleNamespace(hero=hero, service=Mock(), ready=lambda: False, disk_parked=True,
+                            defer_until=time.monotonic() + 30)
+    stat = Path(metadata['thumb']).stat()
+    files = [{'path': 'plate.gcode', 'modified_ns': stat.st_mtime_ns, 'size': stat.st_size}]
+    app = SimpleNamespace(screens={main.BROWSE_VIEWS['home']: SimpleNamespace(hero3d=hero, rich_tints=tints)},
+                          st=lambda: {}, growth_previews=None, growth_pending=True,
+                          sorted_files=lambda: files, idle_input_pending=lambda: False,
+                          memory_budget=SimpleNamespace(growth_blocked_at=None),
+                          moon=SimpleNamespace(prefetch_file_metadata=Mock(), prefetch_settled=lambda _: True,
+                                               file_metadata=lambda _: metadata),
+                          heap_trim=SimpleNamespace(warmup_done=Mock()), schedule_growth=Mock())
+    with (patch.object(cache, 'waiting', {}),
+          patch.object(cache, 'prewarm', return_value=True) as prewarm):
+        main.App.warm_rich_previews(app)
+        prewarm.assert_called_once()
+        main.App.warm_rich_previews(app)
+    app.heap_trim.warmup_done.assert_called_once()
+    app.schedule_growth.assert_called_once()
+    assert app.growth_pending
+    print('Disk-parked tint allowed preview prewarm and startup heap trim')
 
 
 def run(base, output, repeats, prefetch, native_scaler):
@@ -140,6 +330,7 @@ def run(base, output, repeats, prefetch, native_scaler):
             selected = moon._meta_3mf('plate.gcode.3mf', lambda: None)
             assert selected['thumb_w'] == 512 and selected['layers'] == 240
             assert Path(selected['thumb']).read_bytes() == (work / 'preview-0.png').read_bytes()
+            check_3mf_fallback(work, moon, thumbs)
             # Alpha-zero RGB is irrelevant. Smaller sources retain their exact footprint.
             red = bytes((20, 30, 180, 255))
             transparent_a = bytes((1, 2, 3, 0))
@@ -189,6 +380,8 @@ def run(base, output, repeats, prefetch, native_scaler):
         main.App.create_pointer = pointer
         app = main.App()
         cache = main._thumb_cache
+        check_concurrent_preview_memory(work, moon, thumbs, policy, cache)
+        check_disk_parked_warmup(main, cache, meta[files[0]['path']])
         window = app.files_thumbs
         gated = hasattr(window, 'page_drawn')
         if gated and not prefetch:
@@ -355,7 +548,7 @@ def run(base, output, repeats, prefetch, native_scaler):
             app.last_touch = time.monotonic() - main.IDLE_TOUCH_GAP
             home = app.screens[main.BROWSE_VIEWS['home']]
             ready_tints = SimpleNamespace(hero=SimpleNamespace(cache_sig=None), service=FixtureMoon.quiet,
-                                          ready=lambda: True)
+                                          ready=lambda: True, disk_parked=False)
             with patch.object(home, 'rich_tints', ready_tints, create=True):
                 app.warm_rich_previews()
             assert cache.waiting, 'Idle warm-up did not queue a Start preview'

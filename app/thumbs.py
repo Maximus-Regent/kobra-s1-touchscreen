@@ -21,26 +21,110 @@ PARTIAL = re.compile(rb"[\x01-\xfe]+")
 CACHE_FILE = re.compile(r"[A-Za-z0-9.-]+-[0-9a-f]{16}_-?\d+_\d+x\d+_r\d+_[0-9a-f]{6}_[0-9a-f]{6}(?:_b\d+)?_v[123]\.bin")
 
 
-def plate_preview(archive, plate, entries, wait):
-    """Choose the highest-resolution PNG render of the selected slicer plate."""
-    pattern = re.compile(rf'Metadata/{re.escape(plate)}(?:_[A-Za-z0-9-]+)*\.png$', re.I)
-    best = None
-    for entry in entries:
-        if not pattern.fullmatch(entry.filename) or entry.file_size > 4 * MAX_PIXELS:
-            continue
-        wait()
-        with archive.open(entry) as source:
-            head = source.read(24)
-        if len(head) != 24 or head[:16] != PNG_SIGNATURE + b'\0\0\0\rIHDR':
-            continue
+PLATE_PREVIEW_ATTEMPTS = 3
+PLATE_PREVIEW_STAGING = 'plate-preview.tmp'
+
+
+class PlatePreviewDeferred(Exception):
+    """The selected preview can be retried when there is room to decode it."""
+
+
+def _png_dimensions(head):
+    if len(head) == 24 and head[:16] == PNG_SIGNATURE + b'\0\0\0\rIHDR':
         width, height = struct.unpack_from('>II', head, 16)
-        area = width * height
-        if not (0 < area <= MAX_PIXELS and width <= 0x3FFF and height <= 0xFFFF):
-            continue
-        rank = (area, entry.filename.lower() == f'Metadata/{plate}.png'.lower())
-        if best is None or rank > best[0]:
-            best = rank, entry, width, height
-    return best[1:] if best else None
+        if 0 < width * height <= MAX_PIXELS and width <= 0x3FFF and height <= 0xFFFF:
+            return width, height
+    return None
+
+
+def _plate_previews(archive, plate, wait, invalid_entry):
+    """Rank a bounded set of size-eligible PNGs for the selected slicer plate."""
+    from heapq import nlargest
+
+    pattern = re.compile(rf'Metadata/{re.escape(plate)}(?:_[A-Za-z0-9-]+)*\.png$', re.I)
+    default = f'Metadata/{plate}.png'.lower()
+
+    def candidates():
+        for entry in archive.infolist():
+            if not pattern.fullmatch(entry.filename) or entry.file_size > 4 * MAX_PIXELS:
+                continue
+            wait()
+            try:
+                with archive.open(entry) as source:
+                    dimensions = _png_dimensions(source.read(24))
+            except invalid_entry:
+                continue
+            if dimensions is not None:
+                width, height = dimensions
+                yield (width * height, entry.filename.lower() == default), entry, dimensions
+
+    return [item[1:] for item in nlargest(PLATE_PREVIEW_ATTEMPTS, candidates(), key=lambda item: item[0])]
+
+
+def extract_plate_preview(archive, plate, path, wait, validate_plate=None):
+    """Publish the first decodable preview atomically and return its dimensions."""
+    try:
+        with open(path, 'rb') as cached:
+            dimensions = _png_dimensions(cached.read(24))
+        if dimensions is not None:
+            return dimensions
+    except FileNotFoundError:
+        pass
+
+    import shutil
+    import zipfile
+    import zlib
+
+    from thumb_cache import PngDecoder, admit_tint_safe_png
+
+    invalid_entry = (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error)
+    entries = _plate_previews(archive, plate, wait, invalid_entry)
+    if not entries:
+        return None
+    if validate_plate is None:
+        try:
+            decoder = PngDecoder()
+        except (OSError, AttributeError):
+            return None
+        validate_plate = lambda validate: validate(decoder)
+
+    directory = os.path.dirname(path)
+    staging = os.path.join(directory, PLATE_PREVIEW_STAGING)
+
+    def validate(decoder, entry, width, height):
+        if decoder is None:
+            return None
+        overhead_kib = 512
+        workspace_kib = (width * height * 4 + 1023) // 1024 + overhead_kib
+        if not admit_tint_safe_png(workspace_kib):
+            # Keep the largest eligible image pending on memory pressure so
+            # a smaller image never becomes the persistent primary for this revision.
+            raise PlatePreviewDeferred
+        os.makedirs(directory, exist_ok=True)
+        try:
+            with archive.open(entry) as source, open(staging, 'wb') as target:
+                shutil.copyfileobj(source, target, length=64 * 1024)
+            decoded = decoder.decode_path(staging, overhead_kib=overhead_kib, admit=admit_tint_safe_png)
+            if decoded is None:
+                raise PlatePreviewDeferred
+            dimensions = decoded[1:]
+            del decoded
+            os.replace(staging, path)
+            return dimensions
+        except (*invalid_entry, ValueError):
+            return None
+        finally:
+            try:
+                os.unlink(staging)
+            except FileNotFoundError:
+                pass
+
+    for entry, (width, height) in entries:
+        wait()
+        dimensions = validate_plate(lambda decoder: validate(decoder, entry, width, height))
+        if dimensions is not None:
+            return dimensions
+    return None
 
 
 def _read_png(path):

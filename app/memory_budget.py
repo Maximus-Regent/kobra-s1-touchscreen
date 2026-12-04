@@ -82,8 +82,7 @@ def register_asset_caches(app, thumbnails, *, home, files):
 
     def hero_cost():
         hero = getattr(app.screens.get(home), 'hero3d', None)
-        frames = getattr(hero, 'frames', None)
-        return frames.cache_bytes // 1024 if frames is not None else 0
+        return hero.frame_cache_bytes // 1024 if hero is not None else 0
 
     def shed_hero(_level):
         hero = getattr(app.screens.get(home), 'hero3d', None)

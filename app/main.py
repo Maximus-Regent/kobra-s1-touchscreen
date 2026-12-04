@@ -1065,6 +1065,8 @@ class App:
             os.path.join(self.moon.cache_dir, 'files-xrgb-v1'),
             idle=self.growth_input_idle, quiet=IDLE_TOUCH_GAP)
         self.files_thumbs = _thumb_cache.files
+        self.moon.validate_plate = _thumb_cache.validate_plate
+        _thumb_cache.tint_running = self.tint_child_running
         self.files_flip_backend = None
         self.files_flip_receipts = {}
         self.files_cache_lean = self.printmode.lean_requested()
@@ -3676,7 +3678,8 @@ class App:
     def tint_child_running(self):
         home = self.screens.get(BROWSE_VIEWS['home'])
         hero = getattr(home, 'hero3d', None)
-        return hero is not None and hero.cache_worker is not None and hero.cache_worker.poll() is None
+        worker = getattr(hero, 'cache_worker', None)
+        return worker is not None and worker.poll() is None
 
     def make_foreground_memory_room(self):
         # Visible Files decoding still runs under pressure. Give the PNG and
@@ -3690,6 +3693,7 @@ class App:
         if _thumb_cache.waiting:
             return
         home = self.screens.get(BROWSE_VIEWS['home'])
+        tint_retry = None
         if (hero := getattr(home, 'hero3d', None)) is not None:
             from rich_tints import RichTints, loaded_colours
 
@@ -3701,7 +3705,9 @@ class App:
             if active is not None:
                 colours = (active, *(colour for colour in colours if colour != active))
             tints.service(time.monotonic(), colours)
-            if not tints.ready():
+            if tints.disk_parked and not tints.ready():
+                tint_retry = tints.defer_until
+            elif not tints.ready():
                 if self.memory_budget.growth_blocked_at is not None:
                     self.growth_pending = False
                 else:
@@ -3727,7 +3733,10 @@ class App:
                 return
             if self.memory_budget.growth_blocked_at is not None:
                 break
-        self.growth_pending = False
+        if tint_retry is None:
+            self.growth_pending = False
+        else:
+            self.schedule_growth(max(.25, tint_retry - time.monotonic()))
         self.heap_trim.warmup_done()
 
     def scr_files(self):

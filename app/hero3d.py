@@ -7,7 +7,9 @@ import logging
 import math
 import os
 from pathlib import Path
+from threading import Lock
 import time
+from weakref import finalize
 import zlib
 from pixel_memory import buffer as pixel_buffer, fill, inflate
 
@@ -181,15 +183,15 @@ def _read_into(path, view, size):
 
 
 class _Pixels:
-    def __init__(self, size):
-        self.data = pixel_buffer(size) if size >= 64 * 1024 else bytearray(size)
+    def __init__(self, size, *, data=None):
+        self.data = data if data is not None else pixel_buffer(size) if size >= 64 * 1024 else bytearray(size)
         self.view = memoryview(self.data)
         self.pointer = lv.ffi.from_buffer('uint8_t[]', self.data)
 
-    def load(self, path, size, inflater=None, codec='z', checksum=None):
+    def load(self, path, size, inflater=None):
         _read_into(path, inflater.encoded if inflater is not None else self.view, size)
         if inflater is not None:
-            inflater.decode(size, self, codec=codec, checksum=checksum)
+            inflater.decode(size, self)
 
     def load_alpha(self, path, size, width, height, inflater, alpha, dark_color):
         _read_into(path, inflater.encoded, size)
@@ -239,6 +241,44 @@ class _ImageSource:
         lv._lvgl.lv_image_set_src(image._pointer, self.dsc)
 
 
+class _FrameStorage:
+    """Keep one spare base mapping for reuse."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.epoch = 0
+        self.spare = None
+
+    @property
+    def bytes(self):
+        with self.lock:
+            return len(self.spare) if self.spare is not None else 0
+
+    def shed(self):
+        with self.lock:
+            self.epoch += 1
+            self.spare = None
+
+    def borrow(self, size, epoch):
+        if epoch is None or size < 64 * 1024:
+            return _Pixels(size)
+        with self.lock:
+            if epoch == self.epoch:
+                data, self.spare = self.spare, None
+            else:
+                data = None
+        pixels = _Pixels(size, data=data)
+        # The renderer, cache and worker can all hold a frame. Recycle its base
+        # only when the last Python owner of the pixel buffer lets go.
+        finalize(pixels, self.recycle, pixels.data, epoch)
+        return pixels
+
+    def recycle(self, data, epoch):
+        with self.lock:
+            if epoch == self.epoch and self.spare is None:
+                self.spare = data
+
+
 class _Inflater:
     def __init__(self, capacity):
         self.encoded = memoryview(pixel_buffer(capacity))
@@ -256,26 +296,32 @@ class _Inflater:
         except (ImportError, OSError, AttributeError):
             pass
 
-    def load_cache(self, path, dest, codec):
+    def load_cache(self, path, dest):
         # The worker publishes by rename, so this open sees either a complete file or misses.
         with open(path, 'rb', buffering=0) as source:
             size = source.readinto(self.encoded)
             if not size or source.read(1):
                 raise ValueError('invalid baked tint length')
-        checksum = None
-        if codec == 'lz4':
-            if size <= 4:
-                raise ValueError('missing baked tint CRC')
-            size -= 4
-            checksum = int.from_bytes(self.encoded[size:size + 4], 'little')
-        self.decode(size, dest, codec=codec, checksum=checksum)
+        self.decode(size, dest)
 
-    def decode(self, size, dest, expected=None, codec='z', checksum=None):
+    def load_lz4(self, path, dest, size=None, checksum=None):
+        if size is None:
+            # Baked tint stores its CRC in a four-byte footer.
+            with open(path, 'rb', buffering=0) as source:
+                count = source.readinto(self.encoded)
+                if count <= 4 or source.read(1):
+                    raise ValueError(f'invalid LZ4 frame length: {path}')
+            size = count - 4
+            checksum = int.from_bytes(self.encoded[size:count], 'little')
+        else:
+            _read_into(path, self.encoded, size)
+        hero_codec.verify_crc(self.encoded[:size], checksum)
+        target = int(lv.ffi.cast('uintptr_t', dest.pointer))
+        hero_codec.decode(self.address, size, target, len(dest.data))
+
+    def decode(self, size, dest, expected=None):
         capacity = len(dest.data) if expected is None else expected
-        if codec == 'lz4':
-            hero_codec.verify_crc(self.encoded[:size], checksum)
-            hero_codec.decode(self.address, size, int(lv.ffi.cast('uintptr_t', dest.pointer)), capacity)
-        elif self.native is not None:
+        if self.native is not None:
             self.in_size.value, self.out_size.value = size, capacity
             address = int(lv.ffi.cast('uintptr_t', dest.pointer))
             status = self.native(address, self.out_length, self.address, self.in_length)
@@ -302,8 +348,10 @@ class _Frame:
 class _FrameReader:
     """Read one frame and its overlays without touching any LVGL object."""
 
-    def __init__(self, assets):
+    def __init__(self, assets, can_cache=lambda: False):
         self.assets = assets
+        self.can_cache = can_cache
+        self.storage = _FrameStorage()
         self.inflater = None
 
     def boot_base(self, index):
@@ -311,36 +359,46 @@ class _FrameReader:
         base = _Pixels(a.size)
         (path, size) = a.frames[index][0][False]
         inflater = _Inflater(size) if a.compressed else None
-        base.load(path, size, inflater, a.codec, a.checksums[index][False])
+        if a.codec == 'lz4':
+            inflater.load_lz4(path, base, size, a.checksums[index][False])
+        else:
+            base.load(path, size, inflater)
         return base
 
     def __call__(self, key):
         a = self.assets
+        epoch = self.storage.epoch
+        if not self.can_cache():
+            epoch = None
         try:
             if self.inflater is None:
                 baked_size = (hero_codec.encoded_limit(a.size, a.codec) + (4 if a.codec == "lz4" else 0)
                               if a.identity and a.compressed else 0)
                 capacity = max(a.encoded_size, baked_size)
                 self.inflater = _Inflater(capacity) if capacity else None
-            return self._read(key, a, self.inflater)
+            return self._read(key, a, self.inflater, epoch)
         except (MemoryError, OSError) as exc:
             if isinstance(exc, MemoryError) or exc.errno == ENOMEM:
                 self.inflater = None
+                self.storage.shed()
                 raise MemoryError('hero pixel allocation failed') from None
             return _Frame(key, error=exc.with_traceback(None))
         except (ValueError, zlib.error) as exc:
             # Do not retain pixel allocations through an exception traceback.
             return _Frame(key, error=exc.with_traceback(None))
 
-    def _read(self, key, a, inflater):
+    def _read(self, key, a, inflater, epoch):
         index, light, color, cache = key
-        base = _Pixels(a.size)
+        base = self.storage.borrow(a.size, epoch)
         bases, filament = a.frames[index]
         baked = False
         if cache is not None:
             path = cache / ('light_on' if light else 'light_off') / f'f{index:03d}.{a.codec}'
             try:
-                inflater.load_cache(path, base, a.codec)
+                if a.codec == 'lz4':
+                    inflater.load_lz4(path, base)
+                else:
+                    inflater.load_cache(path, base)
                 baked = True
             except FRAME_ERRORS as exc:
                 if isinstance(exc, OSError) and exc.errno == ENOMEM:
@@ -349,7 +407,11 @@ class _FrameReader:
         layers = []
         used = a.size
         if not baked:
-            base.load(*bases[light], inflater if a.compressed else None, a.codec, a.checksums[index][light])
+            path, size = bases[light]
+            if a.codec == 'lz4':
+                inflater.load_lz4(path, base, size, a.checksums[index][light])
+            else:
+                base.load(path, size, inflater if a.compressed else None)
             patch, mask = filament[light]
             for i, entry in enumerate((patch, mask if color is not None else None)):
                 if entry is None:
@@ -417,6 +479,7 @@ class Hero3D:
         self.variant = False
         self.bank = 0
         self.shown = self.frames = None
+        self._reader = None
         self.direction = 0
         self.lookahead = 1
         self.motion = None
@@ -557,8 +620,14 @@ class Hero3D:
             return
         import subprocess
         from tempfile import TemporaryFile
+        from shutil import disk_usage
+        from rich_tints import MIN_FREE_BYTES
 
         try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            if disk_usage(self.cache_dir).free < MIN_FREE_BYTES:
+                self.worker_retry = time.monotonic() + 30
+                return
             with TemporaryFile() as plan:
                 worker_plan(self.assets, plan)
                 if not self._tint_memory(MIN_AVAILABLE_KIB):
@@ -658,9 +727,10 @@ class Hero3D:
             if i == 1 and self.color is not None:
                 child.set_style_image_recolor(lv.color_hex(self.color), 0)
             self.overlays.append(child)
-        self.frames = FrameQueue(_FrameReader(self.assets), DECODE_CACHE_BYTES)
+        self._reader = _FrameReader(self.assets, self.can_cache)
+        self.frames = FrameQueue(self._reader, DECODE_CACHE_BYTES)
         try:
-            decoded = self.shown if self.boot_frozen else _FrameReader(self.assets)(self._frame_key())
+            decoded = self.shown if self.boot_frozen else self._reader(self._frame_key())
         except MemoryError as exc:
             decoded = _Frame(self._frame_key(), error=exc)
         if decoded.error is not None:
@@ -729,6 +799,8 @@ class Hero3D:
         if self.frames is not None:
             self.frames.cancel(close=True)
             self.frames = None
+            self._reader.storage.shed()
+            self._reader = None
         if self._display_buffers is not None:
             self._display_buffers[0].close()
             lv._lvgl.lv_image_cache_drop(self._display_buffers[1].dsc)
@@ -737,10 +809,17 @@ class Hero3D:
         if not self.boot_frozen:
             self.shown = None
 
+    @property
+    def frame_cache_bytes(self):
+        if self.frames is None:
+            return 0
+        return self.frames.cache_bytes + self._reader.storage.bytes
+
     def shed_frames(self):
-        """Release speculative decoded frames. The source bound to LVGL stays pinned."""
+        """Release optional frame storage. The source bound to LVGL stays pinned."""
         if self.frames is not None:
             self.frames.shed()
+            self._reader.storage.shed()
 
     def release_frames(self):
         """Drop storage once the retired Home root has detached its images."""
@@ -1030,10 +1109,10 @@ class Hero3D:
                     elif phase == 'coast':
                         self._settle()
         self._present(scrub=self.pressed)
-        if self.ok and self.motion is None and not self.pressed:
+        if self.ok and self.motion is None:
             if not self._boot_needs_live_frame and self.shown.key == self._frame_key():
                 self._stop_timer()
-            elif self.timer is not None:
+            elif not self.pressed and self.timer is not None:
                 self.timer.set_period(DECODE_POLL_MS)
 
     def _settle(self):

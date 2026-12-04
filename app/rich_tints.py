@@ -14,6 +14,9 @@ from memory_budget import GROW_KIB, GROW_MARGIN_KIB, TINT_ABORT_KIB, TINT_CANCEL
 log = logging.getLogger('ui')
 SIGNATURE = re.compile(r'[0-9a-f]{6}\Z')
 WORKER = Path(__file__).with_name('hero_tint_worker')
+# One LZ4-fast colour takes about 22.9 MB on flash. At admission this
+# leaves about 42 MiB available on the cache volume after the write.
+MIN_FREE_BYTES = 64 * 1024 * 1024
 
 
 def loaded_colours(mmu):
@@ -38,6 +41,7 @@ class RichTints:
         self.wanted = ()
         self.complete = set()
         self.defer_until = 0.0
+        self.disk_parked = False
 
     def _marker(self, signature):
         directory = self.hero.cache_dir
@@ -80,16 +84,18 @@ class RichTints:
             return
         signature = next(item for item in wanted if item not in self.complete)
         try:
-            from hero_tint import worker_command, worker_plan
-
             root = hero.cache_dir / 'rich'
             root.mkdir(parents=True, exist_ok=True)
             for old in root.iterdir():
                 if old.name not in wanted and SIGNATURE.fullmatch(old.name) and not old.is_symlink():
                     shutil.rmtree(old)
-            if shutil.disk_usage(root).free < 32 * 1024 * 1024:
+            if shutil.disk_usage(root).free < MIN_FREE_BYTES:
+                self.disk_parked = True
                 self.defer_until = now + 30
                 return
+            self.disk_parked = False
+            from hero_tint import worker_command, worker_plan
+
             cache = root / signature
             cache.mkdir(exist_ok=True)
             with tempfile.TemporaryFile(dir=cache) as plan:

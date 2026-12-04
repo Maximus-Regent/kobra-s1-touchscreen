@@ -21,6 +21,7 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Reuse a spare Home hero pixel buffer and stop the render timer when a held pose is settled.
 - Decode the latest Home hero pose on the render tick during a drag and rotate and copy partial KMS
   damage in native code to reduce touch-to-screen delay.
 - Bake boot status icons from the touchscreen's shipped icon pack and a fixed loader mask. Rebuild the SSID
@@ -76,6 +77,7 @@ Every PR updates the `Unreleased` section.
 
 - Block jog taps during an active jog and show a wait message. Confirm the chamber
   light after a lost reply and keep its latest acknowledged state visible during a slow readback.
+- Diagnose missing host hero codec and animated Home setup failures in the growth-deadline check.
 - Preserve the Home hero frame when reopening Home during a print, without scheduling hero decodes.
 - Keep the current print speed visible in Tune, including speeds between presets, and give the Print
   action a short caption that stays in place while a setting is pending.
@@ -85,6 +87,8 @@ Every PR updates the `Unreleased` section.
   on Home, Filament, Start, the slot picker and Print.
 - Keep rapid Files rail returns animated after the first visible thumbnail batch by refreshing the cached frame from scanout.
 
+- Require 64 MiB of free flash before warming a rich tint pack to leave room for print files and logs.
+- Fall back to a smaller embedded 3MF plate preview when the largest image is corrupt.
 - Fit Home print progress and time remaining on two fixed lines with 16 px of card padding.
 - Skip five-second telemetry refreshes on idle browse tabs. Keep the fallback during an active print or on Done.
 - Show the no-preview icon on Print when the file's metadata arrives without a preview.

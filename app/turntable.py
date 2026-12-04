@@ -168,12 +168,14 @@ class FrameQueue:
             self.shed(retry_after=.25)
             return None
         except Exception as exc:
-            self.failure = exc.with_traceback(None)
+            with self.changed:
+                self.failure = exc.with_traceback(None)
             logging.exception('Home scrub frame read failed')
             return None
         finally:
             with self.changed:
                 self.reading = False
+                self.changed.notify()
 
     def shed(self, *, retry_after=0):
         with self.changed:
