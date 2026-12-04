@@ -285,7 +285,9 @@ class Workload:
         self.view(tab)
 
     def print_state(self, state):
-        self.wait(lambda: self.app.pstate() == state, state)
+        screen = {'printing': 'print', 'paused': 'print', 'complete': 'done'}.get(state)
+        expected = self.ui.VIEWS[screen] if screen else self.ui.BROWSE_VIEWS['home']
+        self.wait(lambda: self.app.pstate() == state and self.app.view == expected, state)
         self.pump(80)
 
     def pressure(self, available, level):
@@ -344,7 +346,9 @@ class Workload:
             self.wait(lambda: app.progress() == progress / 100, f'{progress}% progress')
             self.pump(600, step=60)
             if progress > 0:
-                assert app.cache.get('pct') == progress, (progress, app.cache.get('pct'))
+                # Moon publishes raw state before sending the UI wake. Yield
+                # to that worker if the virtual clock outruns its notification.
+                self.wait(lambda: app.cache.get('pct') == progress, f'painted {progress}%')
                 etas.add(app.cache.get('run_sub'))
             if progress == 20:
                 self.tap(520, 432)   # Tune
