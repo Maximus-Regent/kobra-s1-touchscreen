@@ -1,20 +1,31 @@
 """Shared LVGL fixture for the host App tests."""
 
+from ctypes import CDLL
 import os
 from pathlib import Path
 import sys
 
 
+def require_hero_codec(repo):
+    """Return the selected host codec only if this process can load its app ABI."""
+    codec = os.environ.get('KOBRA_HERO_CODEC_LIB')
+    path = (Path(codec) if codec else repo / 'native/hero_codec/build/libhero_codec.so').resolve()
+    try:
+        library = CDLL(str(path))
+        for symbol in ('kobra_lz4_decode', 'kobra_lz4_encode', 'kobra_expand_mask'):
+            getattr(library, symbol)
+    except (OSError, AttributeError):
+        raise SystemExit(f'Cannot load host hero codec at {path}. '
+                         'Run bash native/hero_codec/build.sh --host-only or set '
+                         'KOBRA_HERO_CODEC_LIB to a host build.') from None
+    return path
+
+
 def stage_app(work, base):
     """Link the app into a private directory, with main.py logging into it."""
-    codec = os.environ.get('KOBRA_HERO_CODEC_LIB')
-    host_codec = Path(codec) if codec else base.parent / 'native/hero_codec/build/libhero_codec.so'
-    if not host_codec.is_file():
-        raise FileNotFoundError(f'Host hero codec missing at {host_codec}. '
-                                'Run bash native/hero_codec/build.sh --host-only or set '
-                                'KOBRA_HERO_CODEC_LIB to a host build.')
+    host_codec = require_hero_codec(base.parent)
     # Keep the host library available even if the test resets KOBRA_* overrides.
-    (work / 'libhero_codec.so').symlink_to(host_codec.resolve())
+    (work / 'libhero_codec.so').symlink_to(host_codec)
     for item in base.iterdir():
         if item.name not in ('libhero_codec.so', 'main.py'):
             (work / item.name).symlink_to(item)
@@ -64,6 +75,11 @@ def host_lvgl(work, touch=None):
 
     import moon
     import main
+    from ui_priority import Foreground
+
+    # A headless fixture has no printer services to yield to, and moving back
+    # to nice 0 after dropping priority would need CAP_SYS_NICE.
+    Foreground.set_nice = lambda *_: None
     moon.GCODES = str(work)
     main.App.reset_touch_axes = staticmethod(lambda: None)
     main.App.backlight = lambda *_: None
@@ -71,3 +87,7 @@ def host_lvgl(work, touch=None):
     main.App.to_stock = lambda *_args, **_kwargs: None
     main.App.keep_stock_paused = lambda *_: None
     return main, moon, lv
+
+
+if __name__ == '__main__':
+    print(require_hero_codec(Path(__file__).resolve().parents[2]))

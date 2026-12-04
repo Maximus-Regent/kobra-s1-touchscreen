@@ -71,9 +71,6 @@ class Replay:
             device.set_display(app.disp)
             return SimpleNamespace(indev=device, reports=SimpleNamespace(queue=[]))
 
-        from ui_priority import Foreground
-
-        Foreground.set_nice = lambda *_: None
         self.main.App.create_pointer = pointer
         self.moon.Moon._read_net = lambda *_: None
         self.moon.Moon._read_versions = lambda *_: None
@@ -648,8 +645,18 @@ def check_reconnect(r):
         nonlocal now
         now += seconds
 
+    def recover(backoff, ready=fresh):
+        # Count the requested retry and any delay in the client. Socket
+        # transport and test-runner scheduling still use the real clock.
+        began = now
+        advance(backoff)
+        retry.set()
+        r.wait(ready)
+        elapsed = now - began
+        assert elapsed <= backoff + .6, f'Recovery took {elapsed:.2f}s for a {backoff:g}s retry'
+
     clock = SimpleNamespace(monotonic=lambda: now, time=time.time, localtime=time.localtime,
-                            mktime=time.mktime, sleep=time.sleep)
+                            mktime=time.mktime, sleep=advance)
     with patch.object(r.moon, 'time', clock), patch.object(retry, 'wait', wait_retry):
         r.configure(ws_down=True)
         for delay in (.15, .5, 1, 2):
@@ -658,27 +665,21 @@ def check_reconnect(r):
             retry.set()
         expect_retry(4)
         r.configure(ws_down=False)
-        advance(4)
-        retry.set()
-        r.wait(fresh)
+        recover(4)
 
         advance(1)
         r.configure(ws_down=True)
         expect_retry(.5)
         advance(.3)
         r.configure({'extruder': {'target': 220}}, ws_down=False)
-        advance(.2)
-        retry.set()
-        r.wait(lambda: fresh() and (moon.state.get('extruder') or {}).get('target') == 220)
+        recover(.2, lambda: fresh() and (moon.state.get('extruder') or {}).get('target') == 220)
 
         for _ in range(6):
             r.configure(ws_down=True)
             expect_retry(.5)
             r.configure(ws_down=False)
-            advance(.5)
-            retry.set()
-            r.wait(fresh)
-    print('PASS reconnect: stable and brief-session backoffs verified, fresh status in all 6 up-windows')
+            recover(.5)
+    print('PASS reconnect: stable and brief-session backoffs, client delay budget and fresh status in all 6 up-windows')
 
     r.configure(ws_down=True)
     r.wait(lambda: not moon.state.get('online') and moon._fails >= 3)

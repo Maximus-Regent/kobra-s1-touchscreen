@@ -18,20 +18,18 @@ cd "$(dirname "$0")/../.."
 
 export PYTHON=${PYTHON:-python3}
 : "${KOBRA_HOST_LVGL:?Set KOBRA_HOST_LVGL to the directory containing the host lvgl package}"
-export KOBRA_HERO_CODEC_LIB=${KOBRA_HERO_CODEC_LIB:-$PWD/native/hero_codec/build/libhero_codec.so}
 
 if [[ ! -d $KOBRA_HOST_LVGL/lvgl ]]; then
     echo "Missing host LVGL package in $KOBRA_HOST_LVGL" >&2
     exit 2
 fi
-if [[ ! -r $KOBRA_HERO_CODEC_LIB ]]; then
-    echo "Missing host hero codec. Run bash native/hero_codec/build.sh --host-only" >&2
+if ! KOBRA_HERO_CODEC_LIB=$("$PYTHON" -B tools/tests/host_app.py); then
     exit 2
 fi
 
 # Child processes can change directories.
 export KOBRA_HOST_LVGL=$(realpath "$KOBRA_HOST_LVGL")
-export KOBRA_HERO_CODEC_LIB=$(realpath "$KOBRA_HERO_CODEC_LIB")
+export KOBRA_HERO_CODEC_LIB
 
 if ((!smoke)); then
     : "${KOBRA_HOST_SWSCALE:?Set KOBRA_HOST_SWSCALE to the directory containing the host FFmpeg libraries}"
@@ -120,7 +118,7 @@ check lvgl-refs
 check scroll
 check press-frame
 check screens-layout
-check controls-layout
+check replay-clock
 run screens "$PYTHON" -B tools/tests/screens.py --output "$out/screens" "${screen_args[@]}"
 if ((smoke)); then
     cat "$out/screens.log"

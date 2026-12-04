@@ -131,6 +131,21 @@ def check_wrapped(renderer):
             samples[lost, 'text clipping' in checks] += 1
         setter(size)
         outcomes(samples, f'wrapped two-line {edge} edge')
+    # Walk through the wrap threshold and compare against real rasterized ink.
+    # At a single width, an incorrect breaker can still put both words on the
+    # same lines. Sweeping the width moves the threshold through that error.
+    parent.set_height(100)
+    lines = set()
+    for width in range(30, 66):
+        label.set_width(width)
+        background.update_layout()
+        actual = ink_pixels(blank, shot(renderer, region))
+        ink, _ = layout.label(label, region, lambda *_: None)
+        assert ink is not None and actual.tobytes() == ink.crop(region).tobytes(), (
+            f'wrapped ink disagrees with framebuffer at label width {width}', actual.getbbox(), ink.rect)
+        lines.add(label.get_height())
+    assert 2 * line_height + 9 in lines and line_height in lines, lines
+    print('wrapped ink agrees at all 36 label widths')
     background.delete()
 
 

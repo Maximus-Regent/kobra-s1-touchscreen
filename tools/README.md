@@ -73,7 +73,7 @@ ln -s /usr/lib/x86_64-linux-gnu/libavutil.so.58 "$KOBRA_HOST_SWSCALE/libavutil.s
 |---|---|
 | `KOBRA_HOST_LVGL` | Directory containing the importable `lvgl` package from the pinned build above. |
 | `KOBRA_HOST_SWSCALE` | Directory containing host FFmpeg libraries available under the filenames `libswscale.so.6` and `libavutil.so.57`. Use an ABI-compatible pair for the native thumbnail scaler check. |
-| `KOBRA_HERO_CODEC_LIB` | Optional absolute path to a host `libhero_codec.so`. The suite and its staged App fixtures default to `native/hero_codec/build/libhero_codec.so` and fail at setup if the selected file is missing. |
+| `KOBRA_HERO_CODEC_LIB` | Optional absolute path to a host `libhero_codec.so`. The suite, screenshot matrix and staged App fixtures default to `native/hero_codec/build/libhero_codec.so` and stop during setup if the selected library cannot be loaded. |
 
 Run the standard suite with a local main ref and its LFS assets in the local cache. The same commands
 prepare the baseline in a shallow CI checkout.
@@ -115,12 +115,12 @@ input against in-process printer responses. It advances the UI clock between int
 samples at settled Home after each batch of complete cycles.
 
 ```sh
-nice -n 19 python3 -B tools/tests/soak.py --seconds 3600 --output soak.jsonl > soak-summary.json
-nice -n 19 python3 -B tools/tests/soak.py --check --output short-soak.jsonl
+python3 -B tools/tests/soak.py --seconds 3600 --output soak.jsonl > soak-summary.json
+python3 -B tools/tests/soak.py --check --output short-soak.jsonl
 ```
 
-The first command opts into a wall-clock hour. Use `--seconds` and `--every` to
-choose the duration and sample cadence. The second command measures 150 seconds after
+The runner sets its own nice level to +19. The first command opts into a wall-clock hour. Use `--seconds`
+and `--every` to choose the duration and sample cadence. The second command measures 150 seconds after
 warmup and exits nonzero on growth above the short-run limits. Use a new path for each
 `--output`. The JSONL includes RSS and smaps in KiB, allocation diffs against the first
 post-warmup sample, GC and LVGL counts, open file descriptors, and OS threads. The JSON
@@ -179,9 +179,10 @@ printer memory or scanout performance.
 
 Inter covers Latin, Greek and Cyrillic. The printer's optional Noto Sans Hans covers Han and Kana.
 Missing glyphs (such as Arabic, Thai, Hangul and Runic) are placeholders and are outside the ink clipping check.
-The default framebuffer fixtures cover vertical clipping, wrapped text with a right-edge sweep, and
-overlaps. Run the extended sweeps with the printer font available locally to check CJK alongside the
-bundled faces.
+The default framebuffer fixtures cover vertical clipping, wrapped text across label widths and clipping edges,
+overlaps, and a Controls minute change. Host replays can use `tests/replay_pixels.py` to ignore the clock when
+measuring settle or stale pixels. Run the extended sweeps with the printer font available locally to check
+CJK alongside the bundled faces.
 
 ```sh
 "${PYTHON:-python3}" -B tools/tests/check-screens-layout.py --sweep --cjk-font /path/to/NotoSansHans-Medium.otf

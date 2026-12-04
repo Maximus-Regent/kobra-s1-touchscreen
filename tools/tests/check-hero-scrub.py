@@ -16,7 +16,10 @@ import time
 from unittest.mock import patch
 import zlib
 
+from host_app import require_hero_codec
+
 APP = Path(__file__).resolve().parents[2] / 'app'
+os.environ['KOBRA_HERO_CODEC_LIB'] = str(require_hero_codec(APP.parent))
 sys.path[:0] = [os.environ['KOBRA_HOST_LVGL'], str(APP)]
 
 import lvgl as lv
@@ -35,9 +38,7 @@ def widget_event(widget, callback, code):
 
 def check_native_codec():
     codec = hero_codec.library()
-    if codec is None:
-        assert not os.environ.get('KOBRA_HERO_CODEC_LIB'), 'could not load the requested host codec'
-        return
+    assert codec is not None
     raw = bytearray(bytes(range(256)) * 400)
     encoded = hero_codec.encode_block(raw)
     target = c.create_string_buffer(len(raw))

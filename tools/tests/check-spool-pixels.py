@@ -9,9 +9,11 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from host_app import require_hero_codec
+
 ROOT = Path(__file__).resolve().parents[2]
+os.environ['KOBRA_HERO_CODEC_LIB'] = str(require_hero_codec(ROOT))
 sys.path[:0] = [os.environ['KOBRA_HOST_LVGL'], str(ROOT / 'app')]
-os.environ.setdefault('KOBRA_HERO_CODEC_LIB', str(ROOT / 'native/hero_codec/build/libhero_codec.so'))
 import spool_pixels as spool
 from memory_budget import MemoryBudget, LEAN_SHED, SOFT_SHED, register_asset_caches
 from ui_type import DARK_BODY, DARK_RIM, SILVER, hsl, rgb

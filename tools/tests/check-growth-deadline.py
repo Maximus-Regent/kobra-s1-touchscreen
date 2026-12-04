@@ -32,7 +32,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 
-from host_app import host_lvgl, stage_app
+from host_app import host_lvgl, require_hero_codec, stage_app
 
 CASES = ('bridge', 'error', 'adaptive-off', 'shed-failure', 'away-from-home')
 READY = {
@@ -100,7 +100,6 @@ def fake_kms(work, physical_boot):
 
 
 def run(base, case, work):
-    codec = os.environ.get('KOBRA_HERO_CODEC_LIB') or base.parent / 'native/hero_codec/build/libhero_codec.so'
     stage_app(work, base)
     for key in tuple(os.environ):
         if key.startswith('KOBRA_') and key != 'KOBRA_HOST_LVGL':
@@ -113,12 +112,6 @@ def run(base, case, work):
     if case == 'away-from-home':
         os.environ['KOBRA_HERO_TINT_WORKER'] = '1'
     main, moon, lv = host_lvgl(work)
-    if case == 'shed-failure':
-        import hero_codec
-
-        if hero_codec.library() is None:
-            raise SystemExit(f'shed-failure needs a loadable host hero codec: {codec}')
-
     class FixtureMoon(moon.Moon):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)
@@ -365,6 +358,7 @@ def main():
     if not os.environ.get('KOBRA_HOST_LVGL'):
         parser.error('set KOBRA_HOST_LVGL to the directory containing the host LVGL `lvgl` package')
     if args.case == 'all':
+        os.environ['KOBRA_HERO_CODEC_LIB'] = str(require_hero_codec(args.app.resolve().parent))
         failed = [case for case in CASES
                   if subprocess.run([sys.executable, '-B', __file__, str(args.app), case]).returncode]
         sys.exit(f'FAIL {" ".join(failed)}' if failed else 0)

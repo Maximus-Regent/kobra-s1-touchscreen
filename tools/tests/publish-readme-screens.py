@@ -11,6 +11,7 @@ import time
 
 from PIL import Image
 
+from host_app import require_hero_codec
 from screens import ROOT, SIZE, run_render
 
 
@@ -92,10 +93,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, help='new directory for capture logs and native frames')
     args = parser.parse_args()
-    codec = Path(os.environ.get('KOBRA_HERO_CODEC_LIB', ROOT / 'native/hero_codec/build/libhero_codec.so')).resolve()
-    os.environ['KOBRA_HERO_CODEC_LIB'] = str(codec)
-    if runpy.run_path(str(ROOT / 'app/hero_codec.py'))['library']() is None:
-        parser.error('build the host hero codec or set KOBRA_HERO_CODEC_LIB to its path')
+    os.environ['KOBRA_HERO_CODEC_LIB'] = str(require_hero_codec(ROOT))
     output = args.output.resolve() if args.output else Path(tempfile.mkdtemp(prefix='kobra-readme-screens-'))
     if args.output:
         output.mkdir(parents=True)
