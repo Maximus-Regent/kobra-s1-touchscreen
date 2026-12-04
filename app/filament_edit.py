@@ -25,7 +25,7 @@ SLIDER_KNOB = 0x30000
 def _editable(moon, slot):
     # The editor can be reviewed independently while the printer API is staged.
     check = getattr(moon, 'slot_info_editable', None)
-    return check(slot) if check is not None else (False, 'Unavailable')
+    return check(slot) if check is not None else (False, 'Not ready')
 
 
 def _status_lines(reason, width):
@@ -47,12 +47,12 @@ def install(app, view, region, button, tap, spool, event):
             target.set_ext_click_area(8)
             return
         disabled = box(parent, 0, 8, 104, 48, bg=DIM, r=R_CTL)
-        compact = (('reconnect', 'Offline'), ('finish the print', 'Print active'), ('current action', 'ACE busy'),
+        compact = (('reconnect', 'Offline'), ('finish the print', 'In print'), ('current action', 'ACE busy'),
                    ('moving', 'ACE busy'), ('dryer', 'Dryer on'), ('drying', 'Dryer on'),
-                   ('load a spool', 'Slot empty'), ('read this spool', 'Reading tag'), ('rfid', 'RFID spool'),
+                   ('load a spool', 'Slot empty'), ('read this spool', 'Tag scan'), ('rfid', 'RFID spool'),
                    ('report this spool', 'Checking'), ('ready', 'Not ready'))
         reason = next((label for key, label in compact if key in reason.casefold()),
-                      reason if measure(reason, 'caption') <= 100 else 'Unavailable')
+                      reason if measure(reason, 'caption') <= 92 else 'Not ready')
         text(disabled, 'Edit', 0, 2, 'label', TX3, width=104, align='center')
         text(disabled, reason, 2, 23, 'caption', TX_DISABLED_SUB, width=100, align='center')
 
