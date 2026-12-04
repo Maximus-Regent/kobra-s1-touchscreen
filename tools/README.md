@@ -69,7 +69,7 @@ samples at settled Home after each batch of complete cycles.
 
 ```sh
 nice -n 19 python3 -B tools/tests/soak.py --seconds 3600 --output soak.jsonl > soak-summary.json
-python3 -B tools/tests/soak.py --check --output short-soak.jsonl
+nice -n 19 python3 -B tools/tests/soak.py --check --output short-soak.jsonl
 ```
 
 The first command opts into a wall-clock hour. Use `--seconds` and `--every` to

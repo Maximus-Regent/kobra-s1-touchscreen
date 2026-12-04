@@ -328,7 +328,8 @@ class Workload:
         self.wait(lambda: app.meta(FILE) and app.meta(FILE).get('time'), 'metadata')
         self.tap(235, 210)
         assert app.start_file == FILE and app.view == ('browse', 'start'), (app.start_file, app.view)
-        self.tap(400, 344)   # Start slot row
+        slot_row_y = getattr(self.ui, 'CHOICE_Y', 312)
+        self.tap(400, slot_row_y + 32)
         assert app.overlay_scroll is not None
         self.tap(12, 12)
         assert not app.modal_open()
@@ -564,6 +565,7 @@ def main():
         parser.error('set KOBRA_HOST_LVGL to the directory containing the host lvgl package')
     if not (PROC / 'smaps_rollup').is_file():
         parser.error('Linux /proc/self/smaps_rollup is required')
+    os.nice(19)
     with tempfile.TemporaryDirectory(prefix='kobra-soak-') as scratch:
         work = Path(scratch)
         output = args.output or work / 'samples.jsonl'
