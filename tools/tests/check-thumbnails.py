@@ -7,6 +7,7 @@ to collect a paired sample. KOBRA_HOST_SWSCALE points at the host vendor ABI shi
 """
 import argparse
 from collections import defaultdict
+from colorsys import rgb_to_hsv
 import importlib.util
 import json
 import math
@@ -51,6 +52,29 @@ def summarize(samples):
         return [round(x, 3) for x in (statistics.median(values),
                 sorted(values)[math.ceil(len(values) * .95) - 1], min(values), max(values))]
     return {stage: stats(values) for stage, values in samples.items() if values}
+
+
+def check_dark_pixels(pixels):
+    source = bytes((16, 16, 16, 255, 33, 33, 33, 255, 0, 255, 0, 0,
+                    33, 33, 33, 128, 33, 33, 33, 255, 45, 45, 45, 255))
+    result = pixels.convert(source, 6, 1, width=6, height=1, radius=0, band=0)
+    shades = result[0::4]
+    assert shades[0] < shades[1] == shades[4] == 97 < shades[5]
+    assert result[8:12] == b'\x16\x13\x11\xff', 'Interior transparency must reveal the well'
+    # Recovering straight RGB after a rounded blend can shift a few levels.
+    assert abs(shades[3] - (97 + 22) / 2) <= 3, 'Translucent pixels must retain their coverage'
+
+    for original in ((60, 5, 5), (5, 5, 70), (6, 55, 12), (54, 8, 65)):
+        raw = bytes((*original[::-1], 255)) * 4
+        lifted = pixels.convert(raw, 2, 2, width=2, height=2, radius=0, band=0)
+        rendered = lifted[:3][::-1]
+        h, s, _ = rgb_to_hsv(*(channel / 255 for channel in rendered))
+        initial_h, initial_s, _ = rgb_to_hsv(*(channel / 255 for channel in original))
+        assert min(abs(h - initial_h), 1 - abs(h - initial_h)) < .06, (original, rendered)
+        assert s > .75 * initial_s, (original, rendered)
+        relative_luma = sum(weight * ((channel / 255 + .055) / 1.055) ** 2.4
+                            for weight, channel in zip((.2126, .7152, .0722), rendered))
+        assert .115 < relative_luma < .126, (original, rendered)
 
 
 def run(base, output, repeats, prefetch, native_scaler):
@@ -124,11 +148,16 @@ def run(base, output, repeats, prefetch, native_scaler):
             a = convert(transparent_a + red + transparent_a)
             assert a == convert(transparent_b + red + transparent_b) and a.count(red) == 1
             assert thumbs.thumbnail_paths(meta[files[0]['path']])[0].endswith('preview-0.png')
-            if hasattr(pixels, 'DARK_GAMMA'):
+            if hasattr(pixels, 'DARK_GAMMA') or hasattr(pixels, 'WELL_TARGET'):
                 dim = bytes((20, 24, 30, 255)) * (128 * 128)
                 rendered = pixels.convert(dim, 128, 128, visible=lambda: True)
                 offset = ((pixels.HEIGHT - pixels.BAND) // 2 * pixels.WIDTH + pixels.WIDTH // 2) * 4
-                assert min(rendered[offset:offset + 3]) >= 40
+                if hasattr(pixels, 'WELL_TARGET'):
+                    check_dark_pixels(pixels)
+                    b, g, r = rendered[offset:offset + 3]
+                    assert 94 <= round(.0722 * b + .7152 * g + .2126 * r) <= 99
+                else:
+                    assert min(rendered[offset:offset + 3]) >= 40
                 checkpoints = iter((True, True, False))
                 try:
                     pixels.convert(dim, 128, 128, checkpoint=lambda: next(checkpoints))

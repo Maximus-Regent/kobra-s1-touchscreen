@@ -60,6 +60,7 @@ class SnapshotDamage:
         self.widgets = {}
         self.updates = 0
         self.blocked = None
+        self.files_frame = None
 
     def add(self, bounds):
         if bounds is None or self.blocked:
@@ -213,6 +214,8 @@ class RailSnapshots:
     def invalidate(self, event):
         entry = self.entries.get(self.active.key) if self.active is not None else None
         if entry is not None and entry.screen is self.active:
+            if entry.damage is not None:
+                entry.damage.files_frame = None
             if self.effect == 'cut' or entry.damage is not None:
                 native, ffi = self.lv._lvgl, self.lv.ffi
                 ptr = native.lv_event_get_param(event._pointer)
@@ -245,6 +248,51 @@ class RailSnapshots:
                 return
             damage.widgets[pointer] = widget
             self.renderer.add_widget_bounds(damage, widget)
+
+    def stage_files_capture(self, screen, backend, page, stamp):
+        if self.active is not screen or self.backend is not backend or self.transition is not None:
+            return False
+        entry = self.entries.get(screen.key)
+        if entry is None or entry.screen is not screen or entry.damage is None:
+            return False
+        damage = entry.damage
+        needs_recapture = (damage.blocked == 'damage-pixel-limit' or
+                           screen.snapshot_revision != entry.revision + damage.updates)
+        if not needs_recapture or screen.files_drag_x:
+            return False
+        if self.lv.layer_top().get_child_count() or self.lv.layer_sys().get_child_count():
+            return False
+        damage.files_frame = page, screen.snapshot_revision, stamp(screen), self.view_key(screen)
+        return True
+
+    def complete_files_capture(self, page, blocked):
+        screen, backend = self.active, self.backend
+        entry = self.entries.get(screen.key) if screen is not None else None
+        if entry is None or entry.screen is not screen or entry.damage is None:
+            return
+        receipt = entry.damage.files_frame
+        if receipt is None or receipt[0] is not page:
+            return
+        entry.damage.files_frame = None
+        _, revision, stamp, view_key = receipt
+        # The first Files paint after a slide can still have the snapshot on
+        # scanout. Wait for this normal frame to take its place before writing.
+        if (self.transition is not None or backend is not self.pipeline.scanout
+                or revision != screen.snapshot_revision or screen.files_drag_x
+                or not backend.shadow_is_current(page) or not backend.snapshot_writable(entry.page)
+                or blocked()):
+            return
+        try:
+            # LVGL has already painted and rotated the full visible state. Copy
+            # the cached KMS shadow once, without re-rendering the tiles or
+            # reading back from the scanout allocation.
+            self.write_snapshot(entry, None, 'visible', self.lv.ffi.memmove,
+                                entry.page.pixels, backend.shadow_ptr(), SIZE)
+        except (*DRM_ERRORS, MemoryError) as error:
+            entry.retry_at = time.monotonic() + 10
+            log.warning('Cannot refresh Files rail snapshot from scanout: %s', error)
+            return
+        self.publish(entry, screen, stamp, view_key)
 
     def sync_backend(self):
         backend = self.pipeline.scanout

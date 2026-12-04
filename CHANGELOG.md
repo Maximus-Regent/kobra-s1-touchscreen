@@ -57,6 +57,7 @@ Every PR updates the `Unreleased` section.
 - Give Files pager arrows separate 64 px touch targets and use an A-to-Z icon for alphabetical sorting.
 - Keep the Start print preview and choice rows in place while filament requirements load.
 - Open the full filename from Start print when the title is shortened.
+- Lift dark thumbnail detail at bake time and label unavailable previews in their wells.
 
 ### Improved
 
@@ -82,6 +83,7 @@ Every PR updates the `Unreleased` section.
   Keep the progress marker inside the bar and use the same percentages on Home and Print.
 - Show Heating, Printing and Paused at a fixed position on Home, and keep material family and grade visible
   on Home, Filament, Start, the slot picker and Print.
+- Keep rapid Files rail returns animated after the first visible thumbnail batch by refreshing the cached frame from scanout.
 
 - Fit Home print progress and time remaining on two fixed lines with 16 px of card padding.
 - Skip five-second telemetry refreshes on idle browse tabs. Keep the fallback during an active print or on Done.

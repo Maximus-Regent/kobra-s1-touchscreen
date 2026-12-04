@@ -67,7 +67,8 @@ from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_cache_name, files_image_source, thumbnail_paths, thumbnail_source
 from ui_events import (FILES_SOURCES_CHANGED, GROWTH_INVALIDATED, GROWTH_READY, LIVE_STATUS, MEMORY_CHANGED,
                        STOCK_PAUSED, WakePipe)
-from files_thumb_layout import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
+from files_thumb_layout import (BAND as FILES_THUMB_BAND, HEIGHT as FILES_THUMB_H,
+                                WELL as FILES_WELL, WIDTH as FILES_THUMB_W)
 from ui_motion import (Motion, EasedValue, LinearFill, ScrollSurface, SurfaceMotion,
                        FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
@@ -82,7 +83,8 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_BODY
                      TX, TX2, TX3, TX_DISABLED_SUB, TXOFF, W, WARN, WELL, X0,
                      GlyphWarmup, _fonts, accent, balance_lines, baseline, box, color_dist, color_name, fit_lines,
                      font, hero_readout, hsl, icon, image_dsc_from_bin, image_from_dsc, lh, lv_color, measure,
-                     middle_ellipsis, mix, name_text, recolor, rgb, ring_of, scroll_clip, set_fill, startup_event,
+                     middle_ellipsis, mix, name_text, preview_placeholder, recolor, rgb, ring_of, scroll_clip,
+                     set_fill, startup_event,
                      status_lines, text, text_font, ty, wrap)
 from controls_layout import controls_tabs, move_status
 from touch_gesture import Contact
@@ -802,11 +804,9 @@ def thumbnail_key(metadata):
 
 
 def draw_thumbnail(o, w, h, m, small, bg=WELL, r=R_IN, outside=S, band=0):
-    size = min(IC_L, h // 2)
-    placeholder = icon(o, 'image-off', (w - size) // 2, (h - band - size) // 2, size, TXOFF)
     if m is None:
-        files_hidden(placeholder, True)
         return
+    placeholder = preview_placeholder(o, w, h - band)
     source = thumbnail_source(m)
     if source and _thumb_cache is not None:
         if PROFILE_STARTUP:
@@ -2330,6 +2330,9 @@ class App:
         return root == lv.screen_active()._pointer
 
     def thumbnail_frame_presented(self, page, timestamp):
+        rail = self.snapshots
+        if rail is not None and self.view == BROWSE_VIEWS['files']:
+            rail.complete_files_capture(page, self.files_capture_blocked)
         if _thumb_cache.trace is not None:
             _thumb_cache.trace.complete(page, timestamp)
         entries = self.files_flip_receipts.pop(page, None)
@@ -2337,12 +2340,19 @@ class App:
                 self.files_thumbs.presented(entries)):
             self.request_update()
 
+    def files_capture_blocked(self):
+        # A touch can already be readable when the loop consumes this DRM flip.
+        return (self.memory_pressure or self.printmode.lean_requested()
+                or self.touching() or self.idle_input_pending())
+
     def note_flush(self, _event):
         self.last_flush_at = time.monotonic()
         files = getattr(self, 'files_thumbs', None)
-        entries = files.drawn if files is not None and self.view == BROWSE_VIEWS['files'] else None
+        on_files = self.view == BROWSE_VIEWS['files']
+        rail = self.snapshots if on_files else None
+        entries = files.drawn if files is not None and on_files else None
         trace = _thumb_cache.trace if _thumb_cache is not None else None
-        if not (entries or trace) or not lv._lvgl.lv_display_flush_is_last(self.disp._pointer):
+        if not (entries or trace or rail) or not lv._lvgl.lv_display_flush_is_last(self.disp._pointer):
             return
         pipeline = self.display_pipeline
         if pipeline is not None and pipeline._paused:
@@ -2361,7 +2371,12 @@ class App:
             if page is not None:
                 if entries is not None:
                     self.files_flip_receipts[page] = entries
-                scanout.frame_observer = self.thumbnail_frame_presented
+                capture = (rail is not None and not (self.touching() or MOTION.tracks or self.surfaces.copies
+                        or PRESSED_FILLS or PRESS_RELEASES or self.toast_obj is not None or self.modal_open()
+                        or self.memory_pressure or self.printmode.lean_requested())
+                        and rail.stage_files_capture(self.current, scanout, page, self.snapshot_stamp))
+                if entries is not None or trace is not None or capture:
+                    scanout.frame_observer = self.thumbnail_frame_presented
 
     def idle_work_deadline(self):
         pipeline = self.display_pipeline
@@ -3834,8 +3849,7 @@ class App:
         preview = box(tile, 8, 8, FILES_THUMB_W, FILES_THUMB_H, bg=FILES_WELL, r=8)
         tile.preview = lv.image(preview)
         tile.preview.remove_flag(lv.OBJ_FLAG.CLICKABLE)
-        tile.no_image = icon(preview, 'image-off', (FILES_THUMB_W - IC_L) // 2,
-                             (FILES_THUMB_H - 32 - IC_L) // 2, IC_L, TXOFF)
+        tile.no_image = preview_placeholder(preview, FILES_THUMB_W, FILES_THUMB_H - FILES_THUMB_BAND)
         files_hidden(tile.no_image, True)
         tile.preview_source = None
         tile.preview_pixels = None
