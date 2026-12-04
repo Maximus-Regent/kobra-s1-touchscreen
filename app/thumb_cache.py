@@ -875,15 +875,22 @@ class FilesThumbnailWindow:
                 if not wanted_now():
                     delay = min(delay, .15)
                     break
+
+                def wanted_tile():
+                    # Another tile's metadata can replace the window while this
+                    # PNG is decoding. Keep work for the exact source still on screen.
+                    return wanted_now() or (foreground and not self._paused and
+                                            (key, source) in self.visible_entries())
+
                 try:
-                    pixels, primary = self._decode_tile(source, wanted_now, foreground, files_cache_name(key))
+                    pixels, primary = self._decode_tile(source, wanted_tile, foreground, files_cache_name(key))
                 except FallbackPaused:
                     delay = min(delay, .15)
                     break
                 except Exception as error:
                     self._report_error('tile', error, key[0])
                     pixels = None
-                if not wanted_now():
+                if not wanted_tile():
                     delay = min(delay, .15)
                     break
                 if pixels is None:
