@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from host_app import host_lvgl, stage_app
 
@@ -23,6 +23,7 @@ from host_app import host_lvgl, stage_app
 ROOT = Path(__file__).resolve().parents[2]
 FILE = 'قطعة 🐙.gcode'
 RUNOUT = 'Filament runout on slot 2'
+BAD_FILENAMES = ('/absolute.gcode', 'folder/../outside.gcode', 'x' * 256 + '.gcode', ['bad'])
 VALUES = (None, True, [], {}, [None, -1, {'bad': []}], {'invalid': True}, '\ud800\0',
           float('nan'), float('inf'), -float('inf'), -1e308, 1e308, '1e900')
 
@@ -52,6 +53,8 @@ class Fixture:
         self.requests = deque()
         self.posts = []
         self.command_replies = deque()
+        self.version_replies = {}
+        self.version_reads = []
         self.pongs = set()
         self.auto_reply = True
         self.when = 10
@@ -115,18 +118,25 @@ class Fixture:
         assert len(self.workers) == 6, self.workers
 
     def urlopen(self, request, timeout):
-        path = urlsplit(request.full_url).path
+        url = urlsplit(request.full_url)
+        path = url.path
         if request.method != 'GET':
             self.posts.append((request.method, path))
             reply = self.command_replies.popleft() if self.command_replies else {'result': 'ok'}
             if callable(reply):
                 reply = reply(timeout)
             return io.BytesIO(reply if isinstance(reply, bytes) else json.dumps(reply).encode())
+        if path in self.version_replies:
+            self.version_reads.append((path, timeout))
+            return io.BytesIO(self.version_replies[path])
         if path == '/printer/objects/query':
             result = {'status': self.status}
         elif path == '/server/files/list':
             result = self.files
         elif path == '/server/files/metadata':
+            filename, = parse_qs(url.query)['filename']
+            if self.payload.path(filename) is None:
+                self.failures.append(('invalid metadata request', filename))
             result = self.metadata() if callable(self.metadata) else self.metadata
         elif path == '/server/history/list':
             result = {'jobs': self.history}
@@ -431,7 +441,6 @@ def malformed_paused(f):
     unreadable = {'unexpected': True}, ['x'], 7
     cases = ((('print_stats', 'message'), (*unreadable, 'x' * 5000)),
              (('mmu', 'reason_for_pause'), (*unreadable, 'x' * 5000)),
-             (('print_stats', 'filename'), (*unreadable, 'x' * 5000, '../outside.gcode')),
              (('mmu', 'action'), unreadable))
     for (obj, key), values in cases:
         good = f.status[obj][key]
@@ -448,6 +457,59 @@ def malformed_paused(f):
             f.wait(lambda: f.fresh() and not any('waiting for status' in s for s in f.labels()))
     assert f.client.resume_allowed(f.client.state)
     f.change(print_stats={'state': 'printing', 'message': ''})
+
+
+def malformed_filename(f):
+    sent = list(f.posts)
+    for state in ('printing', 'paused'):
+        for bad in BAD_FILENAMES:
+            f.change(print_stats={'state': state, 'filename': bad})
+            assert f.fresh() and f.client.state['print_stats']['filename'] == ''
+            assert f.app.cur_file() == ''
+            assert f.client.resume_allowed(f.client.state) == (state == 'paused')
+    assert not any('waiting for status' in label for label in f.labels())
+    f.change(print_stats={'state': 'complete'})
+    f.wait(lambda: f.app.view[0] == 'done')
+    assert f.app.last_print['file'] == ''
+    assert f.main.rerun_state(f.client, False) == 'missing'
+    labels = tuple(f.labels())
+    assert 'Original file unavailable' in labels and 'Print again' in labels, labels
+    f.touch(204, 428, .12)
+    assert f.app.view[0] == 'done'
+    assert f.posts == sent
+
+
+def invalid_metadata_path(f):
+    path = 'missing-metadata.gcode'
+    f.metadata = []
+    f.client.meta(path)
+    f.wait(lambda: path in f.client._meta_fail)
+    unavailable = f.client.meta(path)
+    assert unavailable['failed']
+    for bad in BAD_FILENAMES:
+        assert f.client.meta(bad) == unavailable
+    assert f.client.meta('') == {}
+
+
+def malformed_versions(f):
+    f.client.notice = None
+    info, update = '/printer/info', '/machine/update/status'
+    depth = 16384
+    nested = b'[' * depth + b']' * depth
+    for unreadable in (b'{', nested):
+        f.version_replies = {info: unreadable, update: unreadable}
+        f.version_reads.clear()
+        command = f.client.send('versions')
+        f.wait(lambda: command.finished)
+        assert not command.failed and f.client.notice is None
+        assert f.client.versions_checked and f.client.versions == ('', '')
+        assert f.version_reads == [(info, 2), (update, 2)]
+    f.version_replies[update] = b'{"result":{"version_info":{"rinkhals":{"version":" v2026.12 "}}}}'
+    command = f.client.send('versions')
+    f.wait(lambda: command.finished)
+    assert not command.failed and f.client.notice is None
+    assert f.client.versions == ('', 'v2026.12')
+    assert f.version_reads == [(info, 2), (update, 2)] * 2
 
 
 def field_validation(f):
@@ -510,6 +572,9 @@ def main():
             malformed_paused(f)
             field_validation(f)
             reconnect_and_wire_errors(f)
+            malformed_filename(f)
+            invalid_metadata_path(f)
+            malformed_versions(f)
             assert not f.failures and all(thread.is_alive() for thread in f.workers), f.failures
         finally:
             log = f.log.read_text()

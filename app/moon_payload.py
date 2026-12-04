@@ -93,7 +93,7 @@ def _heater_names(value):
 
 
 _STATUS_FIELDS = {
-    'print_stats': {'state': lambda v: text(v, 32), 'filename': lambda v: '' if v == '' else path(v),
+    'print_stats': {'state': lambda v: text(v, 32), 'filename': lambda v: path(v) or '',
                     'message': pause_text,
                     'print_duration': lambda v: bounded(v, 0, MAX_DURATION),
                     'info': lambda v: _layers(mapping(v))},
@@ -128,8 +128,6 @@ def status_is_fresh(status):
     stats = mapping(status.get('print_stats'))
     state = stats.get('state')
     if not mapping(status.get('webhooks')).get('state') or state not in PRINT_STATES:
-        return False
-    if state in ('printing', 'paused') and stats.get('filename', '') is None:
         return False
     if state == 'paused':
         mmu = mapping(status.get('mmu'))
