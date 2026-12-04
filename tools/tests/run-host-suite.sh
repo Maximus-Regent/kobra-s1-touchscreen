@@ -97,6 +97,7 @@ run command-feedback-reconnect "$PYTHON" -B tools/tests/check-command-feedback.p
 check controls-layout
 check runout-resume
 check moon-fuzz
+check start-review
 check live-type
 check live-print-host
 check surface-motion
