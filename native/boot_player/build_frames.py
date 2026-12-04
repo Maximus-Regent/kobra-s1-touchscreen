@@ -2,14 +2,13 @@
 """Bake panel-native boot pixels from the printer-only Home turntable."""
 import argparse
 import hashlib
-import importlib.util
-import sys
 import json
 import math
 from pathlib import Path
+import sys
 import zlib
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont, features
 
 TRACK = Path(__file__).resolve().parent
 ROOT = TRACK.parents[1]
@@ -24,6 +23,7 @@ from waiting_art import TITLE_BASELINE, TITLE_X  # noqa: E402
 HERO = HOME_HERO_RECT
 STATUS = (STATUS_X, STATUS_Y, STATUS_W, STATUS_H)
 ICON = (16, 24)
+ICON_SIZE = (24, 24)
 SSID = (48, 56)
 STAGES = ('starting', 'connecting', 'connected', 'offline', 'loading')
 TX, TX2, TX3, OK = '#ffffff', '#b9bec6', '#8a9099', '#4fd88a'
@@ -41,7 +41,7 @@ def scanout(image):
 
 
 def load_frames(source, partial):
-    manifest = json.loads((source / 'manifest.json').read_text())
+    manifest = json.loads((source / 'manifest.json').read_text(encoding='utf-8'))
     size = HERO[2:]
     if manifest.get('layout') != 'printer' or (manifest['width'], manifest['height']) != size:
         raise ValueError(f'Boot and Home require a native {size[0]}×{size[1]} printer-only turntable')
@@ -91,14 +91,20 @@ def load_frames(source, partial):
     return images, digests, manifest.get('pack_id', '-'), len(images) == count
 
 
-def wifi_mask(icon_dir):
-    refs = json.loads((icon_dir / 'icons.json').read_text())
-    ref = refs['wifi_24']
-    offset, width, height, stride = (ref[k] for k in ('off', 'w', 'h', 'stride'))
-    data = (icon_dir / 'icons.pack').read_bytes()[offset:offset + height * stride]
-    if (width, height) != (24, 24):
-        raise ValueError('Expected the native Lucide Wi-Fi icon at 24 px')
-    return Image.frombytes('L', (width, height), data, 'raw', 'L', stride)
+def icon_masks(icon_dir):
+    """Use the same packed A8 coverage that the app loads for Lucide icons."""
+    refs = json.loads((icon_dir / 'icons.json').read_text(encoding='utf-8'))
+    pack = (icon_dir / 'icons.pack').read_bytes()
+    masks = {}
+    for name in ('wifi', 'unplug', 'check'):
+        key = f'{name}_24'
+        ref = refs[key]
+        offset, width, height, stride = (ref[k] for k in ('off', 'w', 'h', 'stride'))
+        end = offset + height * stride
+        if (width, height) != ICON_SIZE or stride < width or not 0 <= offset < end <= len(pack):
+            raise ValueError(f'Invalid 24 px A8 icon: {key}')
+        masks[name] = Image.frombytes('L', ICON_SIZE, pack[offset:end], 'raw', 'L', stride)
+    return masks
 
 
 def icon_tile(mask, shade, crest=None):
@@ -111,15 +117,6 @@ def icon_tile(mask, shade, crest=None):
                 coverage = mask.getpixel((x, y))
                 tile.putpixel((x, y), tuple(round(channel * coverage / 255) for channel in crest))
     return tile
-
-
-def fit_glyph(icon_dir, source):
-    spec = importlib.util.spec_from_file_location('design_icons', icon_dir / 'build_icons.py')
-    icons = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = icons
-    spec.loader.exec_module(icons)
-    icons.SRC = source.parent
-    return Image.fromarray(icons.fit_icon(icons.Rasterizer(), source.stem, 24).alpha)
 
 
 def plate(stage, title_font, body_font, tiles):
@@ -159,7 +156,8 @@ def main():
     parser.add_argument('--allow-partial', action='store_true',
                         help='Use consecutive rendered frames as a temporary reverse sweep')
     parser.add_argument('--fonts', type=Path, default=ROOT / 'app/fonts')
-    parser.add_argument('--icons', type=Path, default=ROOT / 'tools/icons')
+    parser.add_argument('--icons', type=Path, default=ROOT / 'app/assets/icons',
+                        help='Directory containing the app A8 icon pack and index')
     parser.add_argument('--output', type=Path, default=TRACK / 'out')
     parser.add_argument('--preview', type=Path, default=TRACK / 'out/preview')
     args = parser.parse_args()
@@ -167,12 +165,15 @@ def main():
     if source is None:
         source = ROOT / 'app/hero/kobra_printer'
     images, digests, pack_id, full = load_frames(source, args.allow_partial)
-    title = ImageFont.truetype(str(args.fonts / 'Inter-Bold.ttf'), 24)
-    body = ImageFont.truetype(str(args.fonts / 'Inter-Medium.ttf'), 20)
-    mask = wifi_mask(args.icons)
-    loader = icon_tile(fit_glyph(args.icons, TRACK / 'loader-circle.svg'), TX3)
-    unplug = icon_tile(fit_glyph(args.icons, args.icons / 'src/unplug.svg'), TX3)
-    check = icon_tile(fit_glyph(args.icons, args.icons / 'src/check.svg'), OK)
+    if not features.check_feature('raqm'):
+        parser.error('Pillow with Raqm is required to reproduce the boot text pixels')
+    title = ImageFont.truetype(args.fonts / 'Inter-Bold.ttf', 24, layout_engine=ImageFont.Layout.RAQM)
+    body = ImageFont.truetype(args.fonts / 'Inter-Medium.ttf', 20, layout_engine=ImageFont.Layout.RAQM)
+    masks = icon_masks(args.icons)
+    # The loader is boot-only. Preserve the fitted 24 px coverage of loader-circle.svg.
+    loader = icon_tile(Image.frombytes('L', ICON_SIZE, (TRACK / 'loader-circle.a8').read_bytes()), TX3)
+    unplug = icon_tile(masks['unplug'], TX3)
+    check = icon_tile(masks['check'], OK)
     pulses = []
     for phase in range(PHASES):
         t = 1 - abs(2 * phase / PHASES - 1)
@@ -180,7 +181,7 @@ def main():
         strength = 1 - (1 - t) ** 3
         crest = tuple(round(lo + (hi - lo) * strength)
                       for lo, hi in zip((138, 144, 153), (185, 190, 198)))
-        pulses.append(icon_tile(mask, TX3, crest))
+        pulses.append(icon_tile(masks['wifi'], TX3, crest))
     tiles = dict(starting=loader, connecting=pulses[0], connected=check,
                  offline=pulses[0], loading=loader, printer_offline=unplug)
     plates = {stage: plate(stage, title, body, tiles) for stage in COPY}
@@ -195,14 +196,15 @@ def main():
             handle.write(bgrx(physical))
     left, top, right, bottom = damage.getbbox()
     (out / 'hero.damage').write_text(
-        f'v1 {left} {top} {right - left} {bottom - top}\n', encoding='ascii')
+        f'v1 {left} {top} {right - left} {bottom - top}\n', encoding='ascii', newline='\n')
     (out / 'loading.lvraw').write_bytes(bgrx(plates['loading']))
     (out / 'waiting.lvraw').write_bytes(b''.join(bgrx(plates[stage]) for stage in WAIT_PHASES))
     (out / 'status.raw').write_bytes(b''.join(scanout(plates[stage]) for stage in STAGES))
     (out / 'pulse.raw').write_bytes(b''.join(map(scanout, pulses)))
     (out / 'ssid.raw').write_bytes(b''.join(glyphs(body)))
     (out / 'hero.index').write_text(
-        f'v1 {len(images)} {int(full)} {pack_id}\n' + '\n'.join(digests) + '\n', encoding='ascii')
+        f'v1 {len(images)} {int(full)} {pack_id}\n' + '\n'.join(digests) + '\n',
+        encoding='ascii', newline='\n')
     (out / 'startup.raw').write_bytes(scanout(full_frame(images[0], plates['starting'])))
     for index, stage in enumerate(STAGES):
         image = full_frame(images[min(index * 3, len(images) - 1)], plates[stage])
