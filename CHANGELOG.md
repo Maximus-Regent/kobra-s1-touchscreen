@@ -8,6 +8,9 @@ Every PR updates the `Unreleased` section.
 
 ### Added
 
+- Build reproducible first-install and update packages in GitHub Actions, with SHA-256 sidecars and
+  optional draft release assets. Document the prebuilt install path for published releases.
+
 - Document first-time touchscreen setup from a Git LFS checkout, including version and SSH checks, first boot,
   updates and stock-screen recovery.
 - Add a deterministic host screenshot matrix with layout checks, peak RSS and visual comparison against a Git ref.

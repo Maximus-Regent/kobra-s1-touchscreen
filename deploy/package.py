@@ -187,8 +187,11 @@ def build(args):
     out = args.output_dir.resolve()
     require(src.is_dir() and not out.is_relative_to(src), 'Output directory must be outside the source tree')
     out.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-    name = f'kobra-ui-{stamp}.tar'
+    epoch = args.source_date_epoch
+    require(epoch is None or 0 <= epoch <= 0xffffffff,
+            'SOURCE_DATE_EPOCH must fit the unsigned 32-bit bytecode timestamp')
+    date = datetime.now(timezone.utc) if epoch is None else datetime.fromtimestamp(epoch, timezone.utc)
+    name = f"kobra-ui-{date.strftime('%Y%m%dT%H%M%S%fZ')}.tar"
     python = sys.executable
     host_paths = [str(path.resolve(strict=True)) for path in args.host_path]
     if not host_paths:
@@ -203,6 +206,9 @@ def build(args):
         copy_tree(src, payload, args.with_tuned_lvgl)
         check_payload(payload, args.with_tuned_lvgl)
         for path in sorted(payload.rglob('*.py')):
+            if epoch is not None:
+                # CPython validates timestamp bytecode against the extracted source's mtime.
+                os.utime(path, (epoch, epoch))
             pyc = Path(cache_from_source(str(path)))
             py_compile.compile(str(path), str(pyc), path.relative_to(payload).as_posix(),
                                doraise=True, optimize=0,
@@ -217,9 +223,17 @@ def build(args):
                                        sort_keys=True) + '\n', encoding='utf-8')
         manifest.chmod(0o644)
         archive = temp / name
+
+        def release_metadata(entry):
+            entry.uid = entry.gid = 0
+            entry.uname = entry.gname = ''
+            entry.mtime = epoch
+            return entry
+
         with tarfile.open(archive, 'w', format=tarfile.USTAR_FORMAT) as tar:
             for entry in sorted([*entries, MANIFEST]):
-                tar.add(payload / entry, arcname=entry, recursive=False)
+                tar.add(payload / entry, arcname=entry, recursive=False,
+                        filter=release_metadata if epoch is not None else None)
         fresh = temp / 'extracted'
         fresh.mkdir()
         extract(archive, fresh)
@@ -257,6 +271,8 @@ def main():
                         help='host-only Python import directory (repeatable)')
     parser.add_argument('--with-tuned-lvgl', action='store_true')
     parser.add_argument('--host-lvgl-so', type=Path, help='host counterpart for the opt-in tuned binding')
+    parser.add_argument('--source-date-epoch', type=int, default=os.environ.get('SOURCE_DATE_EPOCH'),
+                        help='reproducible archive and bytecode timestamp (default: SOURCE_DATE_EPOCH)')
     build(parser.parse_args())
 
 
