@@ -20,7 +20,7 @@ arms below cover changes that landed after the main comparison.
 | Flip interval, completed native slides | 13.120 [13.091–13.147] ms | 13.120 [13.085–13.156] ms | One vblank · pass on all completed slides |
 | Files changed frames during drag | 22.18 [3.71–25.96] fps | 11.11 [0–18.58] fps | Regression. Follow-up: [#43](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/43), panel recheck pending |
 | Files tracking displacement error | 52.75 [43–105] px | 20.0 [15–120] px | Improved, including input delay |
-| Home hero touch to matched pose scanout | 58.9 [22.8–163.5] ms | 90.0 [20.6–187.3] ms | Regression. Follow-up: [#53](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/53), panel recheck pending |
+| Home hero touch to matched pose scanout | 58.9 [22.8–163.5] ms | 90.0 [20.6–187.3] ms | Regression. Addressed by [#53](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/53) (merged), panel recheck pending |
 | First Files page, thumbnail request to scanout | Unmeasured | 604.2 [596.3–649.5] ms | 80 ms target missed |
 | Launch to input dispatch | 8.66 [8.64–8.67] s | 9.60 [9.43–9.74] s | Regression. Follow-up: [#42](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/42), panel recheck pending |
 | Startup RSS high-water mark at dispatch | 35.76 [35.68–35.76] MiB | 36.29 [36.28–36.33] MiB | ≈38 MiB at dispatch · pass |
