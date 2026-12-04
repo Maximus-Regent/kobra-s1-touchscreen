@@ -5,6 +5,7 @@ import argparse
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 from PIL import Image, ImageChops
 
@@ -22,6 +23,18 @@ def shot(renderer, rect=None):
 def ink_pixels(blank, frame):
     r, g, b = ImageChops.difference(blank, frame).split()
     return ImageChops.lighter(ImageChops.lighter(r, g), b).point([0] + [255] * 255, '1')
+
+
+def pixels_hit(lv, obj, mask, origin):
+    left, top, right, bottom = mask.getbbox()
+    point = lv.point()._pointer
+    for y in range(top, bottom):
+        point[0].y = y + origin[1]
+        for x in range(left, right):
+            point[0].x = x + origin[0]
+            if mask.getpixel((x, y)) and lv._lvgl.lv_obj_hit_test(obj._pointer, point):
+                return True
+    return False
 
 
 def outcomes(samples, label, *, rounding_allowance=0):
@@ -84,11 +97,48 @@ def check_vertical(renderer, roles, value, *, fallback=False):
     return samples
 
 
-def check_overlap(renderer):
+def check_wrapped(renderer):
+    from ui_type import BG, T, box, font, text
+
+    lv, layout = renderer.lv, renderer.layout
+    region = (100, 60, 180, 160)
+    background = box(lv.layer_top(), 100, 60, 80, 100, bg=BG)
+    blank = shot(renderer, region)
+    parent = box(background, 0, 0, 80, 100)
+    # With this width the words wrap automatically. The j has a negative x offset,
+    # and explicit nonzero spacing makes the second baseline independently testable.
+    label = text(parent, 'jjjj jjjj', 8, 8, 'body_s', width=36, ls=2)
+    label.set_long_mode(lv.LABEL_LONG_MODE.WRAP)
+    label.set_height(lv.SIZE_CONTENT)
+    label.set_style_text_line_space(9, 0)
+    reference = shot(renderer, region)
+    rendered = ink_pixels(blank, reference)
+    bounds = rendered.getbbox()
+    line_height = font(*T['body_s'][:2])._pointer.line_height
+    assert bounds and label.get_height() == 2 * line_height + 9, 'Expected two rendered lines'
+    assert label.get_text() == 'jjjj jjjj'
+    for edge, setter, size, last in (
+        ('right', parent.set_width, 80, bounds[2] + 3),
+        ('bottom', parent.set_height, 100, bounds[3] + 3),
+    ):
+        samples = Counter()
+        for distance in range(12, last):
+            setter(distance)
+            background.update_layout()
+            checks = []
+            layout.label(label, layout.rect(parent), lambda check, *_: checks.append(check))
+            lost = ImageChops.difference(reference, shot(renderer, region)).getbbox() is not None
+            samples[lost, 'text clipping' in checks] += 1
+        setter(size)
+        outcomes(samples, f'wrapped two-line {edge} edge')
+    background.delete()
+
+
+def check_overlap(renderer, app):
     from ui_type import BG, S, box, text
 
     lv, layout = renderer.lv, renderer.layout
-    background = box(lv.layer_top(), 200, 200, 360, 180, bg=BG)
+    background = box(app.scr, 200, 200, 360, 180, bg=BG)
     region = (200, 200, 560, 380)
     blank = shot(renderer, region)
     wrapper = box(background, 0, 0, 32, 180)
@@ -109,7 +159,7 @@ def check_overlap(renderer):
     hide, disabled = lv.OBJ_FLAG.HIDDEN, lv.STATE.DISABLED
 
     def overlaps():
-        _, findings, _ = layout.check(renderer.app, shot(renderer))
+        _, findings, _ = layout.check(app, shot(renderer))
         return [item for item in findings if item['check'] == 'widget overlap']
 
     def hit(obj, x, y):
@@ -172,12 +222,155 @@ def check_overlap(renderer):
     second.set_pos(50, 24)
     second.remove_flag(hide)
     assert any('Holding / Ready' == item['subject'] for item in overlaps())
+    pair = frozenset((first._pointer, button._pointer))
     button.delete()
-    assert not layout.overlap_exemptions
+    assert pair not in layout.overlap_exemptions
     background.delete()
     for tag in ('ink vs ink', 'ink vs hit box', 'hit box vs hit box'):
         outcomes(Counter({(lost, found): samples[tag, lost, found]
                           for lost in (True, False) for found in (True, False)}), tag)
+
+
+def check_painted_overlap(renderer, app):
+    from ui_type import BG, S, TX, box, image_from_dsc, text
+
+    lv, layout = renderer.lv, renderer.layout
+    region = (200, 200, 320, 300)
+    background = box(app.scr, 200, 200, 120, 100, bg=BG)
+    blank = shot(renderer, region)
+    # The visible rectangle is inset from the image bounds on all four sides.
+    alpha = lv.ffi.new('uint8_t[]', bytes(255 if 6 <= x < 26 and 6 <= y < 26 else 0
+                                         for y in range(32) for x in range(32)))
+    source = lv.ffi.new('lv_image_dsc_t *')
+    header = source.header
+    header.magic, header.cf = 0x19, lv.COLOR_FORMAT.A8.value
+    header.w, header.h, header.stride = 32, 32, 32
+    source.data, source.data_size = alpha, 32 * 32
+    icon = image_from_dsc(background, 20, 20, source)
+    icon.set_style_image_recolor(lv.color_hex(TX), 0)
+    icon.set_style_image_recolor_opa(255, 0)
+    badge_image = image_from_dsc(background, 28, 22, source)
+    badge_image.set_style_image_recolor(lv.color_hex(TX), 0)
+    badge_image.set_style_image_recolor_opa(255, 0)
+    badge = box(background, 20, 22, 12, 20, bg=S)
+    label = text(background, 'Go', 0, 22, 'body_s')
+    control = box(background, 0, 10, 64, 64)
+    renderer.main.tap(control, lambda: None)
+    control.set_ext_click_area(4)
+    widgets = (icon, badge_image, badge, label, control)
+    hide = lv.OBJ_FLAG.HIDDEN
+
+    def expose(*visible):
+        for widget in widgets:
+            (widget.remove_flag if widget in visible else widget.add_flag)(hide)
+
+    def overlaps():
+        _, findings, _ = layout.check(app, shot(renderer))
+        return [item for item in findings if item['check'] == 'widget overlap']
+
+    for first, second, name in (
+        (icon, badge_image, 'image vs image'),
+        (icon, badge, 'image vs decorative box'), (icon, label, 'image vs ink'),
+        (icon, control, 'image vs hit box'), (badge, label, 'decorative box vs ink'),
+        (badge, control, 'decorative box vs hit box'),
+    ):
+        badge.set_x(28)
+        expose(first)
+        first_ink = ink_pixels(blank, shot(renderer, region))
+        assert first_ink.getbbox(), name
+        samples = Counter()
+        for x in range(10, 64, 3):
+            second.set_x(x)
+            expose(second)
+            frame = shot(renderer, region)
+            if second is control:
+                expected = pixels_hit(lv, control, first_ink, region)
+            else:
+                expected = ImageChops.logical_and(first_ink, ink_pixels(blank, frame)).getbbox() is not None
+            expose(first, second)
+            findings = overlaps()
+            assert len(findings) <= 1, findings
+            samples[expected, bool(findings)] += 1
+        outcomes(samples, name)
+
+    badge.set_x(28)
+    expose(icon, badge)
+    assert len(overlaps()) == 1
+    layout.allow_overlap(icon, badge, 'This fixture explicitly allows its badge over the icon.')
+    assert not overlaps()
+    label.set_parent(icon)
+    label.set_pos(6, 2)
+    expose(icon, badge, label)
+    assert any('ink' in item['detail'] and 'image' in item['detail'] for item in overlaps())
+    pair = frozenset((icon._pointer, badge._pointer))
+    badge.delete()
+    assert pair not in layout.overlap_exemptions
+    background.delete()
+
+
+def check_layer_overlap(renderer, app):
+    from ui_type import BG, S, S2, box, text
+
+    lv, layout = renderer.lv, renderer.layout
+    region = (100, 80, 340, 240)
+    screen = box(app.scr, 100, 80, 240, 160, bg=BG)
+    control = box(screen, 84, 32, 64, 64, bg=S)
+    renderer.main.tap(control, lambda: None)
+    control.set_ext_click_area(8)
+    control.update_layout()
+    base = shot(renderer, region)
+    # This represents a non-modal layer surface that can cover controls visually
+    # even if it doesn't intercept pointer events.
+    toast = box(lv.layer_top(), 100, 100, 64, 64, bg=S2)
+    samples = Counter()
+
+    def findings():
+        return layout.check(app, shot(renderer))[1]
+
+    for x in range(100, 290, 5):
+        toast.set_x(x)
+        painted = ink_pixels(base, shot(renderer, region))
+        expected = pixels_hit(lv, control, painted, region)
+        samples[expected, any(item['check'] == 'layer overlap' for item in findings())] += 1
+    outcomes(samples, 'layer paint vs screen hit box')
+
+    toast.set_x(110)  # Its paint runs short of the control; its extended click area does not.
+    assert not findings()
+    renderer.main.tap(toast, lambda: None)
+    toast.set_ext_click_area(8)
+    assert len([item for item in findings() if item['check'] == 'layer overlap']) == 1
+    layout.allow_overlap(toast, control, 'This fixture explicitly allows the toast over the control.')
+    assert not findings()
+    toast.delete()
+
+    app.overlay = box(lv.layer_top(), 0, 0, *SIZE, bg=BG, opa=160)
+    renderer.main.tap(app.overlay, lambda: None)
+    panel = box(app.overlay, 140, 100, 220, 120, bg=S)
+    caption = text(panel, 'Modal', 24, 24, 'body_s')
+    assert not findings()
+    button = box(panel, 24, 16, 100, 64, bg=S2)
+    renderer.main.tap(button, lambda: None)
+    assert [item['check'] for item in findings()] == ['widget overlap']
+    caption.delete()
+    assert not findings()
+    print('modal scrim vs inactive screen: 0/2 false positives')
+    app.overlay.delete()
+    app.overlay = None
+    screen.delete()
+
+
+def check_overlaps(renderer):
+    lv = renderer.lv
+    app = SimpleNamespace(scr=lv.obj(None), overlay=None)
+    app.modal_open = lambda: app.overlay is not None
+    lv.screen_load(app.scr)
+    try:
+        check_overlap(renderer, app)
+        check_painted_overlap(renderer, app)
+        check_layer_overlap(renderer, app)
+    finally:
+        lv.screen_load(renderer.app.scr)
+        app.scr.delete()
 
 
 def main():
@@ -195,7 +388,8 @@ def main():
 
         import ui_type
 
-        check_overlap(renderer)
+        check_overlaps(renderer)
+        check_wrapped(renderer)
         cases = {'Latin': ('Start print',), 'Greek': ('Ελληνικά',), 'Cyrillic': ('Привет мир',)}
         if args.sweep:
             cases['Latin'] += ('Back to print', 'Retry connection', 'Stop drying', 'gjpqy,;Qy', 'Print again',

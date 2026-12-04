@@ -52,7 +52,7 @@ class TextInk:
         self.size = lv.ffi.new('lv_point_t *')
         self.masks = {}
         self.missing = set()
-        # The pinned LVGL exports its line breaker, but the Python binding omits it.
+        # scripts/build-host-lvgl.sh checks both private signatures against the pinned headers.
         self.ffi = FFI()
         self.ffi.cdef('uint32_t lv_text_get_next_line(const char *, uint32_t, const void *, '
                       'int32_t, int32_t, int32_t *, int);'

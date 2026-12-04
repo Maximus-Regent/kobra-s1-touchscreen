@@ -716,9 +716,10 @@ def render_worker(source, output):
                 (output / path.name).write_bytes(path.read_bytes())
         tracebacks = sum(path.read_text(encoding='utf-8').count('Traceback (most recent call last)')
                          for path in output.glob('app.log*'))
-        data = {'cases': renderer.cases, 'rss_mib': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
-                'tracebacks': tracebacks, 'network_attempts': renderer.network_attempts}
+        data = {'cases': renderer.cases, 'tracebacks': tracebacks, 'network_attempts': renderer.network_attempts}
         (output / 'audit.json').write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+        rss = {'rss_mib': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024}
+        (output / 'metrics.json').write_text(json.dumps(rss, indent=2) + '\n', encoding='utf-8')
 
 
 class Git:
@@ -833,6 +834,7 @@ def run_render(source, output, *, pass_fds=()):
     if result.returncode:
         raise RuntimeError(f'Render failed ({result.returncode}). See {log}\n' + log.read_text()[-3000:])
     data = json.loads((output / 'audit.json').read_text(encoding='utf-8'))
+    data.update(json.loads((output / 'metrics.json').read_text(encoding='utf-8')))
     data['renderer_tracebacks'] = log.read_text(encoding='utf-8').count('Traceback (most recent call last)')
     data['seconds'] = time.perf_counter() - started
     print(f'{output.name}: {len(data["cases"])} cases, {data["seconds"]:.1f} s, '

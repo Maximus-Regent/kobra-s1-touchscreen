@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from itertools import combinations
 
+from PIL import Image, ImageDraw
+
+from screens_composition import observe_composition
 from screens_ink import Ink, TextInk, dimensions, intersect
 
 
@@ -16,13 +19,16 @@ class Widget:
     path: tuple
     name: str
     rect: tuple
-    ink: Ink | None = None
+    kind: str
+    mask: Ink | None = None
 
 
 class Layout:
     def __init__(self, lv, main):
         self.lv, self.main = lv, main
         self.area = lv.area()
+        self.image_draw = lv.ffi.new('lv_draw_image_dsc_t *')
+        self.box_draw = lv.ffi.new('lv_draw_rect_dsc_t *')
         self.sources = {}
         self.fonts = {}
         self.ink = TextInk(lv, self.fonts)
@@ -30,6 +36,7 @@ class Layout:
         self.overlap_exemptions = {}
         self.bars = {}
         self.observe_widgets()
+        observe_composition(self, main)
 
     def observe_widgets(self):
         lv, main = self.lv, self.main
@@ -155,11 +162,14 @@ class Layout:
                 flag('text clipping', expected, f'{expected!r} exceeds its visible container by {over} px', over)
         return ink, clip
 
+    def is_control(self, obj):
+        return obj._pointer in self.controls or isinstance(obj, self.lv.button)
+
     def hit_box(self, obj, clip):
         lv = self.lv
         if obj.has_state(lv.STATE.DISABLED) or not obj.has_flag(lv.OBJ_FLAG.CLICKABLE):
             return None
-        if obj._pointer not in self.controls and not isinstance(obj, lv.button):
+        if not self.is_control(obj):
             return None
         obj.get_click_area(self.area)
         bounds = self.area._pointer[0]
@@ -175,38 +185,108 @@ class Layout:
             flag('touch target', name, f'{name!r} has {width}×{height} px (min {MIN_TOUCH}×{MIN_TOUCH})',
                  MIN_TOUCH - min(width, height))
 
+    def image_mask(self, obj, src, rect):
+        """Use the source alpha on the untransformed in-memory icons and images."""
+        lv = self.lv
+        if lv._lvgl.lv_image_src_get_type(src) != lv.IMAGE_SRC.VARIABLE.value:
+            return None
+        source = lv.ffi.cast('const lv_image_dsc_t *', src)
+        header = source.header
+        size = header.w, header.h
+        if (dimensions(rect) != size or obj.get_rotation() or obj.get_offset_x() or obj.get_offset_y()
+                or obj.get_scale_x() != 256 or obj.get_scale_y() != 256):
+            return None
+        if header.cf not in (lv.COLOR_FORMAT.A8.value, lv.COLOR_FORMAT.ARGB8888.value):
+            return None
+        pixels = bytes(lv.ffi.buffer(source.data, source.data_size))
+        if header.cf == lv.COLOR_FORMAT.A8.value:
+            alpha = Image.frombytes('L', size, pixels, 'raw', 'L', header.stride, 1)
+        else:
+            alpha = Image.frombytes('RGBA', size, pixels, 'raw', 'BGRA', header.stride, 1).getchannel('A')
+        return alpha.point([0] + [255] * 255, '1')
+
+    def painted(self, obj, path, rect, clip):
+        lv, mask = self.lv, None
+        lib = lv._lvgl
+        if isinstance(obj, lv.image):
+            lib.lv_draw_image_dsc_init(self.image_draw)
+            lib.lv_obj_init_draw_image_dsc(obj._pointer, 0, self.image_draw)
+            src = obj.get_src()
+            if src == lv.ffi.NULL or self.image_draw.opa <= 2:
+                return None
+            kind = 'image'
+            mask = self.image_mask(obj, src, rect)
+        elif type(obj) is lv.obj:
+            draw = self.box_draw
+            lib.lv_draw_rect_dsc_init(draw)
+            lib.lv_obj_init_draw_rect_dsc(obj._pointer, 0, draw)
+            border = draw.border_width if draw.border_opa > 2 else 0
+            if draw.bg_opa <= 2 and not border:
+                return None
+            kind = 'decorative box'
+            if draw.radius or draw.bg_opa <= 2:
+                width, height = dimensions(rect)
+                radius = min(draw.radius, width // 2, height // 2)
+                mask = Image.new('1', (width, height))
+                ImageDraw.Draw(mask).rounded_rectangle(
+                    (0, 0, width - 1, height - 1), radius, fill=int(draw.bg_opa > 2),
+                    outline=int(draw.bg_opa > 2 or bool(border)), width=border or 1)
+        else:
+            return None
+        if mask is not None:
+            if mask.getbbox() is None:
+                return None
+            mask = Ink([(rect, mask)])
+        return Widget(path, f'{kind} at ({rect[0]}, {rect[1]})', intersect(rect, clip), kind, mask)
+
     def allow_overlap(self, first, second, reason):
         """Document an intentional overlap between two specific live widgets."""
         assert reason.strip() and len(reason.splitlines()) == 1, 'Provide one line explaining the overlap'
         pair = frozenset((first._pointer, second._pointer))
+        if pair in self.overlap_exemptions:
+            return
         self.overlap_exemptions[pair] = reason
         for obj in (first, second):
             self.main.widget_event(obj, lambda _: self.overlap_exemptions.pop(pair, None),
                                    self.lv.EVENT_CODE.DELETE)
 
+    def overlap(self, first, second, flag, *, cross_layer=False):
+        a, b = first.path[-1], second.path[-1]
+        if a == b:
+            return
+        # Contents are expected on their own control or background. An image
+        # can itself be obscured by its contents, so still test that pair.
+        if ((a in second.path and first.kind != 'image') or
+                (b in first.path and second.kind != 'image')):
+            return
+        common = intersect(first.rect, second.rect)
+        if min(dimensions(common)) <= 0 or frozenset((a, b)) in self.overlap_exemptions:
+            return
+        if first.mask is not None:
+            common = first.mask.overlap_rect(second.mask, common)
+        elif second.mask is not None:
+            common = second.mask.overlap_rect(None, common)
+        if common is not None:
+            names = sorted((first.name, second.name))
+            flag('layer overlap' if cross_layer else 'widget overlap', ' / '.join(names),
+                 f'{first.name!r} {first.kind} overlaps {second.name!r} {second.kind} at {common}',
+                 min(dimensions(common)))
+
     def overlaps(self, entries, flag):
         for first, second in combinations(entries, 2):
-            a, b = first.path[-1], second.path[-1]
-            # A control's own label and nested controls are allowed to occupy its hit box.
-            if a in second.path or b in first.path:
+            if not first.kind == second.kind == 'decorative box':
+                self.overlap(first, second, flag)
+
+    def layer_overlaps(self, entries, controls, flag):
+        layer_controls = {entry.path[-1]: entry.rect for entry in entries if entry.kind == 'hit box'}
+        for entry in entries:
+            # Report a layer control once if its hit box already includes this painted child.
+            if entry.kind != 'hit box' and any(
+                    key in layer_controls and intersect(entry.rect, layer_controls[key]) == entry.rect
+                    for key in entry.path[:-1]):
                 continue
-            common = intersect(first.rect, second.rect)
-            if min(dimensions(common)) <= 0:
-                continue
-            if frozenset((a, b)) in self.overlap_exemptions:
-                continue
-            if first.ink is not None:
-                common = first.ink.overlap_rect(second.ink, common)
-            elif second.ink is not None:
-                common = second.ink.overlap_rect(None, common)
-            if common is None:
-                continue
-            names = sorted((first.name, second.name))
-            first_kind = 'ink' if first.ink else 'hit box'
-            second_kind = 'ink' if second.ink else 'hit box'
-            flag('widget overlap', ' / '.join(names),
-                 f'{first.name!r} {first_kind} overlaps {second.name!r} {second_kind} at {common}',
-                 min(dimensions(common)))
+            for control in controls:
+                self.overlap(entry, control, flag, cross_layer=True)
 
     def topbar(self, app, image, flag):
         if app.scr._pointer not in self.bars:
@@ -281,6 +361,8 @@ class Layout:
             findings.append(dict(check=check, subject=subject, detail=detail, severity=severity))
 
         layer = self.lv.layer_top()
+        modal = app.modal_open()
+        screen_controls = []
         for root in (app.scr, layer):
             root.update_layout()
             entries = []
@@ -298,13 +380,20 @@ class Layout:
                     if measured is not None:
                         ink, text_clip = measured
                         if ink is not None:
-                            entries.append(Widget(path, obj.get_text(), intersect(ink.rect, text_clip), ink))
+                            entries.append(Widget(path, obj.get_text(), intersect(ink.rect, text_clip), 'ink', ink))
                 # The modal catches touches before the background can receive them.
-                if root is layer or not app.modal_open():
-                    if hit_box := self.hit_box(obj, clip):
-                        name = self.control_name(obj, rect)
-                        self.touch(name, hit_box, flag)
-                        entries.append(Widget(path, name, hit_box))
+                hit_box = self.hit_box(obj, clip) if root is layer or not modal else None
+                if hit_box:
+                    name = self.control_name(obj, rect)
+                    self.touch(name, hit_box, flag)
+                    entries.append(Widget(path, name, hit_box, 'hit box'))
+                elif (len(path) > 1 and (root is layer or not self.is_control(obj)) and
+                      (paint := self.painted(obj, path, rect, clip))):
+                    entries.append(paint)
             self.overlaps(entries, flag)
+            if root is not layer:
+                screen_controls = [entry for entry in entries if entry.kind == 'hit box']
+            elif not modal:
+                self.layer_overlaps(entries, screen_controls, flag)
         gap = self.topbar(app, image, flag)
         return observed, findings, {'labels': len(observed), 'topbar_gap_px': gap}

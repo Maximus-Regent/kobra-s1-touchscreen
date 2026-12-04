@@ -161,20 +161,26 @@ printer telemetry, and the same headless LVGL build for both refs. Set `KOBRA_HE
 host codec for both refs when comparing LZ4 packs. It uses the Error, Offline and Startup
 views when those states take over from Home. Each Home browse state is captured with both lamp settings.
 
-The audit checks text fit and truncation, 18 px text, 64×64 px touch targets and 16 px top-bar gaps. It
-also checks clipped glyph ink and overlaps between text or hit boxes in sibling branches. Decorative
-images and a control's own contents can occupy the same space. Use `Layout.allow_overlap` with the
-two widget objects and a one-line reason for an intentional sibling overlap. It records
-missing fixture labels in the audit so copy changes can still be reviewed side by side. It also reports peak
-host RSS and checks the app log for tracebacks. A baseline run exits 1 on new or worse findings or on a
-traceback. Without a baseline it exits 1 on any finding or traceback. Pixel
+The audit checks text fit and truncation, 18 px text, 64×64 px touch targets and 16 px top-bar gaps.
+Overlap checks cover glyph ink, active hit boxes, images and decorative boxes. The audit uses alpha
+for untransformed A8 and ARGB8888 images with source-sized bounds and widget bounds for other images.
+It compares non-modal layer widgets with active screen controls, and still checks layout inside a modal
+while its scrim blocks the background. Declare intentional overlaps between specific widgets with
+`Layout.allow_overlap` and a one-line reason. Existing app compositions are registered in
+`tests/screens_composition.py`.
+
+`audit.json` records layout findings, fixture labels, tracebacks and unexpected network attempts.
+`metrics.json` records peak host RSS, which can vary between runs. A baseline run exits 1 on new or worse
+findings or on a traceback. Without a baseline it exits 1 on any finding or traceback. Pixel
 changes are reported for review. Add `--max-diff-percent 0` to require pixel-identical frames or
 `--max-rss-mib N` to enforce a host RSS budget. Render and setup failures exit 2. Host RSS does not measure
 printer memory or scanout performance.
 
 Inter covers Latin, Greek and Cyrillic. The printer's optional Noto Sans Hans covers Han and Kana.
 Missing glyphs (such as Arabic, Thai, Hangul and Runic) are placeholders and are outside the ink clipping check.
-Run the framebuffer sweeps with the printer font available locally to check CJK alongside the bundled faces.
+The default framebuffer fixtures cover vertical clipping, wrapped text with a right-edge sweep, and
+overlaps. Run the extended sweeps with the printer font available locally to check CJK alongside the
+bundled faces.
 
 ```sh
 "${PYTHON:-python3}" -B tools/tests/check-screens-layout.py --sweep --cjk-font /path/to/NotoSansHans-Medium.otf
