@@ -16,6 +16,7 @@ from pixel_memory import buffer as pixel_buffer, fill, inflate
 
 import lvgl as lv
 import hero_codec
+from hero_layers import OverlayPack, PACK_NAME
 from hero_layout import BOOT_FRAME_PERIOD, HOME_HERO_RECT
 from filament_color import dark_tube
 from turntable import FrameQueue, pack_geometry
@@ -81,6 +82,7 @@ class _Assets:
         display_limit = max(128 * 128, self.width * self.height // 8)
         stats = {}
         packed = 'pack_id' in manifest
+        self.pack_id = manifest.get('pack_id')
         root_dir = str(root)
 
         def file(name, packed_size, expected=None):
@@ -221,7 +223,6 @@ class _Assets:
         if self.has_display:
             return [self.frame(n)[3] for n in range(self.count)]
 
-
 def _read_into(path, view, size):
     with open(path, 'rb', buffering=0) as source:
         if source.readinto(view[:size]) != size or source.read(1):
@@ -234,13 +235,20 @@ class _Pixels:
         self.view = memoryview(self.data)
         self.pointer = lv.ffi.from_buffer('uint8_t[]', self.data)
 
-    def load(self, path, size, inflater=None):
-        _read_into(path, inflater.encoded if inflater is not None else self.view, size)
+    def load(self, path, size, inflater=None, *, payload=None):
+        target = inflater.encoded if inflater is not None else self.view
+        if payload is None:
+            _read_into(path, target, size)
+        else:
+            target[:size] = payload
         if inflater is not None:
             inflater.decode(size, self)
 
-    def load_alpha(self, path, size, width, height, inflater, alpha, dark_color):
-        _read_into(path, inflater.encoded, size)
+    def load_alpha(self, path, size, width, height, inflater, alpha, dark_color, *, payload=None):
+        if payload is None:
+            _read_into(path, inflater.encoded, size)
+        else:
+            inflater.encoded[:size] = payload
         inflater.decode(size, alpha, width * height)
         codec = hero_codec.library()
         if codec is not None:
@@ -400,6 +408,26 @@ class _FrameReader:
         self.storage = _FrameStorage()
         self.inflater = None
 
+    @cached_property
+    def overlay_pack(self):
+        a = self.assets
+        if a.pack_id is None:
+            return None
+        try:
+            source = (a.root / PACK_NAME).open('rb', buffering=0)
+            try:
+                return OverlayPack(source, a.pack_id, a.count)
+            except BaseException:
+                source.close()
+                raise
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, OSError) and exc.errno == ENOMEM:
+                raise
+            log.warning('Home overlay pack unavailable: %s', exc)
+            return None
+
     def boot_base(self, index):
         a = self.assets
         base = _Pixels(a.size)
@@ -460,7 +488,22 @@ class _FrameReader:
                 inflater.load_lz4(path, base, size, checksums[light])
             else:
                 base.load(path, size, inflater if a.compressed else None)
-            patch, mask = filament[light]
+        patch, mask = filament[light]
+        display_entry = display_layers[light]
+        payloads = (None, None, None, None)
+        live_filament = not baked and (patch is not None or (mask is not None and color is not None))
+        if display_entry is not None or live_filament:
+            if (pack := self.overlay_pack) is not None:
+                gain_size, uv_size = (file[1] for file in display_entry[1]) if display_entry else (0, 0)
+                sizes = (patch[-1] if patch is not None else 0,
+                         mask[-1] if mask is not None else 0, gain_size, uv_size)
+                try:
+                    payloads = pack.read(index, light, sizes)
+                except (OSError, ValueError) as exc:
+                    if isinstance(exc, OSError) and exc.errno == ENOMEM:
+                        raise
+                    log.warning('Home overlay record %d unavailable: %s', index, exc)
+        if not baked:
             for i, entry in enumerate((patch, mask if color is not None else None)):
                 if entry is None:
                     continue
@@ -468,9 +511,9 @@ class _FrameReader:
                 pixels = _Pixels(w * h * 4)
                 if i == 1:
                     pixels.load_alpha(path, size, w, h, inflater, _Pixels(w * h),
-                                      color if dark_tube(color) else None)
+                                      color if dark_tube(color) else None, payload=payloads[i])
                 else:
-                    pixels.load(path, size, inflater)
+                    pixels.load(path, size, inflater, payload=payloads[i])
                     if color is None:
                         # Keep the strand patch's coverage and darken the empty tube.
                         for channel, value in enumerate(b'\x20\x1b\x16'):
@@ -478,13 +521,13 @@ class _FrameReader:
                 layers.append((i, (x, y, w, h), pixels))
                 used += w * h * 4
         display = None
-        if (entry := display_layers[light]) is not None:
-            rect, files = entry
+        if display_entry is not None:
+            rect, files = display_entry
             count = rect[2] * rect[3]
             try:
                 gain, uv = _Pixels(count), _Pixels(count * 2)
-                for pixels, (path, size, compressed) in zip((gain, uv), files):
-                    pixels.load(path, size, inflater if compressed else None)
+                for pixels, (path, size, compressed), payload in zip((gain, uv), files, payloads[2:]):
+                    pixels.load(path, size, inflater if compressed else None, payload=payload)
                 display = rect, gain, uv
                 used += count * 3
             except FRAME_ERRORS as exc:
