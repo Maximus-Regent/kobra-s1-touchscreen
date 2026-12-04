@@ -1004,7 +1004,7 @@ class Hero3D:
         if tile is None or len(tile.data) < w * h * 4:
             tile = _Pixels(w * h * 4)
             self._display_buffers = face, source, tile
-        face.gather(tile.data, gain.data, uv.data, w * h)
+        face.gather(tile.data, gain.data, uv.data, w * h, self.frame)
         child = self._display_image
         if child is None:
             child = self._display_image = self._image_child()

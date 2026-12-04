@@ -7,8 +7,7 @@ truncates or dithers down is unknown. So every colour channel of the opaque imag
 level q, encoded as (q << 2) | (q >> 4):
   * truncation keeps it (v >> 2 == q);
   * rounding keeps it (round(v * 63 / 255) == q);
-so there is never a second dither, and smooth gradients (lid, floor pool, plate) get a static 4x4 Bayer pattern
-at the 6-bit step instead of 6-bit bands.  Exact black stays exactly 0 (the UI's field is pure #000).
+so there is never a second dither, and smooth gradients (lid, floor pool, plate) use the existing 4x4 Bayer threshold for turntables and ranked high-pass noise for ACE stills.  Exact black stays exactly 0 (the UI's field is pure #000).
 
 Applied to: the base frames (both light variants) or the ACE base, and the RGB of the NORMAL-blended patches
 (strand / empty-bay), with the Bayer phase taken from the patch's position in the frame, so a fully opaque patch
@@ -33,12 +32,33 @@ def ordered6(a, x0=0, y0=0):
     q = floor(v * 63/255 + b), b = the Bayer threshold (k + 0.5)/16 at frame position (x0 + x, y0 + y):
     the mean of q over the 4x4 cell equals v * 63/255, and v = 0 always gives q = 0."""
     h, w = a.shape[:2]
-    b = (BAYER4[(np.arange(h) + y0)[:, None] % 4, (np.arange(w) + x0)[None, :] % 4] + 0.5) / 16.0
     out = a.copy()
     lv = a[..., :3].astype(np.float64) * (63.0 / 255.0)
-    q = np.clip(np.floor(lv + b[..., None]), 0, 63).astype(np.uint8)
-    out[..., :3] = (q << 2) | (q >> 4)
+    out[..., :3] = quantize6(lv, bayer_threshold(w, h, x0, y0))
     return out
+
+
+def bayer_threshold(w, h, x0=0, y0=0):
+    rows = (np.arange(h) + y0)[:, None] % 4
+    cols = (np.arange(w) + x0)[None, :] % 4
+    return (BAYER4[rows, cols] + 0.5) / 16.0
+
+
+def noise_threshold(w, h):
+    """Use the ranks of high-pass noise to give each threshold equal weight."""
+    rng = np.random.Generator(np.random.PCG64(1234))
+    white = rng.integers(0, 1 << 24, size=(h, w), dtype=np.int64)
+    high = 4 * white - np.roll(white, 1, 0) - np.roll(white, -1, 0)
+    high -= np.roll(white, 1, 1) + np.roll(white, -1, 1)
+    order = np.argsort(high.ravel(), kind="stable")
+    ranks = np.empty(high.size, dtype=np.int64)
+    ranks[order] = np.arange(high.size)
+    return (ranks.reshape(h, w) + 0.5) / ranks.size
+
+
+def quantize6(levels, threshold):
+    q = np.clip(np.floor(levels + threshold[..., None]), 0, 63).astype(np.uint8)
+    return (q << 2) | (q >> 4)
 
 
 def _z(a, level):
@@ -65,7 +85,8 @@ def main():
         print(f"[dither6] {d}: already dithered ({man['dither6'].get('method')}), nothing to do")
         return
     jobs = []                        # (file, x0, y0, zlib level)
-    if "frames" in man and man["frames"]:
+    turntable = bool(man.get("frames"))
+    if turntable:
         for fr in man["frames"]:
             for v in ("light_on", "light_off"):
                 if v in fr:
@@ -78,12 +99,20 @@ def main():
         jobs.append((man["base"], 0, 0, 6))
         for r in man.get("empty_patches", {}).values():
             jobs.append((r["file"], r["x"], r["y"], 9))
+    threshold = None
     before = after = 0
     peak = 0
     for f, x0, y0, lvl in jobs:
         path = os.path.join(d, f)
         a = post.read_u8(path)
-        o = ordered6(a, x0, y0)
+        if turntable:
+            o = ordered6(a, x0, y0)
+        else:
+            h, w = a.shape[:2]
+            if threshold is None:  # The first ACE job is the full base.
+                threshold = noise_threshold(w, h)
+            o = a.copy()
+            o[..., :3] = quantize6(a[..., :3] * (63.0 / 255.0), threshold[y0:y0 + h, x0:x0 + w])
         before += _z(a, lvl)
         after += _z(o, lvl)
         peak = max(peak, int(o[..., :3].max()))
@@ -93,10 +122,12 @@ def main():
     print(f"[dither6] {d}: {len(jobs)} layers, zlib {before / 1e6:.2f} MB -> {after / 1e6:.2f} MB "
           f"({pct:+.1f} %), max channel {peak}{' (dry run)' if A.dry else ''}")
     if not A.dry:
-        man["dither6"] = {"method": "bayer4x4, frame-anchored", "encode": "(q<<2)|(q>>4)",
+        method = "bayer4x4, frame-anchored" if turntable else "ranked high-pass noise, frame-anchored"
+        man["dither6"] = {"method": method, "encode": "(q<<2)|(q>>4)",
                           "layers": "bases + NORMAL patch RGB (masks / LEDs / alpha linear)",
                           "zlib_growth_pct": round(pct, 1)}
         json.dump(man, open(mp, "w"), indent=1)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -102,6 +102,7 @@ check live-type
 check live-print-host
 check surface-motion
 check hero-scrub
+run home-display "$PYTHON" -B tools/design3d/integ3d/home/check-display.py
 run home-hero-colour "$PYTHON" -B tools/tests/check-home-hero.py colour
 run home-hero-wake "$PYTHON" -B tools/tests/check-home-hero.py wake
 run home-hero-print "$PYTHON" -B tools/tests/check-home-hero.py print

@@ -14,6 +14,13 @@ WIDTH, HEIGHT, SCALE = 200, 120, 4
 SIZE = WIDTH, HEIGHT
 WORDS = ('ready', 'paused', 'error', 'runout', 'offline')
 SAMPLES = {'printing': (42, 42, 255), 'heating': (210, 88, 255), 'offline': (0, 0, 102)}
+# Grids near the two perpendicular dimensions of the baked screen quads.
+# The oblique quads shrink in both dimensions, even when their AABB is still tall.
+FOOTPRINTS = ((4, 8), (9, 18), (14, 26), (22, 32), (32, 35), (44, 37), (60, 38))
+# Keep the interpolation grid denser than the projected pixel grid. This
+# leaves room for a coverage ramp without blurring both sides of a fine stem.
+GRIDS = tuple((round(w * 1.5), round(h * 1.5)) for w, h in FOOTPRINTS[:-1]) + (SIZE,)
+HERO = APP / 'hero/kobra_printer/manifest.json'
 FONT_PATH = APP / 'fonts/Inter-ExtraBold.ttf'
 
 
@@ -26,14 +33,47 @@ def xy(*values):
     return tuple(value * SCALE for value in values)
 
 
-def downsample(image):
-    return image.resize(SIZE, Image.Resampling.LANCZOS)
+def pose_footprints(hero):
+    indices = []
+    for row in sorted(hero['frames'], key=lambda row: row['index']):
+        display = row.get('display')
+        if not display:
+            indices.append(len(FOOTPRINTS) - 1)
+            continue
+        quad = display['quad']
+        edges = list(zip(quad, quad[1:] + quad[:1]))
+        area = abs(sum(x0 * y1 - y0 * x1 for (x0, y0), (x1, y1) in edges)) / 2
+        top, right, bottom, left = (math.dist(start, end) for start, end in edges)
+        width, height = 2 * area / (left + right), 2 * area / (top + bottom)
+        indices.append(min(range(len(FOOTPRINTS)), key=lambda index:
+                           math.hypot(math.log(FOOTPRINTS[index][0] / width),
+                                      math.log(FOOTPRINTS[index][1] / height))))
+    return indices
 
 
-def symbol(state, percent=100):
+def fit_mask(image, footprint, *, text=False, transition=False):
+    # The bilinear gather interpolates from the texture's first to last texel.
+    # Centre those texels at the UV endpoints before averaging their footprints.
+    w, h = footprint
+    dx, dy = (image.width - 1) / (w - 1), (image.height - 1) / (h - 1)
+    pad_x, pad_y = math.ceil(dx / 2), math.ceil(dy / 2)
+    padded = Image.new('L', (image.width + 2 * pad_x, image.height + 2 * pad_y))
+    padded.paste(image, (pad_x, pad_y))
+    box = (pad_x - dx / 2, pad_y - dy / 2,
+           pad_x + image.width - 1 + dx / 2, pad_y + image.height - 1 + dy / 2)
+    # The status bar meets the bottom UV boundary, so extend its coverage there.
+    padded.paste(image.crop((0, image.height - 1, image.width, image.height)).resize((image.width, pad_y)),
+                 (pad_x, pad_y + image.height))
+    mask = padded.resize(footprint, Image.Resampling.HAMMING, box)
+    # A modest coverage lift keeps thin strokes visible after the final interpolation.
+    gain = (1.18 if text else 1.08) if transition else (1.32 if text else 1.15)
+    return mask.point([min(255, round(i * gain)) for i in range(256)])
+
+
+def symbol(state, percent=100, *, ring_width=10):
     image, draw = canvas()
     ring = xy(7, 14, 90, 97)
-    pen = 8 * SCALE
+    pen = ring_width * SCALE
     if state == 'arc':
         pen = 14 * SCALE
         if percent == 100:
@@ -62,7 +102,7 @@ def symbol(state, percent=100):
     elif state in ('error', 'runout'):
         draw.rounded_rectangle(xy(44, 34, 53, 60), 2 * SCALE, fill=255)
         draw.ellipse(xy(44, 66, 53, 75), fill=255)
-    return downsample(image)
+    return image
 
 
 def fitting_font(labels):
@@ -78,7 +118,23 @@ def label_mask(label, font):
     x0, y0, x1, y1 = font.getbbox(label)
     center_x, center_y = xy(147, 56)
     draw.text((center_x - (x1 + x0) // 2, center_y - (y1 + y0) // 2), label, font=font, fill=255)
-    return downsample(image)
+    return image
+
+
+def front_masks(manifest_path, metadata):
+    """Keep the shipped front artwork as the source for the full-size bank."""
+    data = manifest_path.with_name('faces.bin').read_bytes()
+    bank = metadata.get('footprints', [SIZE])
+    if tuple(bank[-1]) != SIZE:
+        raise ValueError('source face archive lacks the full-size front bank')
+    area = sum(w * h for w, h in bank)
+    masks = {}
+    for key, (offset, length) in metadata['masks'].items():
+        decoded = zlib.decompress(data[offset:offset + length])
+        if len(decoded) != area:
+            raise ValueError(f'invalid source mask {key}')
+        masks[key] = decoded[-WIDTH * HEIGHT:]
+    return masks
 
 
 def display_color(value, opacity):
@@ -89,10 +145,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, default=HOME / 'status_faces')
     parser.add_argument('--manifest', type=Path, default=APP / 'status_faces/manifest.json')
+    parser.add_argument('--hero', type=Path, default=HERO, help='turntable manifest with screen quads')
     args = parser.parse_args()
     out = args.out
     metadata = json.loads(args.manifest.read_text(encoding='utf-8'))
     colors = metadata['colors']
+    front = front_masks(args.manifest, metadata)
     if tuple(metadata['size']) != SIZE or colors['BG'] != 0:
         raise ValueError('the native additive status renderer requires 200×120 masks and a black background')
     max_temp = metadata['max_temp']
@@ -113,9 +171,17 @@ def main():
     index = {}
     with (out / 'faces.bin').open('wb') as file:
         for key, mask in masks.items():
-            data = zlib.compress(mask.tobytes(), 6)
+            text = key.startswith(('word/', 'percent/', 'temp/'))
+            # The widest fitted bank is adjacent to the original front face.
+            # Ease the coverage lift and static ring weight there.
+            transition = symbol(key.removeprefix('shape/'), ring_width=9) if key.startswith('shape/') else mask
+            fitted = [fit_mask(mask, size, text=text).tobytes() for size in GRIDS[:-2]]
+            fitted.append(fit_mask(transition, GRIDS[-2], text=text, transition=True).tobytes())
+            data = zlib.compress(b''.join(fitted) + front[key], 6)
             index[key] = file.tell(), len(data)
             file.write(data)
+    metadata['footprints'] = GRIDS
+    metadata['pose_footprints'] = pose_footprints(json.loads(args.hero.read_text(encoding='utf-8')))
     metadata['masks'] = index
     (out / 'manifest.json').write_text(json.dumps(metadata, separators=(',', ':')) + '\n', encoding='utf-8')
 
@@ -123,11 +189,13 @@ def main():
         number, progress, opacity = SAMPLES.get(state, (0, 100, 255))
         mask, label = (f'shape/{state}', f'word/{state}') if state in WORDS else (
             f'arc/{progress}', f'{"percent" if state == "printing" else "temp"}/{number}')
-        face = Image.new('RGB', SIZE, display_color(colors['BG'], 255))
+        footprint = GRIDS[-1]
+        face = Image.new('RGB', footprint, display_color(colors['BG'], 255))
         if state in ('printing', 'heating'):
-            face.paste(display_color(colors[metadata['track']], 255), mask=masks[metadata['progress_track']])
-        face.paste(display_color(colors[token], opacity), mask=masks[mask])
-        face.paste(display_color(colors['TX'], opacity), mask=masks[label])
+            track = Image.frombytes('L', SIZE, front[metadata['progress_track']])
+            face.paste(display_color(colors[metadata['track']], 255), mask=track)
+        face.paste(display_color(colors[token], opacity), mask=Image.frombytes('L', SIZE, front[mask]))
+        face.paste(display_color(colors['TX'], opacity), mask=Image.frombytes('L', SIZE, front[label]))
         face.save(out / f'{state}.png')
 
 

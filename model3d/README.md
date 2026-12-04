@@ -93,3 +93,15 @@ The modelling notes for each module are in `blender/kobra/*_notes.md`.
 ## Spec
 
 The geometry spec the model was built against is [blender/SPEC.md](blender/SPEC.md).
+
+### ACE panel finishing
+
+New ACE masters use frame-anchored ranked noise at RGB666 quantisation. To reproduce the 2D update
+from the previous shipped Bayer pack, materialize its LFS assets and run this with NumPy installed.
+
+```sh
+python3 model3d/blender/refinish_ace.py /path/to/previous/app/assets/ace /tmp/ace-refinished
+```
+
+The pass estimates the source levels from the original Bayer thresholds, re-quantises the base and empty-bay
+RGB, and fits five-pixel lettering on the tray. It keeps the alpha, tint masks and LED masks from that pack.

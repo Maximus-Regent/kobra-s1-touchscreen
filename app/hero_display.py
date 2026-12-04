@@ -8,9 +8,10 @@ import zlib
 from print_eta import heat_percent, print_percent
 
 
-TEXTURE = (200, 120)
-AREA = TEXTURE[0] * TEXTURE[1]
 HOME = Path(__file__).resolve().parent
+FRONT_SIZE = (200, 120)
+# The atlas and optional track are released with the existing Home face buffers.
+MAX_FACE_TEXELS = 33_100
 
 
 def _number(value):
@@ -64,23 +65,39 @@ class FaceTexture:
     def __init__(self, directory=HOME / 'status_faces', native=HOME / 'libhero_display.so'):
         self.root = Path(directory)
         lib = c.CDLL(str(native))
-        self.native_face = lib.hero_display_face_with_track
-        self.native_face.argtypes = [c.c_void_p] * 4 + [c.c_uint] * 4
+        self.native_face = lib.hero_display_compose
+        self.native_face.argtypes = [c.c_void_p] * 4 + [c.c_uint] * 5
         self.native_face.restype = None
-        self.native_gather = lib.hero_display_gather
-        self.native_gather.argtypes = [c.c_void_p] * 4 + [c.c_uint]
+        self.native_gather = lib.hero_display_project
+        self.native_gather.argtypes = [c.c_void_p] * 4 + [c.c_uint] * 3
         self.native_gather.restype = None
         data = json.loads((self.root / 'manifest.json').read_text(encoding='utf-8'))
-        if tuple(data['size']) != TEXTURE or data['colors']['BG'] != 0:
-            raise ValueError('invalid status face dimensions or background')
+        sizes = data['footprints']
+        poses = data['pose_footprints']
+        if (data['colors']['BG'] != 0 or not 1 <= len(sizes) <= 16
+                or any(len(size) != 2 or any(type(side) is not int for side in size)
+                       or (tuple(size) != FRONT_SIZE and not all(2 <= side <= 128 for side in size))
+                       for size in sizes)
+                or any(type(index) is not int or not 0 <= index < len(sizes) for index in poses)):
+            raise ValueError('invalid status face footprints or background')
+        self.area = sum(w * h for w, h in sizes)
+        if self.area > MAX_FACE_TEXELS:
+            raise ValueError('status footprints exceed the texture budget')
+        self.texture = bytearray(self.area * 3)
+        self.address = _pointer(self.texture)
+        footprints = []
+        offset = self.address
+        for w, h in sizes:
+            footprints.append((offset, w, h))
+            offset += w * h * 3
+        self.poses = tuple(footprints[index] for index in poses)
+        self.front = footprints[-1]
         self.masks, self.colors, self.tokens = data['masks'], data['colors'], data['tokens']
         self.track_name = data['progress_track']
         self.track_colour = self.colors[data['track']]
         self.track = None
         self.max_temp = data['max_temp']
         self.status = None
-        self.texture = bytearray(AREA * 3)
-        self.address = _pointer(self.texture)
         self.archive = (self.root / 'faces.bin').open('rb')
 
     def close(self):
@@ -88,13 +105,13 @@ class FaceTexture:
 
     def _mask(self, name):
         offset, size = self.masks[name]
-        if not 0 < size <= AREA + 4096 or offset < 0:
+        if not 0 < size <= self.area + 4096 or offset < 0:
             raise ValueError('invalid status mask index')
         self.archive.seek(offset)
         encoded = self.archive.read(size)
         inflater = zlib.decompressobj()
-        mask = bytearray(inflater.decompress(encoded, AREA + 1))
-        if len(encoded) != size or len(mask) != AREA or not inflater.eof or inflater.unused_data:
+        mask = bytearray(inflater.decompress(encoded, self.area + 1))
+        if len(encoded) != size or len(mask) != self.area or not inflater.eof or inflater.unused_data:
             raise ValueError('invalid status mask payload')
         return mask
 
@@ -115,10 +132,11 @@ class FaceTexture:
                 self.track = self._mask(self.track_name)
             track = _pointer(self.track)
         colour = accent if state == 'printing' and accent is not None else self.colors[self.tokens[state]]
-        self.native_face(self.address, track, _pointer(shape), _pointer(text), self.track_colour,
-                         colour, self.colors['TX'],
+        self.native_face(self.address, track, _pointer(shape), _pointer(text), self.area,
+                         self.track_colour, colour, self.colors['TX'],
                          102 if state == 'offline' else 255)
         self.status = status
 
-    def gather(self, output, gain, uv, pixels):
-        self.native_gather(_pointer(output), _pointer(gain), _pointer(uv), self.address, pixels)
+    def gather(self, output, gain, uv, pixels, pose):
+        address, width, height = self.poses[pose] if pose < len(self.poses) else self.front
+        self.native_gather(_pointer(output), _pointer(gain), _pointer(uv), address, pixels, width, height)
