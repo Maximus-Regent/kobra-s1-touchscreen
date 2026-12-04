@@ -610,7 +610,7 @@ def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=N
         lt.set_style_text_font(font(size, wt), 0)
         if track:
             lt.set_style_text_letter_space(track, 0)
-        title_color = TX3 if kind == 'dim' and sub and sub_color is None else fg
+        title_color = TX3 if kind == 'dim' else fg
         lt.set_style_text_color(lv.color_hex(title_color), 0)
     if sub:
         t2 = o.subtitle = lv.label(col)
@@ -1654,7 +1654,7 @@ class App:
             res = ps if ps in ('complete', 'cancelled', 'error') else (
                 'complete' if self.cur.get('progress', 0) >= .995 else 'cancelled')
             duration = num(pst.get('print_duration'), self.cur.get('duration', 0))
-            self.last_print = dict(self.cur, duration=duration, result=res, end=time.time())
+            self.last_print = dict(self.cur, file=self.print_file, duration=duration, result=res, end=time.time())
         if ps == 'error' and self.err_seen != self.print_seq:
             return 'error'
         if self.last_print and self.last_print['result'] in ('complete', 'cancelled') and self.done_seen != self.print_seq:
