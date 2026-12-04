@@ -99,6 +99,7 @@ def fake_kms(work, physical_boot):
 
 
 def run(base, case, work):
+    codec = os.environ.get('KOBRA_HERO_CODEC_LIB') or base.parent / 'native/hero_codec/build/libhero_codec.so'
     stage_app(work, base)
     for key in tuple(os.environ):
         if key.startswith('KOBRA_') and key != 'KOBRA_HOST_LVGL':
@@ -110,6 +111,11 @@ def run(base, case, work):
         os.environ['KOBRA_PRINTMODE'] = '0'
     main, moon, lv = host_lvgl(work)
     main.ICONS = str(work / 'assets/lucide-sub.ttf')
+    if case == 'shed-failure':
+        import hero_codec
+
+        if hero_codec.library() is None:
+            raise SystemExit(f'shed-failure needs a loadable host hero codec: {codec}')
 
     class FixtureMoon(moon.Moon):
         def __init__(self, **kwargs):
@@ -195,7 +201,10 @@ def run(base, case, work):
         app.pointer.reports = SimpleNamespace(queue=[])
         pump(.05)
 
-        hero = app.screens[home].hero3d
+        hero = app.active_home_hero()
+        assert hero is not None and hero.ok and hero.shown is not None, (
+            f'shed-failure needs an animated hero on Home (active view: {app.view!r})\n'
+            f'{(work / "app.log").read_text()}')
         shown = hero.shown
 
         def warm_hero():
