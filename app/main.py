@@ -555,7 +555,7 @@ def hold(o, cb, w, h, secs=HOLD_SECONDS, color=BAD, pad_left=0, hint=None):
 KIND = {'pri': (PRI, ONPRI, ONPRI2, PRI_P),     # the one primary action
         'n': (S, TX, TX2, S2),                  # secondary
         's2': (S2, TX, TX2, S3),                # secondary inside a dialog
-        'dng': (S, BAD, TX2, S2),               # destructive (hold)
+        'dng': (S, BAD, TX2, ui_type.BAD_P),    # destructive (hold)
         'busy': (S, TX, TX2, None),             # command or read in progress
         'tr': (None, TX2, TX3, S2),
         'dim': (DIM, TXOFF, TX_DISABLED_SUB, None)}  # disabled: keep the reason readable
@@ -634,6 +634,8 @@ def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=N
             MOTION.start(o.subtitle, lambda _: False, (3, None), done=restore_subtitle)
 
     if on_hold:
+        if kind == 'dng':
+            press_feedback(o, pressed)  # Register the fill before hold's fallback.
         if hold_color is None:
             hold_color = BAD if kind == 'dng' else TX
         hold(o, on_hold, w, h, color=hold_color, pad_left=12, hint=hold_hint)

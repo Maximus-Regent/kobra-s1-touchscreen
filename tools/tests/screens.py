@@ -234,9 +234,9 @@ class Renderer:
             self.app.handle_wake()
             self.lv.timer_handler()
 
-    def shot(self, name, view, *, labels=(), overlay=False, check_glyphs=False):
+    def shot(self, name, view, *, labels=(), overlay=False, check_glyphs=False, frames=18):
         app, lv = self.app, self.lv
-        self.pump()
+        self.pump(frames)
         actual_view = app.view[1]
         if actual_view != view or lv.screen_active()._pointer != app.scr._pointer or app.failed_view:
             raise RuntimeError(f'{name}: wanted {view}, got {app.view!r} (failed view {app.failed_view!r})')
@@ -382,6 +382,7 @@ class Renderer:
                        and any(layout.is_text(child) and child.get_text() in titles
                                for child, _, _ in layout.visible(obj, rect)))
         lv._lvgl.lv_obj_send_event(control._pointer, lv.EVENT_CODE.PRESSED.value, lv.ffi.NULL)
+        self.shot(f'{name}-first-press', view, frames=0)
         self.pump(12)
         self.shot(f'{name}-mid-hold', view)
         lv._lvgl.lv_obj_send_event(control._pointer, lv.EVENT_CODE.RELEASED.value, lv.ffi.NULL)

@@ -34,6 +34,7 @@ TX_DISABLED_SUB = 0x7e848d
 PRI, PRI_P, ONPRI, ONPRI2, DIM = 0xf2f3f5, 0xc8cbd0, 0x000000, 0x4a4f57, 0x15171b
 # colour: status (reserved hues) + the light pill's sun + neutral accent
 OK, WARN, BAD, BAD_S, LIGHT, SILVER = 0x4fd88a, 0xffc35a, 0xff4d64, 0x2b1419, 0xffd66b, 0xc9ced6
+BAD_P = 0x401822  # Destructive pressed fill. Keep BAD text above 4.5:1.
 HEAT = 0xff9038
 DARK_RIM = 0x9aa0a8
 DARK_BODY = 0x1a1b1e
