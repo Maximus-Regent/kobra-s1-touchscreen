@@ -1,5 +1,40 @@
 """Stabilize the finish estimate while the latest telemetry keeps arriving."""
 import math
+import time
+
+
+def print_percent(progress):
+    return min(round(progress * 100), 99 if progress < 1 else 100)
+
+
+def heat_percent(progress):
+    return int(progress * 100)
+
+
+def _calendar_day(local):
+    # Count Gregorian days before this year, plus the local day of the year.
+    year = local.tm_year - 1
+    return year * 365 + year // 4 - year // 100 + year // 400 + local.tm_yday
+
+
+def finish_caption(minute, wall, *, hour24=False):
+    """Describe the smoothed finish minute relative to the current local date."""
+    now, finish = time.localtime(wall), time.localtime(minute * 60)
+    days = _calendar_day(finish) - _calendar_day(now)
+    if days == 1:
+        day = ' tomorrow'
+    elif 1 < days <= 6:
+        day = ' ' + time.strftime('%a', finish)
+    elif days > 6:
+        day = f" {time.strftime('%b', finish)} {finish.tm_mday}"
+    else:
+        day = ''
+    if hour24:
+        clock = time.strftime('%H:%M', finish)
+    else:
+        hour = finish.tm_hour
+        clock = f"{hour % 12 or 12}:{finish.tm_min:02d} {'AM' if hour < 12 else 'PM'}"
+    return f'Time left · Ends{day} around {clock}'
 
 
 class PrintETA:

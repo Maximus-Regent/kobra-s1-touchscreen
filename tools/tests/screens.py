@@ -494,6 +494,33 @@ class Renderer:
         self.shot('print-done-missing', 'done', labels=('Original file', 'unavailable'))
         self.files(paths)
         self.shot('print-done-restored', 'done', labels=('Print again',))
+        self.print_live_cases()
+
+    def print_live_cases(self):
+        self.state(printer_state())
+        warming = printer_state('printing', heating=True)
+        self.state(warming)
+        self.shot('print-nozzle-heat-up', 'print', labels=('Nozzle heat-up', '65%'))
+        self.state(dict(warming, extruder={'temperature': 220, 'target': 220},
+                        heater_bed={'temperature': 24, 'target': 60}))
+        self.shot('print-bed-heat-up', 'print', labels=('Bed heat-up', '40%'))
+        self.state(dict(warming, extruder={'temperature': 220, 'target': 220}))
+        self.shot('print-zero-starting', 'print', labels=('Layer 0 / 123', '0%'))
+
+        self.app.moon._meta[JOB]['time'] = 90_000
+        for name, progress, layer, duration, labels in (
+            ('overnight', .12, 15, 10_800, ('Ends tomorrow around', 'Layer 15 / 123')),
+            ('near-end', .996, 122, 10_805, ('99%', 'Layer 122 / 123')),
+            ('finishing', 1.0, 123, 10_811, ('Finishing', 'Waiting for completion', '100%')),
+        ):
+            state = printer_state('printing')
+            state['print_stats'].update(print_duration=duration, info={'current_layer': layer, 'total_layer': 123})
+            state['virtual_sdcard'] = state['display_status'] = {'progress': progress}
+            self.state(state)
+            self.shot('print-' + name, 'print', labels=labels)
+            self.pump(180)
+        self.state(printer_state('complete'))
+        self.shot('print-after-finishing', 'done')
 
 
 def check_assets(app):

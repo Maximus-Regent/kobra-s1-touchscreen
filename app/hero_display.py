@@ -5,6 +5,8 @@ import math
 from pathlib import Path
 import zlib
 
+from print_eta import heat_percent, print_percent
+
 
 TEXTURE = (200, 120)
 AREA = TEXTURE[0] * TEXTURE[1]
@@ -38,9 +40,9 @@ def printer_face_status(snapshot, *, accent=None, target=None, runout=False):
     heating = target > 0 and extruder.get('temperature') is not None and temperature < target - 3
     if heating and (state != 'printing' or fraction <= 0):
         ratio = max(0, min(1, temperature / target))
-        return 'heating', max(0, round(temperature)), round(100 * ratio), None
+        return 'heating', max(0, round(temperature)), heat_percent(ratio), None
     if state == 'printing':
-        percent = round(100 * max(0, min(1, fraction)))
+        percent = print_percent(max(0, min(1, fraction)))
         return 'printing', percent, percent, accent
     return 'ready', 0, 0, None
 

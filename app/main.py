@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from ui_priority import Foreground, UiPriority, activity_mode
 from printmode import PrintMode
-from print_eta import PrintETA
+from print_eta import PrintETA, finish_caption, heat_percent, print_percent
 tuned_path = os.path.join(HERE, 'artifacts', 'tuned')
 tuned_package = os.path.join(tuned_path, 'lvgl')
 use_tuned = (os.environ.get('KOBRA_LVGL_STOCK') != '1' and
@@ -751,13 +751,16 @@ def bar(p, x, y, w, h, color, track=S2, marker=True, visible=None):
     holder = box(p, x, y, w, h, bg=track, r=h // 2)
     holder.add_flag(lv.OBJ_FLAG.IGNORE_LAYOUT)
     fill = LinearFill(lv, box, holder, 0, 0, h, color)
-    mark = box(p, x, y - 6, 4, h + 12, bg=TX, r=2) if marker else None
+    mark = box(p, x, y, 4, h, bg=TX, r=2) if marker else None
     displayed = None
 
     def draw(width):
         fill.set_width(width)
         if mark is not None:
-            mark.set_x(x + max(0, min(w - 4, width - 2)))
+            hidden = width in (0, w)
+            if not hidden:
+                mark.set_x(x + max(0, min(w - 4, width - 2)))
+            files_hidden(mark, hidden)
 
     motion = EasedValue(MOTION, holder, draw, visible) if visible is not None else None
 
@@ -3484,7 +3487,7 @@ class App:
                 if phase or (heat and face[0] != 'printing'):
                     if heat and heat[2] > 0:
                         _, current, target = heat
-                        return 'heating', max(0, current), round(100 * max(0, min(1, current / target))), None
+                        return 'heating', max(0, current), heat_percent(max(0, min(1, current / target))), None
                     # The heating face also covers the preparation phase before the first target.
                     return 'heating', max(0, round(self.heater('extruder')[0])), 0, None
             return face
@@ -3578,7 +3581,7 @@ class App:
                 else:
                     progress = self.progress()
                     caption = ('Preparing print…' if heating else
-                               '%d%%\n%s left' % (round(progress * 100), dur(self.time_left())))
+                               '%d%%\n%s left' % (print_percent(progress), dur(self.time_left())))
                 self.setx('h_p', progress_label, caption)
                 showing_heat = heat is not None
                 progress_bar(progress, self.snapshot_widget_changing,
@@ -4921,11 +4924,12 @@ class App:
     def time_left(self):
         return self.print_eta_readout()[0]
 
-    def print_eta_readout(self):
+    def print_eta_readout(self, p=None, wall=None):
         st = self.st()
         ps = st.get('print_stats') or {}
         el = num(ps.get('print_duration'))
-        p = self.progress()
+        if p is None:
+            p = self.progress()
         est = num((self.meta(self.cur_file()) or {}).get('time'))
         if est and p > 0:
             ratio = min(2.0, max(.5, el / (est * p))) if p > .05 and el > 60 else 1.0
@@ -4935,7 +4939,7 @@ class App:
         else:
             left = est - el if est else 0
         return self.print_eta.update(self.print_seq, (el, p, est), left, ps.get('state') == 'paused',
-                                     time.monotonic(), time.time())
+                                     time.monotonic(), time.time() if wall is None else wall)
 
     def cur_file(self):
         fn = (self.st().get('print_stats') or {}).get('filename') or ''
@@ -5051,7 +5055,7 @@ class App:
         tune.subtitle.set_long_mode(lv.LABEL_LONG_MODE.DOTS)
         stop = Region(self.scr, 616, ACT_Y, 168, ACT_H)
         paused, color = False, SILVER
-        eta_minute = None
+        eta_minute = eta_wall_minute = None
         eta = ''
         bar_phase = None
 
@@ -5112,14 +5116,16 @@ class App:
             return changed
 
         def live():
-            nonlocal eta_minute, eta, bar_phase
+            nonlocal eta_minute, eta_wall_minute, eta, bar_phase
             st = self.st()
             ps = st.get('print_stats') or {}
             p = self.progress()
             info = ps.get('info') or {}
             cl, tl_ = int(num(info.get('current_layer'))), int(num(info.get('total_layer')))
-            starting, heating = self.print_phase()
-            overline = 'HEATING' if starting and heating else 'STARTING' if starting else 'PAUSED' if paused else 'PRINTING'
+            starting, heating = self.print_phase(p)
+            warm = bool(starting and heating)
+            finishing = ps.get('state') == 'printing' and p == 1
+            overline = 'HEATING' if warm else 'STARTING' if starting else 'PAUSED' if paused else 'PRINTING'
             if self.cache.get('print_overline') != overline:
                 self.setx('print_overline', title.obj.get_child(0), overline)
             if starting:
@@ -5130,8 +5136,12 @@ class App:
                 else:
                     readout('Starting')
                     sub = 'Leveling and loading filament'
+            elif finishing:
+                readout('Finishing')
+                sub = 'Waiting for completion'
             else:
-                left, minute = self.print_eta_readout()
+                wall = time.time()
+                left, minute = self.print_eta_readout(p, wall)
                 readout(dur(left))
                 if paused:
                     reason = self.pause_reason().replace("'", '\u2019')
@@ -5153,16 +5163,19 @@ class App:
                                           lambda value: measure(value, 'body'), 3)
                         self.setx('pause_sub', pause_sub, '\n'.join(lines))
                 else:
-                    if minute != eta_minute:
-                        eta_minute, eta = minute, 'Time left · Ends around ' + clock(minute * 60)
+                    wall_minute = int(wall // 60)
+                    if minute != eta_minute or wall_minute != eta_wall_minute:
+                        eta_minute, eta_wall_minute = minute, wall_minute
+                        eta = finish_caption(minute, wall)
                     sub = eta
             if not paused:
-                warm = bool(starting and heating)
                 if self.cache.get('print_heating') != warm:
                     self.cache['print_heating'] = warm
                     run_sub.set_style_text_color(lv_color(HEAT if warm else TX2), 0)
                 self.setx('run_sub', run_sub, sub)
-            if tl_:
+            if warm:
+                self.setx('layers', lay, 'Bed heat-up' if name == 'bed' else 'Nozzle heat-up')
+            elif tl_:
                 pair = self.cache.get('layers')
                 if not isinstance(pair, tuple) or pair[0] != cl or pair[1] != tl_:
                     self.set_formatted('layers', lay, (cl, tl_), 'Layer %d / %d')
@@ -5173,31 +5186,28 @@ class App:
                 self.setx('part_fan', fan, '')
             else:
                 self.set_formatted('part_fan', fan, round(100 * num(fan_speed)), 'Fan %d%%')
-            if starting and heating:
-                p = max(0, min(1, heating[1] / heating[2])) if heating[2] > 0 else 0
-                self.set_formatted('target_pct', pct, int(p * 100), '%d%% of target')
-                self.cache.pop('pct', None)
-            else:
-                self.set_formatted('pct', pct, round(p * 100), '%d%%')
-                self.cache.pop('target_pct', None)
+            if warm:
+                p = max(0, min(1, actual / target)) if target > 0 else 0
+            self.set_formatted('pct', pct, heat_percent(p) if warm else print_percent(p), '%d%%')
             sf = num((st.get('gcode_move') or {}).get('speed_factor'), 1.0) or 1.0
             percent = round(sf * 100)
             setting = any(self.moon.command(('speed', v)) for v in SPEED_PRESETS)
             self.setx('tune_speed', tune.subtitle, print_tune.speed_caption(percent, setting))
-            phase = self.print_seq, starting, heating is not None, paused
+            phase = self.print_seq, starting, name if warm else None, paused, finishing
             # Keep the temperature readout and its bar in the same LEAN refresh during warm-up.
-            lean_heating = starting and heating is not None and self.printmode.lean
+            lean_heating = warm and self.printmode.lean
             move_bar(p, snap=phase != bar_phase or paused or lean_heating)
             bar_phase = phase
 
         self.current.parts.append(refresh)
         self.upd.append(live)
 
-    def print_phase(self):
+    def print_phase(self, p=None):
         stats = self.st().get('print_stats') or {}
         info = stats.get('info') or {}
         heat = self.heating_step()
-        return (self.pstate() == 'printing' and not num(info.get('current_layer')) and self.progress() < .01 and
+        return (stats.get('state') == 'printing' and not num(info.get('current_layer'))
+                and (self.progress() if p is None else p) < .01 and
                 (bool(num(info.get('total_layer'))) or heat is not None or num(stats.get('print_duration')) < 240)), heat
 
     def print_title(self, parent, fn, paused, color):
