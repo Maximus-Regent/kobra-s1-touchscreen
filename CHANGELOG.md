@@ -76,6 +76,7 @@ Every PR updates the `Unreleased` section.
 
 - Block jog taps during an active jog and show a wait message. Confirm the chamber
   light after a lost reply and keep its latest acknowledged state visible during a slow readback.
+- Diagnose missing host hero codec and animated Home setup failures in the growth-deadline check.
 - Preserve the Home hero frame when reopening Home during a print, without scheduling hero decodes.
 - Keep the current print speed visible in Tune, including speeds between presets, and give the Print
   action a short caption that stays in place while a setting is pending.
