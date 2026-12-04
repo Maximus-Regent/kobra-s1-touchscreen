@@ -23,6 +23,7 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Fail pull request checks on new or worse screen layout findings and verify CI dependency downloads by SHA-256.
 - Reuse a spare Home hero pixel buffer and stop the render timer when a held pose is settled.
 - Reverse #42’s glyph reset on entering Print. Keep warmed glyphs across Print and LEAN to improve
   first paint, and clear them under memory pressure. Host testing measured about 170 KiB more live

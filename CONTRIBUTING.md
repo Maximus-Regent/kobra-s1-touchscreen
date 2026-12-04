@@ -53,9 +53,10 @@ and saves a new cache after repository verification. The release workflow uses t
 the pinned LVGL binding cache.
 
 The workflow builds and caches the pinned headless LVGL binding and host hero codec, then runs
-`bash tools/tests/run-host-suite.sh --smoke`. The screenshot smoke check reports layout findings and fails on
-rendering errors, tracebacks or unexpected network access. The FFmpeg thumbnail benchmark runs in the full
-local suite. See the [host test guide](tools/README.md#host-tests) for local setup and screenshot comparisons.
+the host smoke suite. Pull requests compare screenshots with the PR base commit and fail on new or worse
+layout findings. Pushes to `main` render the current screens to catch rendering errors, tracebacks and
+unexpected network access. The FFmpeg thumbnail benchmark runs in the full local suite. See the
+[host test guide](tools/README.md#host-tests) for local setup and screenshot comparisons.
 
 Run the longer host resource-growth check from GitHub Actions by manually running Verify with `soak` enabled.
 With the host dependencies in place, run the same check locally with

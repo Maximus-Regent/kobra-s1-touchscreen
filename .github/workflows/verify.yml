@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     name: Repository and host checks
@@ -25,6 +29,7 @@ jobs:
     env:
       LFS_PATHS: app/**,docs/media/**
       LFS_CACHE_PREFIX: kobra-lfs-v1-
+      SCREEN_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
       # Use storage outside the checkout so it can be restored before checkout fetches LFS.
       - name: Restore Git LFS objects
@@ -42,11 +47,16 @@ jobs:
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           lfs: true
           persist-credentials: false
 
       - name: Verify repository
         run: bash scripts/verify.sh
+
+      - name: Fetch PR baseline assets
+        if: github.event_name == 'pull_request'
+        run: git lfs fetch --include='app/**' --exclude='' origin "$SCREEN_BASE_SHA"
 
       - name: Identify the LFS object set
         id: lfs-key
@@ -64,8 +74,8 @@ jobs:
       - name: Install Python test dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/kobra-venv"
-          "$RUNNER_TEMP/kobra-venv/bin/python" -m pip install --only-binary=:all: \
-            cffi==2.0.0 Pillow==12.2.0
+          "$RUNNER_TEMP/kobra-venv/bin/python" -m pip install --only-binary=:all: --require-hashes \
+            -r tools/tests/requirements-ci.txt
           printf '%s\n' "$RUNNER_TEMP/kobra-venv/bin" >> "$GITHUB_PATH"
 
       - name: Run unit tests without LVGL
@@ -99,11 +109,16 @@ jobs:
         if: steps.host-codec.outputs.cache-hit != 'true'
         run: bash native/hero_codec/build.sh --host-only
 
-      - name: Run host regressions and screenshot smoke test
+      - name: Run host regressions and audit screenshots
         env:
           KOBRA_HOST_LVGL: ${{ runner.temp }}/kobra-host-lvgl
           KOBRA_HERO_CODEC_LIB: ${{ github.workspace }}/native/hero_codec/build/libhero_codec.so
-        run: bash tools/tests/run-host-suite.sh --smoke
+        run: |
+          screen_args=()
+          if [[ -n $SCREEN_BASE_SHA ]]; then
+            screen_args=(--baseline "$SCREEN_BASE_SHA")
+          fi
+          bash tools/tests/run-host-suite.sh --smoke "${screen_args[@]}"
 
       - name: Run optional host soak
         if: github.event_name == 'workflow_dispatch' && inputs.soak
