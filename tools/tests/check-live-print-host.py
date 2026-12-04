@@ -13,15 +13,21 @@ def run(base, work):
     helpers = runpy.run_path(str(Path(__file__).with_name('check-growth-deadline.py')))
     helpers['stage_app'](work, base)
     os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_HERO_TINT_WORKER='0', KOBRA_HERO_INTRO='0',
-                      KOBRA_INSTANT_NAV='0', KOBRA_PRINTMODE='1', KOBRA_TAB='home',
+                      KOBRA_INSTANT_NAV='0', KOBRA_PRINTMODE='1', KOBRA_ADAPTIVE_RAM='1', KOBRA_TAB='home',
                       KOBRA_CACHE=str(work / 'cache'), KOBRA_MOONRAKER='http://127.0.0.1:1')
     main, moon, lv = helpers['host_lvgl'](work)
+    import memory_budget as policy
     from ui_motion import LinearFill
     from printmode import LIVE_PERIOD
     from ui_priority import Foreground
     Foreground.set_nice = lambda *_: None
     main.clock = lambda *_: '12:00 PM'
     main.App.create_display_pipeline = lambda _: None
+    headroom = 96 * 1024
+    policy.available_kib = lambda: headroom
+    policy.rss_kib = lambda: 32 * 1024
+    policy.psi_avg10 = lambda: 0
+    policy.MemoryBudget.start = lambda *_: None  # Sample synchronously at each pressure change.
 
     class FixtureMoon(moon.Moon):
         def __init__(self, **kwargs):
@@ -73,6 +79,21 @@ def run(base, work):
 
     pump(last + .8)
     assert app.view == main.VIEWS['print'] and app.printmode.lean
+    assert app.memory_budget.level == 0 and not app.glyph_warmup.shed_for_pressure
+    budget = app.memory_budget
+    headroom = policy.HARD_KIB - 1
+    budget.sample(time.monotonic())
+    app.handle_wake(main.MEMORY_CHANGED)
+    assert app.view == main.VIEWS['print'] and app.printmode.lean
+    assert budget.level == policy.HARD_SHED and app.memory_pressure
+    assert app.glyph_warmup.shed_for_pressure and app.glyph_warmup.jobs is None
+    headroom = 96 * 1024
+    budget.sample(budget.sample_at)
+    app.handle_wake(main.MEMORY_CHANGED)
+    assert budget.level == 0 and not app.memory_pressure
+    assert not app.glyph_warmup.shed_for_pressure and app.glyph_warmup.jobs is not None
+    assert app.glyph_warmup_at(time.monotonic()) == float('inf')
+    print('PASS Print glyphs: hard pressure sheds the cache, recovery defers warm-up during Print')
     assert app.cache['layers'] == 'Nozzle heat-up' and app.cache['pct'] == 53
     app.scr.update_layout()
     marker = next(obj for i in range(app.scr.get_child_count())

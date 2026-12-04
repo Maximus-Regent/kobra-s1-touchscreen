@@ -23,6 +23,9 @@ Every PR updates the `Unreleased` section.
 ### Changed
 
 - Reuse a spare Home hero pixel buffer and stop the render timer when a held pose is settled.
+- Reverse #42’s glyph reset on entering Print. Keep warmed glyphs across Print and LEAN to improve
+  first paint, and clear them under memory pressure. Host testing measured about 170 KiB more live
+  LVGL allocations at Print, with settled Print RSS within run-to-run noise.
 - Decode the latest Home hero pose on the render tick during a drag and rotate and copy partial KMS
   damage in native code to reduce touch-to-screen delay.
 - Bake boot status icons from the touchscreen's shipped icon pack and a fixed loader mask. Rebuild the SSID
@@ -30,8 +33,8 @@ Every PR updates the `Unreleased` section.
 - Keep Settings version cards visible while checking firmware and Rinkhals versions, and reserve the firmware
   error's diagnostics column when the technical log is unavailable.
 - Defer thumbnail conversion imports until a PNG is needed. Show cached Files tiles while misses decode and
-  keep a visible decode running when another tile's metadata arrives. Release warmed glyphs on the Print screen
-  and reuse or decode only the Home frame pixels needed for boot handoff.
+  keep a visible decode running when another tile's metadata arrives. Reuse or decode only the
+  Home frame pixels needed for boot handoff.
 - Keep hold instructions steady, make command banners easier to dismiss, and identify the filament-runout
   override as “Resume anyway”.
 - Re-render the Home printer hero at 4× supersampling with sharper glass and frame edges, visible build-plate

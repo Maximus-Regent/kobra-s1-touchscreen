@@ -2518,8 +2518,7 @@ class App:
         budget = self.memory_budget
         was_pressure = self.memory_pressure
         self.memory_pressure = bool(budget.level)
-        lean_print = self.view[0] == 'print' and self.printmode.lean_requested()
-        if not self.memory_pressure and not lean_print and self.glyph_warmup.recover():
+        if not self.memory_pressure and self.glyph_warmup.recover():
             self.request_update()
         if self.memory_pressure or (budget.previous is not None and budget.previous[1] < TINT_CANCEL_KIB):
             home = self.screens.get(BROWSE_VIEWS['home'])
@@ -2628,9 +2627,10 @@ class App:
         cache_lean = self.printmode.lean_requested()
         if not cache_lean:
             self.lean_cache_shed = False
-        if not level and not cache_lean:
+        if not level:
             self.glyph_warmup.recover()
-            return
+            if not cache_lean:
+                return
         if finger or self.modal_open():
             return False
         pipeline = self.display_pipeline
