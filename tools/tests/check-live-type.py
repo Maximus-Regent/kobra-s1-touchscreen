@@ -145,6 +145,9 @@ def check_home(main, moon, lv):
             app.refresh_labels()
             positions.add(check_label(f'{percent}%\n{duration} left', 'caption', inset=16))
     assert len(positions) == 1, positions
+    app.moon.state['virtual_sdcard'] = {'progress': .996}
+    app.refresh_labels()
+    assert check_label('99%\n99h 59m left', 'caption', inset=16) in positions
 
     ready = HOST['READY']
     state = app.moon.state
@@ -160,12 +163,21 @@ def check_home(main, moon, lv):
 
     # The wall-clock phrase belongs to Print's full-width readout.
     app.moon.state = state
+    state['virtual_sdcard'] = {'progress': .38}
     app.back_to_print()
-    for hour, period in ((11, 'AM'), (23, 'PM')):
-        minute = int(time.mktime((2026, 12, 3, hour, 59, 0, 0, 0, -1))) // 60
-        app.print_eta_readout = lambda: (99 * 3600 + 59 * 60, minute)
+    midnight = time.mktime((2026, 12, 3, 0, 0, 0, 0, 0, -1))
+    wall = midnight - 1
+    main.time = SimpleNamespace(**{**vars(time), 'time': lambda: wall})
+    minute = int(midnight) // 60 + 11 * 60 + 59
+    app.print_eta_readout = lambda *_: (99 * 3600 + 59 * 60, minute)
+    try:
         app.refresh_labels()
-        check_label(f'Time left · Ends around 11:59 {period}', 'body')
+        check_label('Time left · Ends tomorrow around 11:59 AM', 'body')
+        wall = midnight
+        app.refresh_labels()
+        check_label('Time left · Ends around 11:59 AM', 'body')
+    finally:
+        main.time = time
 
     app.browse = True
     for idle, busy in (

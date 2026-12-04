@@ -73,6 +73,12 @@ def run(base, work):
 
     pump(last + .8)
     assert app.view == main.VIEWS['print'] and app.printmode.lean
+    assert app.cache['layers'] == 'Nozzle heat-up' and app.cache['pct'] == 53
+    app.scr.update_layout()
+    marker = next(obj for i in range(app.scr.get_child_count())
+                  if (obj := app.scr.get_child(i)).get_width() == 4 and obj.get_y() == 340)
+    assert marker.get_height() == 16 and not marker.has_flag(lv.OBJ_FLAG.CLICKABLE)
+    assert not marker.has_flag(lv.OBJ_FLAG.HIDDEN)
     painted = []
 
     def readout_painted(_):
@@ -104,6 +110,8 @@ def run(base, work):
     pump(time.monotonic() + .8)
     assert app.print_phase() == (True, None), 'The fixture must still be leveling after heating ends'
     assert widths == [0], widths  # Snap from the heater ratio to zero print progress.
+    assert marker.has_flag(lv.OBJ_FLAG.HIDDEN)
+    assert app.cache['layers'] == (0, 80) and app.cache['pct'] == 0
     print('PASS Print warm-up bar: one write when heating ends during leveling')
 
     # Keep the minute boundary out of this check. No other wake should service the new sample.
@@ -120,6 +128,7 @@ def run(base, work):
     pump(deadline + .15)
     assert app.cur['duration'] == 11, 'The fallback should consume the latest raw duration'
     print('PASS Print fallback: a suppressed reading reaches the UI within the five-second interval')
+
     assert wells[-1].get_child(0).has_flag(lv.OBJ_FLAG.HIDDEN), 'Loading should show an empty well'
     name = app.cur_file()
     app.moon._meta[name] = {'_revision': (name, 0, 0), 'time': 1750}
@@ -128,6 +137,23 @@ def run(base, work):
     pump(time.monotonic() + .7)
     assert not wells[-1].get_child(0).has_flag(lv.OBJ_FLAG.HIDDEN), 'Late metadata should show the no-preview icon'
     print('PASS Print thumbnail: late metadata without a preview reveals the placeholder')
+
+    def publish(progress, layer, status='printing'):
+        state = app.moon.state
+        stats = dict(state['print_stats'], state=status, info={'current_layer': layer, 'total_layer': 80})
+        app.moon._publish_state(dict(state, print_stats=stats, virtual_sdcard={'progress': progress}))
+        pump(time.monotonic() + .65)
+
+    publish(.9999, 79)
+    assert app.cache['pct'] == 99 and not marker.has_flag(lv.OBJ_FLAG.HIDDEN)
+    assert app.cache['run_sub'].startswith('Time left')
+    publish(1.0, 80)
+    assert app.view == main.VIEWS['print'] and app.cache['pct'] == 100
+    assert app.cache['run_sub'] == 'Waiting for completion'
+    assert widths[-1] == 768 and marker.has_flag(lv.OBJ_FLAG.HIDDEN)
+    publish(1.0, 80, 'complete')
+    assert app.view == main.VIEWS['done']
+    print('PASS Print completion: 99% stays active, 100% fills the bar and waits for the terminal state')
     assert 'Traceback' not in (work / 'app.log').read_text()
 
 
