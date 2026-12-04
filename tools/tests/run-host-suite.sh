@@ -95,6 +95,7 @@ check command-feedback
 run command-feedback-rapid "$PYTHON" -B tools/tests/check-command-feedback.py --rapid
 run command-feedback-reconnect "$PYTHON" -B tools/tests/check-command-feedback.py --reconnect
 check runout-resume
+check moon-fuzz
 check live-type
 check live-print-host
 check surface-motion

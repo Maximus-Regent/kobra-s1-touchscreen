@@ -5151,6 +5151,8 @@ class App:
             if moving:
                 lock = 'filament moving'
             runout_hold = self.moon.runout_token if needs_spool and not moving else None
+            if state.get('stale'):  # Unknown printer status: no Resume, including the runout hold.
+                lock, runout_hold = 'waiting for status', None
             args = pk, paused, lock, runout_slot, runout_hold, replacement
             changed = primary.update(args, self.print_primary, pk, paused, lock, runout_hold, motion=swap) or changed
             args = g, fc, needs_spool, runout_slot, replacement, runout and moving

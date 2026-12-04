@@ -5,6 +5,7 @@ published state, queues work and checks whether cached thumbnail paths still exi
 Nothing here touches LVGL.
 """
 import hashlib
+from http.client import HTTPException
 import json
 import logging
 import math
@@ -18,6 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import moon_payload as payload
 from thumbs import PLATE_PREVIEW_STAGING, PlatePreviewDeferred, extract_plate_preview
 from moonwire import PING, PONG, TEXT, WebSocket
 from print_tune import PRESET_FACTORS
@@ -92,11 +94,17 @@ def _merge_status(previous, patch, objects):
     """Object fields are replacement values, including array and object fields."""
     state = previous
     for obj, fields in patch.items():
-        if obj not in objects or not isinstance(fields, dict):
+        if obj not in objects:
             continue
         before = state.get(obj, {})
-        delta = {field: fields[field] for field in objects[obj]
-                 if field in fields and (field not in before or before[field] != fields[field])}
+        if not isinstance(fields, dict):
+            fields = dict.fromkeys(objects[obj])
+        delta = {}
+        for field in objects[obj]:
+            if field in fields:
+                value = payload.status_field(obj, field, fields[field])
+                if field not in before or before[field] != value:
+                    delta[field] = value
         if delta:
             if state is previous:
                 state = dict(previous)
@@ -192,6 +200,10 @@ class MoonError(Exception):
     pass
 
 
+class MoonReplyError(OSError):
+    """The request was sent, but there is no usable acknowledgement."""
+
+
 class Command:
     """A queued or running user action, and its result when the worker finishes."""
 
@@ -215,13 +227,17 @@ def paused_runout(status, *, slot_hint=None):
     if not re.search(r'\b(?:run[ -]?out|ran out|out of filament|filament depleted)\b', reason, re.I):
         return False, None
     named = re.search(r'\bslot\s+(\d+)\b', reason, re.I)
-    slot = int(named[1]) - 1 if named else slot_hint if slot_hint is not None else mmu.get('gate')
-    return True, slot if isinstance(slot, int) and 0 <= slot < 4 else None
+    if named:
+        slot = int(named[1]) - 1 if len(named[1]) <= 4 else None
+    else:
+        slot = slot_hint if slot_hint is not None else mmu.get('gate')
+    return True, payload.integer(slot, 0, 3)
 
 
 def gate_has_spool(mmu, gate):
-    slots = mmu.get('gate_status') or ()
-    return type(gate) is int and 0 <= gate < len(slots) and slots[gate] not in (0, None, -1)
+    slots = payload.array(mmu.get('gate_status'))
+    return (type(gate) is int and 0 <= gate < len(slots)
+            and payload.integer(slots[gate], 1, 2) is not None)
 
 
 def loaded_gate(mmu):
@@ -244,6 +260,26 @@ def filament_allowed(status, gate, *, slot_hint=None):
     return gate == slot and gate_has_spool(mmu, gate)
 
 
+def _error_message(body):
+    message = payload.mapping(payload.mapping(body).get('error')).get('message')
+    return payload.text(message, 300)
+
+
+def _command_reply(path, method, body):
+    if isinstance(body, dict):
+        if body.get('error') is not None:
+            raise MoonError(_error_message(body) or 'The printer rejected the request')
+        result = body.get('result')
+        if result == 'ok':
+            return
+        if isinstance(result, dict):
+            if path == '/machine/device_power/device' and result.get('chamber_light') in ('on', 'off'):
+                return
+            if method == 'DELETE' and payload.path(payload.mapping(result.get('item')).get('path')):
+                return
+    raise MoonReplyError('Invalid printer acknowledgement')
+
+
 def _req(path, method='GET', params=None, timeout=6):
     url = BASE + path
     if params:
@@ -251,27 +287,37 @@ def _req(path, method='GET', params=None, timeout=6):
     r = urllib.request.Request(url, method=method, data=b'' if method == 'POST' else None)
     try:
         with urllib.request.urlopen(r, timeout=timeout) as resp:
-            return json.loads(resp.read().decode('utf-8'))
+            limit = 2 * 1024 * 1024 if path == '/server/files/metadata' else 64 * 1024 if method != 'GET' else None
+            raw = resp.read(limit + 1) if limit else resp.read()
+            try:
+                if limit and len(raw) > limit:
+                    raise ValueError('Moonraker response exceeds size limit')
+                body = json.loads(raw)
+            except (ValueError, RecursionError) as error:
+                if method != 'GET':
+                    raise MoonReplyError('Invalid printer acknowledgement') from error
+                raise
+            if method != 'GET':
+                _command_reply(path, method, body)
+            return body
     except urllib.error.HTTPError as e:
         try:
-            msg = json.loads(e.read().decode('utf-8'))['error']['message']
-        except Exception:
-            msg = 'HTTP %d' % e.code
-        raise MoonError(str(msg))
+            msg = _error_message(json.loads(e.read(65536)))
+        except (ValueError, RecursionError, OSError, HTTPException):
+            msg = None
+        raise MoonError(msg or 'HTTP %d' % e.code) from e
+    except HTTPException as error:
+        raise MoonReplyError('Incomplete printer response') from error
 
 
 def parse_hex(s):
-    try:
-        return int(str(s).lstrip('#')[:6], 16)
-    except Exception:
-        return None
+    value = s.removeprefix('#')[:6] if isinstance(s, str) else ''
+    return int(value, 16) if re.fullmatch(r'[0-9a-fA-F]{6}', value) else None
 
 
 def _num(x, d=0):
-    try:
-        return float(x)
-    except Exception:
-        return d
+    value = payload.number(x)
+    return d if value is None else value
 
 
 # ---------------------------------------------------------------- metadata (normalized)
@@ -282,36 +328,43 @@ def _num(x, d=0):
 def _meta_moonraker(path, wait):
     m = _req('/server/files/metadata', params={'filename': path}, timeout=8)['result']
     wait()
-    types = [t.strip() for t in (m.get('filament_type') or '').split(';')]
-    cols = m.get('filament_colors') or []
-    tools = list(m.get('referenced_tools') or [])
+    if not isinstance(m, dict):
+        raise MoonError('Invalid file metadata')
+    names = (payload.text(m.get('filament_type')) or '').split(';', payload.MAX_TOOLS)
+    types = [name.strip()[:32] for name in names[:payload.MAX_TOOLS]]
+    cols = payload.array(m.get('filament_colors'))
+    tools = dict.fromkeys(t for t in payload.array(m.get('referenced_tools'))[:payload.MAX_TOOLS]
+                          if payload.integer(t, 0, payload.MAX_TOOLS - 1) is not None)
+    swaps = payload.integer(m.get('filament_change_count'), 0, 1_000_000)
     if not tools:
         # No trailer: a multi-colour file that swaps uses every named filament; otherwise T0 only.
         named = [i for i, t in enumerate(types) if t]
-        tools = named if (m.get('filament_change_count') and len(named) > 1) else [0]
-    out = {'time': m.get('estimated_time'), 'weight': m.get('filament_weight_total'),
-           'layers': m.get('layer_count'), 'swaps': m.get('filament_change_count'),
-           'tools': [{'t': t, 'type': types[t] if t < len(types) else (types[0] if types else ''),
-                      'color': parse_hex(cols[t]) if t < len(cols) else None} for t in tools]}
+        tools = named if swaps and len(named) > 1 else [0]
+    out = {'time': payload.bounded(m.get('estimated_time'), 0, payload.MAX_DURATION),
+           'weight': payload.bounded(m.get('filament_weight_total'), 0, 100_000),
+           'layers': payload.integer(m.get('layer_count'), 0, 1_000_000), 'swaps': swaps,
+           'tools': [{'t': t, 'type': types[t] if t < len(types) else types[0],
+                      'color': parse_hex(payload.text(cols[t], 16)) if t < len(cols) else None} for t in tools]}
     base = os.path.join(GCODES, os.path.dirname(path))
     big = small = None
     variants = []
-    for th in m.get('thumbnails') or []:
-        w, h = th.get('width', 0), th.get('height', 0)
-        relative_path = th.get('relative_path')
-        if not relative_path or min(w, h) <= 0:
+    for raw in payload.array(m.get('thumbnails'))[:32]:
+        th = payload.mapping(raw)
+        w = payload.integer(th.get('width'), 1, 8192)
+        h = payload.integer(th.get('height'), 1, 8192)
+        relative_path = payload.path(th.get('relative_path'))
+        if not relative_path or w is None or h is None:
             continue
-        variants.append((os.path.join(base, relative_path), w, h))
-        if big is None or w * h > big['width'] * big['height']:
-            big = th
-        if 60 <= w <= 160 and (small is None or w > small['width']):
-            small = th
+        variant = os.path.join(base, relative_path), w, h
+        variants.append(variant)
+        if big is None or w * h > big[1] * big[2]:
+            big = variant
+        if 60 <= w <= 160 and (small is None or w > small[1]):
+            small = variant
     if big:
         out['thumbnail_variants'] = variants
-        out.update(thumb=os.path.join(base, big['relative_path']), thumb_w=big['width'], thumb_h=big['height'])
-    if small or big:
-        s = small or big
-        out.update(thumb_small=os.path.join(base, s['relative_path']), thumb_small_w=s['width'], thumb_small_h=s['height'])
+        out['thumb'], out['thumb_w'], out['thumb_h'] = big
+        out['thumb_small'], out['thumb_small_w'], out['thumb_small_h'] = small or big
     return out
 
 
@@ -328,7 +381,11 @@ def _meta_3mf(path, wait, validate_plate=None):
 def _read_3mf(path, z, stat, wait, validate_plate=None):
     names = set(z.namelist())
     wait()
-    si = z.read('Metadata/slice_info.config').decode('utf-8', 'replace')
+    with z.open('Metadata/slice_info.config') as stream:
+        si = stream.read(65537)
+    if len(si) > 65536:
+        raise MoonError('Slice metadata exceeds size limit')
+    si = si.decode('utf-8', 'replace')
 
     def key(k):
         mm = re.search(r'key="%s" value="([^"]*)"' % k, si)
@@ -337,11 +394,14 @@ def _read_3mf(path, z, stat, wait, validate_plate=None):
     for attrs in re.findall(r'<filament ([^>]*?)/?>', si):
         a = dict(re.findall(r'(\w+)="([^"]*)"', attrs))
         try:
-            tools.append({'t': int(a.get('id', '1')) - 1, 'type': a.get('type', ''), 'color': parse_hex(a.get('color'))})
+            tool = int(a.get('id', '1')) - 1
+            if 0 <= tool < payload.MAX_TOOLS and len(tools) < payload.MAX_TOOLS:
+                tools.append({'t': tool, 'type': payload.text(a.get('type', ''), 32), 'color': parse_hex(a.get('color'))})
         except ValueError:
             pass
     out = {'_revision': (path, stat.st_mtime_ns, stat.st_size),
-           'time': _num(key('prediction'), None), 'weight': _num(key('weight'), None), 'layers': None, 'swaps': None,
+           'time': payload.bounded(key('prediction'), 0, payload.MAX_DURATION),
+           'weight': payload.bounded(key('weight'), 0, 100_000), 'layers': None, 'swaps': None,
            'tools': tools or [{'t': 0, 'type': '', 'color': None}]}
     plates = sorted(n for n in names if re.match(r'Metadata/plate_\d+\.gcode$', n))
     gname = plates[0] if plates else None
@@ -628,7 +688,7 @@ class Moon:
             try:
                 ws = WebSocket.connect(BASE)
                 self._subscription_session(ws)
-            except (OSError, ValueError, MoonError) as error:
+            except (OSError, ValueError, RecursionError, MoonError) as error:
                 if self._subscription_ready_at is not None:
                     age = time.monotonic() - self._subscription_ready_at
                     retry = 0 if age >= RECONNECT_STABLE else 1
@@ -648,9 +708,9 @@ class Moon:
         try:
             status = _req('/printer/objects/query?' + query, timeout=.65)['result']['status']
             state = _merge_status({'online': True}, status, objects)
-        except (AttributeError, KeyError, MoonError, OSError, TypeError, ValueError):
+        except (AttributeError, KeyError, MoonError, OSError, TypeError, ValueError, RecursionError):
             return  # The websocket worker owns failure and retry state after first paint.
-        if state.get('webhooks') and state.get('print_stats'):
+        if payload.status_is_fresh(state):
             self.last_online = state
             self._publish_state(state)
 
@@ -661,6 +721,7 @@ class Moon:
         buffered = []
         request_id = 0
         eventtime = float('-inf')
+        last_raw = None
         next_ping = time.monotonic() + PING_INTERVAL
         pong_deadline = float('inf')
         ping = None
@@ -672,7 +733,7 @@ class Moon:
                 request_id += 1
                 ws.send_json({'jsonrpc': '2.0', 'method': 'printer.objects.subscribe',
                               'params': {'objects': wanted}, 'id': request_id})
-                pending = wanted, now + RESPONSE_TIMEOUT
+                pending = wanted, now + RESPONSE_TIMEOUT, eventtime
                 buffered.clear()
             subscribe_deadline = pending[1] if pending else float('inf')
             if now >= subscribe_deadline:
@@ -699,18 +760,19 @@ class Moon:
             params = message.get('params', ())
             if not isinstance(params, (list, tuple)):
                 params = ()
-            if pending is not None and message.get('id') == request_id:
+            if pending is not None and type(message.get('id')) is int and message['id'] == request_id:
                 result = message.get('result')
                 if not isinstance(result, dict) or not isinstance(result.get('status'), dict):
-                    error = message.get('error')
-                    text = error.get('message') if isinstance(error, dict) else None
-                    raise MoonError(text or 'Invalid subscription response')
+                    raise MoonError(_error_message(message) or 'Invalid subscription response')
+                when = payload.number(result.get('eventtime'))
+                if when is None or when < pending[2]:
+                    raise MoonError('Invalid or outdated subscription timestamp')
                 objects, pending = pending[0], None
-                eventtime = _num(result.get('eventtime'), float('-inf'))
+                eventtime = when
                 state = _merge_status({'online': True}, result['status'], objects)
                 if not state.get('webhooks') or not state.get('print_stats'):
                     raise MoonError('Printer status unavailable')
-                for when, delta in buffered:
+                for when, delta in sorted(buffered, key=lambda update: update[0]):
                     if when >= eventtime:
                         state = _merge_status(state, delta, objects)
                         eventtime = when
@@ -724,8 +786,10 @@ class Moon:
                     self._schedule_refresh('light', 'files')
                     refresh = False
             elif method == 'notify_status_update' and len(params) >= 2 and isinstance(params[0], dict):
-                delta, when = params[0], _num(params[1], float('-inf'))
-                if pending is not None and len(buffered) < 128:
+                delta, when = params[0], payload.number(params[1])
+                if when is None:
+                    continue
+                if pending is not None and when >= pending[2] and len(buffered) < 128:
                     buffered.append((when, delta))
                 if objects is not None and when >= eventtime:
                     state = _merge_status(state, delta, objects)
@@ -736,23 +800,30 @@ class Moon:
             elif method == 'notify_klippy_ready':
                 self._request_memory_shed()
                 objects, pending = None, None  # Klippy discarded the old subscription.
+                eventtime = float('-inf')  # and its clock: the new session's snapshot may be older.
             elif method == 'notify_klippy_shutdown' and state.get('online'):
                 state = dict(state, webhooks=dict(state.get('webhooks', {}), state='shutdown'))
             elif method == 'notify_filelist_changed':
                 self._request_memory_shed()
                 if params and isinstance(params[0], dict) and any(
-                        (params[0].get(key) or {}).get('root') == 'gcodes' for key in ('item', 'source_item')):
+                        payload.mapping(params[0].get(key)).get('root') == 'gcodes' for key in ('item', 'source_item')):
                     self._schedule_file_change(params[0])
             elif params and isinstance(params[0], dict):
                 notice = params[0]
                 if method == 'notify_power_changed' and notice.get('device') == 'chamber_light':
-                    self._set_light(notice.get('status') == 'on')
+                    light = notice.get('status')
+                    if light in ('on', 'off'):
+                        self._set_light(light == 'on')
                 elif method == 'notify_history_changed':
                     self._schedule_refresh('history')
-            if state.get('online') and state is not self.state:
-                self.last_online = state
-                self._publish_state(state)
-                state = self.state
+            if state.get('online') and state is not last_raw:
+                if payload.status_is_fresh(state):
+                    self.last_online = state
+                    self._publish_state(state)
+                    state = self.state
+                else:
+                    self._publish_state(dict(self.last_online or state, stale=True))
+                last_raw = state
 
 
     def _request_memory_shed(self):
@@ -917,8 +988,19 @@ class Moon:
         with self._files_lock:
             loaded = self.files_loaded
             try:
-                out = {f['path']: {k: f.get(k, 0) for k in ('path', 'modified', 'size')}
-                       for f in _req('/server/files/list', params={'root': 'gcodes'})['result']}
+                rows = _req('/server/files/list', params={'root': 'gcodes'})['result']
+                if not isinstance(rows, list):
+                    raise MoonError('Invalid file list')
+                out = {}
+                for row in rows:
+                    record = payload.file_record(row)
+                    if record is not None:
+                        name = record['path']
+                        existing = out.get(name)
+                        if existing is None or existing['modified'] <= record['modified']:
+                            out[name] = record
+                if rows and not out:
+                    raise MoonError('File list contained no valid records')
                 loaded = True
             except Exception as e:
                 log.warning('files: %s', e)
@@ -952,8 +1034,9 @@ class Moon:
                         except FileNotFoundError:  # upload/deletion raced this enumeration
                             continue
                         rel = os.path.relpath(p, GCODES)
-                        local[rel] = {'path': rel, 'modified': st.st_mtime, 'modified_ns': st.st_mtime_ns,
-                                      'size': st.st_size}
+                        if payload.path(rel):
+                            local[rel] = {'path': rel, 'modified': st.st_mtime, 'modified_ns': st.st_mtime_ns,
+                                          'size': st.st_size}
         except OSError as e:
             log.warning('3mf scan: %s', e)
             return
@@ -964,22 +1047,30 @@ class Moon:
 
     def apply_file_change(self, notice):
         """Apply one Moonraker file event on the catalog worker. False requests reconciliation."""
+        notice = payload.mapping(notice)
         action = notice.get('action')
         if action not in ('create_file', 'modify_file', 'delete_file', 'move_file'):
             return False
-        item = notice.get('item') or {}
-        source = notice.get('source_item') or {}
-        path = item.get('path') if item.get('root') == 'gcodes' else None
-        old = source.get('path') if source.get('root') == 'gcodes' else None
+        item = payload.mapping(notice.get('item'))
+        source = payload.mapping(notice.get('source_item'))
+        path = payload.path(item.get('path')) if item.get('root') == 'gcodes' else None
+        old = payload.path(source.get('path')) if source.get('root') == 'gcodes' else None
         if not path and not old:
             return False
-        if any(p.startswith('/') or '..' in p.split('/') for p in (path, old) if p):
+        if (item.get('root') == 'gcodes' and path is None or source.get('root') == 'gcodes' and old is None):
             return False
-        if (action == 'move_file' and not source or
-                path and action != 'delete_file' and not all(k in item for k in ('modified', 'size'))):
+        if action == 'move_file' and not source:
             return False
+        record = None
+        if path and action != 'delete_file':
+            if any(payload.number(item.get(k)) is None for k in ('modified', 'size')):
+                return False
+            record = payload.file_record(item)
         with self._files_lock:
             out = dict(self._by_path)
+            previous = out.get(path)
+            if record and previous and record['modified'] < previous['modified']:
+                return False  # A delayed event or a replacement with a preserved mtime. Re-read the catalog.
             if old and action == 'move_file':
                 out.pop(old, None)
             if path:
@@ -993,7 +1084,7 @@ class Moon:
                     out[path] = dict(path=path, modified=stat.st_mtime,
                                      modified_ns=stat.st_mtime_ns, size=stat.st_size)
                 else:
-                    out[path] = {k: item[k] for k in ('path', 'modified', 'size')}
+                    out[path] = record
             self._publish_files(out)
         return True
 
@@ -1010,6 +1101,10 @@ class Moon:
     def refresh_history(self):
         try:
             h = _req('/server/history/list', params={'limit': 5, 'order': 'desc'})['result']['jobs']
+            if not isinstance(h, list):
+                return
+            h = [{'filename': job['filename'], 'exists': job.get('exists') is not False}
+                 for job in map(payload.mapping, h[:5]) if payload.path(job.get('filename'))]
             if h != self.history:
                 self.history = h
                 self.files_ver += 1
@@ -1035,6 +1130,8 @@ class Moon:
         """Normalized metadata dict, or None while it's still being fetched in the background."""
         if not path:
             return {}
+        if not payload.path(path):
+            return None
         f = self._by_path.get(path)
         revision = file_revision(f) if f else (path, 0, 0)
         m = self._meta.get(path)
@@ -1328,8 +1425,10 @@ class Moon:
                 except Exception as e:
                     log.error('cool after filament op: %s', e)
         mmu = self._query({'mmu': ['gate', 'filament']}).get('mmu') or {}
-        g = mmu.get('gate', -1)
-        filament = str(mmu.get('filament', 'loaded')).casefold()
+        g = mmu.get('gate')
+        filament = (payload.text(mmu.get('filament'), 32) or '').casefold()
+        if type(g) is not int or not filament:
+            raise MoonReplyError('Invalid filament readback')
         if gate is not None and (g != gate or filament != 'loaded'):
             raise MoonError('the filament didn\'t reach the toolhead (check the spool and the ACE)')
         if gate is None and isinstance(g, int) and g >= 0:
@@ -1378,7 +1477,10 @@ class Moon:
                     self._gcode(kw['script'])
                     time.sleep(3)
                     d = ((self._query({'mmu_machine': ['unit_0']}).get('mmu_machine') or {}).get('unit_0') or {})
-                    on = (d.get('dryer_status') or 'stop') not in ('stop', '')
+                    state = d.get('dryer_status')
+                    if not isinstance(state, str):
+                        raise MoonReplyError('Invalid dryer readback')
+                    on = state not in ('stop', '')
                     if on != kw['on']:
                         raise MoonError('the ACE didn\'t %s' % ('start drying' if kw['on'] else 'stop drying'))
                 elif kind == 'light':

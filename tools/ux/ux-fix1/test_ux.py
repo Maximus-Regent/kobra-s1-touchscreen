@@ -79,11 +79,11 @@ class FilamentRecoveryTest(unittest.TestCase):
         with self.assertRaisesRegex(MoonError, 'locked'):
             worker._filament(None, True, True)
         worker._gcode.assert_not_called()
-        worker._query.side_effect = [runout_state(), {'mmu': {'gate': 1}}]
+        worker._query.side_effect = [runout_state(), {'mmu': {'gate': 1, 'filament': 'Loaded'}}]
         worker._filament(1, False, True)
         worker._gcode.assert_called_once_with('MMU_LOAD GATE=1', timeout=420)
         worker._gcode.reset_mock()
-        worker._query.side_effect = [runout_state(), {'mmu': {'gate': -1}}]
+        worker._query.side_effect = [runout_state(), {'mmu': {'gate': -1, 'filament': 'Unloaded'}}]
         worker._filament(None, False, True)
         worker._gcode.assert_called_once_with('MMU_UNLOAD', timeout=420)
 
