@@ -317,7 +317,8 @@ right     column x 424..784 (360 wide)
   card    (424, 72) 360×160, S r16: thumb 128×128 at (16,16) · overline LABEL TX3 "LAST PRINT"/"NEWEST FILE"/
           "STARTING" at (160,14) · name BODY_S ≤3 lines at (160,40) · meta CAPTION TX2 under it
           printing: name BODY_S ≤3 lines at (160,11),
-          meta "38% · 1h 05m left" under it, bar 184×8 at y 136 (accent; paused WARN); the card opens Print
+          meta "38%" and "1h 05m left" on two fixed CAPTION lines below the name, inside the 16 px inset;
+          bar at y 136 (accent; paused WARN); the card opens Print
   primary (424, 240) 360×72: "Print again"/"Print" (pri) · "Back to print" (pri) · current preparation step (busy)
   slots   2×2 chips 176×68 at y 320 and 396, 8 apart
 empty     no files: card shows the folder mark 48, "No print files yet", the shared slicer hint; Files (pri)

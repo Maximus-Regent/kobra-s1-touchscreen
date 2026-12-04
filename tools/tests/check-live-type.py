@@ -7,6 +7,7 @@ Usage: KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-live-type.py
 import os
 import runpy
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -111,21 +112,76 @@ def check_home(main, moon, lv):
             if found := find_text(obj.get_child(i), value):
                 return found
 
-    for hours, minutes in ((1, 5), (9, 59), (12, 5)):
-        app.time_left = lambda: (hours * 60 + minutes) * 60
-        for percent in (5, 38, 100):
+    size = lv.point()
+
+    def check_label(value, token, *, inset=None):
+        app.scr.update_layout()
+        lv.refr_now(app.disp)
+        label = find_text(app.scr, value)
+        assert label is not None, value
+        font = main.font(*main.T[token][:2])
+        lv.text_get_size(size, value, font, 0, 0, label.get_width(), lv.TEXT_FLAG.NONE)
+        # Each full phrase has to fit the available width without an extra line.
+        assert size._pointer[0].y == len(value.splitlines()) * font._pointer.line_height, value
+        assert size._pointer[0].y <= label.get_height(), value
+        if inset is not None:
+            assert label.get_parent().get_width() - label.get_x() - label.get_width() >= inset, value
+            assert label.get_y() + label.get_height() <= 136, value
+        for row in value.splitlines():
+            assert main.measure(row, token, font) <= label.get_width(), value
+        return label.get_x(), label.get_y(), label.get_width(), label.get_height()
+
+    durations = (
+        (0, '0m'), (1, '0m'), (59, '0m'), (60, '1m'), (9 * 60, '9m'),
+        (10 * 60, '10m'), (59 * 60, '59m'), (60 * 60, '1h 00m'),
+        ((9 * 60 + 59) * 60, '9h 59m'), (10 * 3600, '10h 00m'),
+        ((12 * 60 + 5) * 60, '12h 05m'), ((99 * 60 + 59) * 60, '99h 59m'),
+    )
+    positions = set()
+    for seconds, duration in durations:
+        app.time_left = lambda: seconds
+        for percent in (0, 5, 9, 10, 38, 99, 100):
             app.moon.state['virtual_sdcard'] = {'progress': percent / 100}
             app.refresh_labels()
-            app.scr.update_layout()
-            lv.refr_now(app.disp)
-            expected = f'{percent}% · {hours}h {minutes:02d}m left'
-            label = find_text(app.scr, expected)
-            assert label is not None, expected
-            point = lv.point()
-            lv.text_get_size(point, expected, main.font(*main.T['caption'][:2]), 0, 0,
-                             label.get_width(), lv.TEXT_FLAG.NONE)
-            assert point._pointer[0].y <= label.get_height(), expected
-            assert label.get_y() + label.get_height() <= 136, expected
+            positions.add(check_label(f'{percent}%\n{duration} left', 'caption', inset=16))
+    assert len(positions) == 1, positions
+
+    ready = HOST['READY']
+    state = app.moon.state
+    heating_job = {**state['print_stats'], 'info': {'current_layer': 0, 'total_layer': 1234}}
+    for heater, target, caption in (
+        ('extruder', 300, 'Heating nozzle'), ('heater_bed', 110, 'Heating bed'),
+        ('extruder', 0, 'Preparing print…'),
+    ):
+        app.moon.state = {**ready, 'print_stats': heating_job,
+                          heater: {'temperature': 24, 'target': target}}
+        app.render()
+        assert check_label(caption, 'caption', inset=16) in positions
+
+    # The wall-clock phrase belongs to Print's full-width readout.
+    app.moon.state = state
+    app.back_to_print()
+    for hour, period in ((11, 'AM'), (23, 'PM')):
+        minute = int(time.mktime((2026, 12, 3, hour, 59, 0, 0, 0, -1))) // 60
+        app.print_eta_readout = lambda: (99 * 3600 + 59 * 60, minute)
+        app.refresh_labels()
+        check_label(f'Time left · Ends around 11:59 {period}', 'body')
+
+    app.browse = True
+    for idle, busy in (
+        ({**ready, 'extruder': {'temperature': 24, 'target': 300}}, None),
+        ({**ready, 'mmu': {'action': 'Loading'}}, 'Loading filament'),
+        ({**ready, 'mmu': {'action': 'Unloading'}}, 'Unloading filament'),
+    ):
+        app.moon.state = idle
+        if busy:
+            app.moon.busy['filament'] = busy
+        app.nav('home')
+        app.scr.update_layout()
+        lv.refr_now(app.disp)
+        for caption in ('Heating nozzle', 'Heating 24°→300°', 'Loading filament…', 'Unloading filament…'):
+            assert find_text(app.scr, caption) is None, caption
+    app.moon.busy.pop('filament', None)
     return app
 
 

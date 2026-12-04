@@ -3521,7 +3521,8 @@ class App:
             name = name_text(o, short_name(fn), tx, y, 'body_s', tw, 3)
             meta_y = name.get_y() + name.get_height() + 4
             if printing:
-                progress_label = text(o, '', tx, meta_y, 'caption', TX2, width=tw + G, lines=2)
+                progress_label = text(o, '', tx, meta_y, 'caption', TX2, width=tw, lines=2)
+                progress_label.set_long_mode(lv.LABEL_LONG_MODE.CLIP)  # Only the explicit break between progress and ETA.
                 _, progress_bar = bar(o, tx, 136, tw, 8, WARN if paused else color, track=S3, marker=False,
                                       visible=lambda: self.live_motion_visible(view))
                 self.cache.pop('h_p', None)
@@ -3578,7 +3579,7 @@ class App:
                 else:
                     progress = self.progress()
                     caption = ('Preparing print…' if heating else
-                               '%d%% · %s left' % (round(progress * 100), dur(self.time_left())))
+                               '%d%%\n%s left' % (round(progress * 100), dur(self.time_left())))
                 self.setx('h_p', progress_label, caption)
                 showing_heat = heat is not None
                 progress_bar(progress, self.snapshot_widget_changing,
