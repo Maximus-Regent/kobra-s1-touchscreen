@@ -305,8 +305,8 @@ def check(replay):
 
     resume = '/printer/print/resume'
     r.configure({'mmu': {'reason_for_pause': 'Filament runout on slot 2', 'gate': 1, 'filament': 'Loaded'}})
-    r.wait(lambda: 'Slot 2 needs loading ·\nhold to resume anyway' in r.labels())
-    r.tap('Resume')
+    r.wait(lambda: 'Resume anyway' in r.labels() and 'Hold 1 s' in r.labels())
+    r.tap('Resume anyway')
     r.run_for(.15)
     assert r.count(resume) == 0
     r.configure({'mmu': {'action': 'Loading'}})
@@ -317,8 +317,8 @@ def check(replay):
     r.wait(lambda: denied.finished and r.toast('Check filament before resuming'))
     assert denied.failed and r.count(resume) == 0
     r.configure({'mmu': {'action': 'Idle'}})
-    r.wait(lambda: 'Slot 2 needs loading ·\nhold to resume anyway' in r.labels())
-    ack(r.tap('Resume', hold=1.08), 'Resuming…', 'resume after hold')
+    r.wait(lambda: 'Resume anyway' in r.labels())
+    ack(r.tap('Resume anyway', hold=1.08), 'Resuming…', 'resume after hold')
     r.wait(lambda: r.count(resume) == 1 and app.moon.command('resume') is None)
     assert app.pstate() == 'paused' and 'Resuming…' in r.labels()
     state('printing')
@@ -482,6 +482,17 @@ def check_rapid(r):
     r.tap('Pause')
     r.wait(lambda: r.count('/printer/print/pause') == 2)
     print('PASS rapid: lamp on/off, capped and stale readback, nozzle steps and A/B/A, Load card, fast Pause retry')
+    r.wait(lambda: app.moon.command('pause') is None)
+    app.moon.notice = ('X axis homed', False, time.monotonic())
+    app.request_update()
+    r.wait(lambda: r.toast('X axis homed'))
+    r.run_for(.2)
+    r.touch(644, 0)
+    r.run_for(.1)
+    assert r.toast('X axis homed')
+    r.touch(643, 0)
+    r.wait(lambda: app.toast_obj is None)
+    print('PASS banner: top edge dismisses inside the target and leaves the Light gap clear')
     check_rapid_busy(r)
 
 

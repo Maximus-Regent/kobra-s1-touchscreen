@@ -558,7 +558,7 @@ KIND = {'pri': (PRI, ONPRI, ONPRI2, PRI_P),     # the one primary action
 
 def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=None, t='body_s',
            selected=False, short_sub=None, size=None, outline=None, sub_color=None, compact=False,
-           hold_tip='Hold to confirm'):
+           hold_tip='Hold to confirm', hold_color=None):
     bg, fg, fg2, pressed = KIND[kind]
     icon_size = IC_S if compact or h < 64 else IC_L
     if short_sub and sub:
@@ -575,7 +575,6 @@ def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=N
             icon(o, ic, 0, 0, icon_size, fg)
         else:
             ic(o, 0, 0)
-    glyph = o.get_child(0) if on_hold and sub and ic is not None and kind != 'busy' else None
     col = box(o, 0, 0, 10, 10)
     col.set_size(lv.SIZE_CONTENT, lv.SIZE_CONTENT)
     col.set_flex_flow(lv.FLEX_FLOW.COLUMN)
@@ -611,7 +610,9 @@ def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=N
         widget_event(o, _dbg, lv.EVENT_CODE.ALL)
     if cb and kind != 'dim':
         tap(o, cb, pressed)
-    if on_hold:
+    hold_hint = None
+    if on_hold and sub and hold_tip:
+        glyph = o.get_child(0) if ic is not None else None
         hide_glyph = glyph is not None and measure(hold_tip, 'caption') > w - 36 - icon_size
 
         def restore_subtitle():
@@ -627,8 +628,10 @@ def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=N
                 col.set_flex_align(lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
             MOTION.start(o.subtitle, lambda _: False, (3, None), done=restore_subtitle)
 
-        hold(o, on_hold, w, h, color=BAD if kind == 'dng' else TX, pad_left=12,
-             hint=hold_hint if sub else None)
+    if on_hold:
+        if hold_color is None:
+            hold_color = BAD if kind == 'dng' else TX
+        hold(o, on_hold, w, h, color=hold_color, pad_left=12, hint=hold_hint)
     return o
 
 
@@ -3071,16 +3074,16 @@ class App:
                 x = (248 if self.view[1] == 'start' else 120) if browse else 152
                 if self.view == BROWSE_VIEWS['filament'] and paused_runout(self.st())[0]:
                     x = 352  # Leave Back to print available after the replacement spool loads.
-                w = 656 - x
-                holder = box(lv.layer_top(), x, TOP_Y, w, TOP_H)
+                w = 644 - x  # Leave 16 px before the Light pill.
+                holder = box(lv.layer_top(), x, 0, w, 64)
                 t = box(holder, 0, 0, w, TOP_H, bg=BAD_S if err else S3, r=R_CTL)
                 l = wrap(t, msg, 44, 0, 'label', TX, w - 56, 2)
                 height = 60 if l.get_height() > lh('label') else TOP_H
-                holder.set_height(height)
                 t.set_height(height)
+                t.set_y((64 - height) // 2)
                 icon(t, IC['warn'] if err else IC['info'], 12, (height - IC_S) // 2, IC_S, BAD if err else TX2)
                 l.align(lv.ALIGN.LEFT_MID, 44, 0)
-                tap(t, self.dismiss_toast, mix(BAD_S, BG, .22) if err else mix(S3, TX, .12))
+                tap(t, self.dismiss_toast, mix(BAD_S, BG, .22) if err else mix(S3, TX, .12), ext=8)
                 self.toast_obj = holder
                 self.surfaces.enter(holder, 'banner')
             MOTION.request_frame()
@@ -3369,6 +3372,9 @@ class App:
         def front():
             return self.frame_pending == 'start' or self.printing()
 
+        def frozen():
+            return self.printmode.enabled and self.printing()
+
         def can_animate():
             active = lv.screen_active()
             return (not self.printmode.lean and not front() and active is not None and active._pointer == view.root._pointer
@@ -3395,8 +3401,13 @@ class App:
         widget_event(view.root, lambda _: hero.suspend(), lv.EVENT_CODE.SCREEN_UNLOADED)
         view.wake_deadline = hero.wake_deadline
         view.snapshot_busy = lambda: hero.boot_frozen or hero.phase != 'idle' or hero.timer is not None
-        view.snapshot_key = lambda: (0 if front() else hero.frame, bool(self.moon.light), colour(),
-                                     hero.ok and hero.image is not None, face_status())
+
+        def snapshot_key():
+            pose = ((hero.frame, hero.variant, hero.color) if frozen() else
+                    (0 if front() else hero.frame, bool(self.moon.light), colour()))
+            return (*pose, hero.ok and hero.image is not None, face_status())
+
+        view.snapshot_key = snapshot_key
         face = None
         face_job = None
 
@@ -3422,7 +3433,8 @@ class App:
             active = lv.screen_active()
             if self.modal_open() and active is not None and active._pointer == view.root._pointer:
                 return False
-            changed = hero.update(colour(), allow_intro=False, front=front())
+            # Keep the decoded pose pinned when Print's Menu reopens Home.
+            changed = not frozen() and hero.update(colour(), allow_intro=False, front=front())
             return (self.first_frame_rendered and update_face()) or changed
 
         view.parts.append(retain_hero)
@@ -3431,7 +3443,7 @@ class App:
         def update_hero():
             nonlocal next_tint
             safe = self.printmode.speculative and not self.touching() and not self.memory_pressure
-            if hero.boot_frozen or self.modal_open():
+            if hero.boot_frozen or self.modal_open() or frozen():
                 return
             if self.printmode.lean and not hero.needs_live_frame:
                 return
@@ -4006,7 +4018,7 @@ class App:
                     button(parent, 0, 0, 216, ACT_H, 'Deleting…', 'busy')
                 else:
                     button(parent, 0, 0, 216, ACT_H, 'Delete', 'dim' if in_use else 'dng', 'delete',
-                           sub='in use' if in_use else 'Hold 1 s',
+                           sub='in use' if in_use else 'Hold 1 s', hold_tip=None,
                            on_hold=None if in_use else lambda: self.delete_file(path))
 
         def refresh():
@@ -4859,9 +4871,9 @@ class App:
             button(parent, 0, 0, stock_width, ACT_H, 'Stock screen', 'dim', sub='Wait for print to end')
             button(parent, stock_width + G, 0, bw - 48, ACT_H, 'Reboot', 'dim', 'power', sub='after the print')
         else:
-            button(parent, 0, 0, stock_width, ACT_H, 'Stock screen', 'dng', sub='Hold · restarts printer',
+            button(parent, 0, 0, stock_width, ACT_H, 'Stock screen', 'dng', sub='Hold 1 s · restarts printer', hold_tip=None,
                    on_hold=self.to_stock)
-            button(parent, stock_width + G, 0, bw - 48, ACT_H, 'Reboot', 'dng', 'power', sub='Hold 1 s',
+            button(parent, stock_width + G, 0, bw - 48, ACT_H, 'Reboot', 'dng', 'power', sub='Hold 1 s', hold_tip=None,
                    on_hold=self.reboot)
 
     def to_stock(self):
@@ -5109,7 +5121,7 @@ class App:
                 lock = 'filament moving'
             runout_hold = self.moon.runout_token if needs_spool and not moving else None
             args = pk, paused, lock, runout_slot, runout_hold, replacement
-            changed = primary.update(args, self.print_primary, *args, motion=swap) or changed
+            changed = primary.update(args, self.print_primary, pk, paused, lock, runout_hold, motion=swap) or changed
             args = g, fc, needs_spool, runout_slot, replacement, runout and moving
             changed = feed.update(args, self.print_feed_button, *args, motion=swap) or changed
             changed = stop.update(pk == 'cancel', self.print_stop, pk == 'cancel') or changed
@@ -5249,21 +5261,14 @@ class App:
             text(parent, color_name(color), 72, 2, 'title', width=184)
             text(parent, 'waiting for the ACE', 72, 2 + lh('title'), 'caption', TX2, width=184)
 
-    def print_primary(self, parent, kind, paused, lock, runout_slot, runout_hold, replacement):
+    def print_primary(self, parent, kind, paused, lock, runout_hold):
         if kind in PENDING_LABELS:
             button(parent, 0, 0, 240, ACT_H, PENDING_LABELS[kind], 'busy')
         elif paused and runout_hold is not None:
-            warning = 'No filament detected'
-            if runout_slot is not None:
-                warning = ('Slot %d needs loading' if replacement else 'Slot %d is empty') % (runout_slot + 1)
-            tip = 'Tap Filament, then Load' if replacement else 'Load a spool first'
-            resume = button(parent, 0, 0, 240, ACT_H, 'Resume', 'dim',
-                            sub=warning + ' ·\nhold to resume anyway', sub_color=WARN,
-                            hold_tip=tip + '\nHold to resume anyway',
+            resume = button(parent, 0, 0, 240, ACT_H, 'Resume anyway', sub='Hold 1 s', outline=WARN,
+                            hold_color=WARN, hold_tip=None,
                             on_hold=lambda: self.act('resume', what='Resume', runout_hold=runout_hold))
-            resume.set_style_pad_bottom(6, 0)
-            resume.title.set_style_text_color(lv_color(TX2), 0)
-            resume.subtitle.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
+            resume.set_style_outline_pad(-SEL_W, 0)  # Keep the ring within the clipped tile.
         elif paused and lock:
             button(parent, 0, 0, 240, ACT_H, 'Resume', 'dim', 'play', sub=lock)
         elif paused:
@@ -5294,7 +5299,7 @@ class App:
         if stopping:
             button(parent, 0, 0, 168, ACT_H, 'Stop', 'dim', 'stop', sub='stopping')
         else:
-            button(parent, 0, 0, 168, ACT_H, 'Stop', 'dng', 'stop', sub='Hold 1 s',
+            button(parent, 0, 0, 168, ACT_H, 'Stop', 'dng', 'stop', sub='Hold 1 s', hold_tip=None,
                    on_hold=lambda: self.act('cancel', what='Stop'))
 
     def tune(self):

@@ -146,11 +146,13 @@ def run(work):
             expect(text, shown=False)
 
     pump(.6)
-    expect('Slot 2 is empty ·')
+    expect('Slot 2 ran out of filament.')
+    expect('Resume anyway')
     contact(.12)
     expect_posts('Tap with an empty slot', 0)
     contact(.6)
     expect_posts('Early release with an empty slot', 0)
+    expect('Resume anyway')
 
     app.moon.set(mmu={'gate_status': [1, 1, 1, 0]})
     pump(.6)
@@ -161,6 +163,7 @@ def run(work):
     app.moon.set(mmu={'action': 'Loading'})
     pump(.6)
     expect_load_in_progress()
+    expect('Resume anyway', shown=False)
     contact(.12)
     expect_posts('Tap during ACE motion', 0)
     contact(1.2)

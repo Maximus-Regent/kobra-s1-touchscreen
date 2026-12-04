@@ -355,6 +355,21 @@ class Renderer:
         moon.net = net
         moon.notify()
 
+    def hold_shots(self, view, name, *titles):
+        lv, layout = self.lv, self.layout
+        root = self.app.scr
+        control = next(obj for obj, rect, _ in layout.visible(root, layout.rect(root))
+                       if obj._pointer in layout.controls and hasattr(obj, '_cancel_hold')
+                       and any(layout.is_text(child) and child.get_text() in titles
+                               for child, _, _ in layout.visible(obj, rect)))
+        lv._lvgl.lv_obj_send_event(control._pointer, lv.EVENT_CODE.PRESSED.value, lv.ffi.NULL)
+        self.pump(12)
+        self.shot(f'{name}-mid-hold', view)
+        lv._lvgl.lv_obj_send_event(control._pointer, lv.EVENT_CODE.RELEASED.value, lv.ffi.NULL)
+        self.shot(f'{name}-early-release', view, labels=('Hold 1 s',))
+        # Let legacy release hints expire before capturing the next scenario.
+        self.pump(192)
+
     def matrix(self):
         app, moon = self.app, self.app.moon
         for name, state in (
@@ -418,6 +433,7 @@ class Renderer:
 
         app.open_start(JOB)
         self.shot('start', 'start', labels=('Lift handle',))
+        self.hold_shots('start', 'delete', 'Delete')
         app.pick_slot(JOB, app.plan(JOB, moon.meta(JOB))[0])
         self.shot('start-slot-picker', 'start', overlay=True, labels=('Slot 1', 'Slot 4'))
         app.close_overlay()
@@ -430,6 +446,14 @@ class Renderer:
         moon.notice = ('X axis homed', False, self.clock.monotonic())
         app.request_update()
         self.shot('toast', 'controls', labels=('X axis homed',))
+        for name, message, labels in (
+            ('toast-short-error', 'Move timed out', ('Move timed out',)),
+            ('toast-two-line-error', 'The move didn’t finish within the time allowed. Check the printer and try again.',
+             ('The move didn’t finish', 'try again.')),
+        ):
+            moon.notice = ('Move failed', True, self.clock.monotonic(), 'move', None, message)
+            app.request_update()
+            self.shot(name, 'controls', labels=labels)
         moon.notice = ('Move didn’t work: Must home axis first.', True, self.clock.monotonic())
         app.request_update()
         self.shot('dialog-command-error', 'controls', overlay=True, labels=('OK',))
@@ -439,10 +463,13 @@ class Renderer:
         self.state(printer_state())
         app.nav('settings')
         self.shot('settings', 'settings', labels=('Workshop',))
+        self.hold_shots('settings', 'reboot', 'Reboot')
+        self.hold_shots('settings', 'stock-screen', 'Stock screen')
         self.settings_cases()
 
         self.state(printer_state('printing'))
         self.shot('print-printing', 'print', labels=('Lift handle',))
+        self.hold_shots('print', 'stop', 'Stop')
         app.tune()
         self.shot('tune', 'print', overlay=True, labels=('Current 125%',))
         for factor, percent in ((.95, '95%'), (1.3, '130%')):
@@ -457,6 +484,7 @@ class Renderer:
         self.shot('print-paused', 'print')
         self.state(printer_state('paused', runout=True))
         runout = self.shot('print-runout', 'print')
+        self.hold_shots('print', 'resume-override', 'Resume anyway', 'Resume')
         app.resume_warning = (1, True)
         app.render()
         name = 'print-runout-with-thumbnail'
@@ -465,6 +493,10 @@ class Renderer:
         if runout.crop(well).tobytes() != guarded.crop(well).tobytes():
             self.cases[name]['findings'].append({'check': 'scenario layout', 'subject': 'Runout preview',
                                                  'severity': 1, 'detail': 'Runout warning altered the preview well'})
+        moving = printer_state('paused', runout=True)
+        moving['mmu']['action'] = 'Loading'
+        self.state(moving)
+        self.shot('print-runout-moving', 'print', labels=('filament moving',))
         self.state(printer_state('complete'))
         self.shot('print-done', 'done', labels=('Print again',))
         for name, temp, label in (
