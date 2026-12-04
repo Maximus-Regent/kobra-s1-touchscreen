@@ -65,42 +65,79 @@ All are off by default, and the supervisor restores the previous values on exit.
 
 ## Testing on the hardware
 
+### Reserve the panel
+
+Arrange access before connecting. Prepare the host tests, candidate and timing runner first. Hold the panel
+for hardware-only checks, and run paired candidates with the same sampler and fixture.
+
+1. Queue one line per session in `/tmp/panel.next` as `<session> <unix-timestamp>`. Wait for your line to
+   reach the front. Poll at most once every 45 s, using one SSH call per check to read the owner and the first
+   queue line.
+2. When the queue is clear or your line is first, acquire the lock with `mkdir /tmp/panel.lock` and write
+   `<session> <pid> <unix-timestamp>` to `/tmp/panel.lock/owner`. Remove only your own queue entry after
+   claiming the lock. To recover a stale lock, confirm the owner record has stayed unchanged for more than
+   20 minutes and the deployed app is running. Record the old owner line and recheck it before reclaiming.
+3. Keep the takeover within 8 minutes. Stage the candidate under `/useremain/tmp/<session>/` and give it
+   separate PID and log paths. Verify standby with `python -I -B reboot_guard.py panel-standby` and
+   check the reboot hold before stopping the deployed app. If any printer
+   activity starts, end the test and restore the screen immediately.
+4. Stop the test processes, run `sh app.sh start` from the deployed app directory, and verify that exactly
+   one deployed `python main.py` owns the touchscreen and Home is lit. Release your lock after that check.
+
+### Check or refresh the reboot hold
+
+Work from the deployed app directory while the printer is idle and the deployed app still owns the screen.
+The guard's hold commands are documented in the merged retirement layer
+[#18](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/18).
+
+1. Run `python -I -B reboot_guard.py hold-check` before each takeover. The hold lasts 45 minutes from arming.
+   Use the recorded arm time to determine the time remaining. The command reports whether the hold is active.
+2. If a hold has less than 15 minutes left, defer the takeover until it can be refreshed after expiry.
+   Only refresh a hold you armed. If someone else armed it, coordinate with them before taking the panel.
+3. To arm or refresh a hold, use one SSH call. Run `python -I -B reboot_guard.py hold-check` first.
+   If it reports a missing or expired hold, remove the flag only if it is your own expired `.no-auto-reboot`.
+   Once the flag is absent, run `python -I -B reboot_guard.py hold-arm` and repeat `hold-check`. Start the
+   takeover only with a confirmed active hold and enough time remaining.
+4. Log each arm and refresh, then leave the final hold to expire on its own.
+
+### During the test
+
 For a panel timing comparison, set `KOBRA_SURFACE_MOTION=off` in the test app's environment to cut the
 surface effects. A list such as `banner,swap` enables only those effects. The default is
 `sheet,dialog,banner,swap`.
 
-These rules keep the printer safe while you work on it:
-
 - **Use the fake Moonraker for interaction tests.** `tools/fakemoon/` forwards reads to the real Moonraker and
-  swallows every POST. Against the real `:7125`, never send prints, cancels, heating, moves, homing, load or
-  unload, dryer commands, deletes, G-code or reboots.
+  swallows every POST. Point the candidate at the fake on port 7199. Use the real service on port 7125
+  for reads only. Never send prints, cancels, heating, moves, homing, load or unload, dryer commands,
+  deletes, G-code or reboots.
 - **Never read `/proc/rknpu/*`.** On this firmware, reading the NPU voltage entry triggers a kernel NULL-pointer
   dereference. Never walk vendor `/proc`, `/sys`, debugfs or device-tree trees. Read only named, known-safe files.
 - **Keep `MemAvailable` above 60 MiB.** `/tmp` is RAM, so stage large files under `/useremain/tmp/`.
-- **Never lower `gklib`'s priority**, and never run UI work at or below its nice level (−5).
-- **Leave Wi-Fi, K3SysUi and Rinkhals files alone.** Signal only PIDs you started, and verify them first.
+- **Protect print service scheduling.** Leave Klipper and `gklib` priorities alone. Keep UI work below
+  `gklib` in priority and avoid real-time scheduling (`SCHED_FIFO` and `SCHED_RR`).
+- **Keep the deployed app intact.** Leave install and retirement markers, Wi-Fi, K3SysUi and Rinkhals
+  files alone. Signal only test PIDs you started and verified. Avoid `reboot`, `poweroff`, `shutdown` and
+  `halt` during hardware tests. BusyBox can execute its own applets even when a PATH stub exists.
 - **Write whole input frames.** `ktouch.py` writes each MT-B frame in one `write()`. LVGL acts on events as it
   reads them, so split frames land on stale coordinates. Copy it to `/tmp/` again after any reboot.
-- **Restore when done.** Stop your test processes, run `sh app.sh start`, and check that exactly one deployed
-  `python main.py` owns the touchscreen.
 
 ## Open items
 
 These are tracked for 1.0.
 
-- **Final paired speed hold** on the panel with the fully assembled build. Record press p50/p95, tab cuts,
-  slide and fade FPS with missed vblanks, all six Files thumbnails including the cold first visit, and ordered
-  tap bursts. The tables in [PERFORMANCE.md](PERFORMANCE.md) come from the closest precursor builds.
+- **Panel follow-up.** The Wave 3 snapshot recorded regressions in Files drag cadence, hero scrub latency,
+  startup time and simulated Print RSS. Panel rechecks against the sweep workload are pending for
+  Files drag [#43](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/43),
+  hero scrub [#53](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/53),
+  and startup and Print RSS [#42](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/42).
+  Buffered short taps and fade cadence still need dedicated runs.
+  [Wave 3 panel results](PERFORMANCE.md#wave-3-panel-results)
 - **Supervised real print**: start, pause, resume, stop, complete and a second start, with the stock UI paused
   throughout.
 - **Real-print CPU and `gklib` service** under LEAN.
-- **Files thumbnail tail.** The six-thumbnail p95 was 470.8 ms on the precursor build against an 80 ms target.
-  Recheck this on the panel. Set `KOBRA_THUMB_TRACE=/useremain/tmp/<track>/thumbnail-trace.jsonl`
-  on the isolated test copy. A clean exit writes the last 4,096 thumbnail events, including flash map,
-  PNG decode, scale, widget publication, flush and confirmed KMS scanout.
-- **Transitions at zero dropped vblanks.** The primed slide reaches 71 FPS median on the 76.22 Hz panel but still
-  misses frames.
-- **Boot handoff timing** measured physically, plus a cold boot on the final packs, and a one-hour panel soak for
-  RSS growth.
-- **Hero re-render** with the r4 studio lighting and a legible on-device screen, then rebuilt boot assets to match.
+- **Files thumbnail tail.** The Wave 3 cold first-page trace missed the target. Use
+  `KOBRA_THUMB_TRACE` on an isolated test copy to trace decode, publication, flush and confirmed KMS scanout.
+  [Wave 3 panel results](PERFORMANCE.md#wave-3-panel-results)
+- **Boot handoff timing.** The sweep verified the static fallback handoff to KMS Home. The animated reveal
+  and a one-hour panel soak for RSS growth remain open.
 - **Deploy tooling.** Promote the tooling out of release candidate after its first real deploy and rollback.
