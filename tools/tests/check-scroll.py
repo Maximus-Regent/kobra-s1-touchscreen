@@ -43,6 +43,9 @@ def run(base, work, baseline, shots):
                       KOBRA_HERO_TINT_WORKER='0', KOBRA_INSTANT_NAV='0', KOBRA_TAB='files',
                       KOBRA_CACHE=str(work / 'cache'), KOBRA_MOONRAKER='http://127.0.0.1:1')
     FIXTURE['stage_app'](work, base)
+    if not baseline:
+        snapshots = runpy.run_path(str(HERE / 'check-surface-motion.py'))
+        snapshots['stage_snapshot'](work, HERE.parents[1])
     sys.path.insert(0, os.environ['KOBRA_HOST_LVGL'])
     import lvgl as lv
 
@@ -238,6 +241,74 @@ def run(base, work, baseline, shots):
                     trace.target, int(trace.kind == 'tap'), 0), trace
     print(f'Files: {flings}/{fling_count} short flings, {accidental}/60 accidental opens')
     if not baseline:
+        from ui_motion import PAGE_JITTER_PX
+
+        # The same 10 ms report interval as the panel replay, with a 1 px step.
+        # After axis lock, successive frames must follow even sub-band steps.
+        app.files_page = 0
+        app.clear_files_preview(page)
+        app.files_cache_lean = True
+        app.files_thumbs._memory_gate = 'admitted'
+        app.render()
+        advance(40)
+        assert page.files_preview is None
+        # Idle admission can reopen after the last Files data refresh.
+        app.files_cache_lean = False
+        app.tick()
+        preview = page.files_preview
+        assert preview is not None and page.files_preview_delta == 1
+        if app.surfaces.take:
+            assert page.files_grid.file_pixels is not None and preview.file_pixels is not None
+        settled = crop(120, 128, 664, 336)
+        report(550, 196)
+        for distance in range(1, 41):
+            advance(10)
+            report(550 - distance, 196)
+            if distance >= 16:
+                assert frames[-1] == (clock.ms, PAGE_JITTER_PX - distance), frames[-5:]
+        if app.surfaces.take:
+            from files_motion import set_grid_image
+
+            assert not page.files_grid.file_image.has_flag(lv.OBJ_FLAG.HIDDEN)
+            cached = crop(120, 128, 664, 336)
+            for grid in (page.files_grid, page.files_preview):
+                set_grid_image(app, grid, False)
+            advance(14)
+            assert crop(120, 128, 664, 336) == cached
+        report(510, 196, False)
+        advance(320)
+        assert page.files_drag_x == 0 and page.files_preview is preview and not clicks
+        assert crop(120, 128, 664, 336) == settled
+        app.clear_files_preview(page)
+        assert page.files_grid.file_pixels is None and preview.file_pixels is None
+        assert page.files_preview is None
+
+        original_files = app.moon.files
+        for during_settle in (False, True):
+            app.tick()
+            assert [tile.file_path for tile in page.files_preview_tiles] == [
+                f'{i}.gcode' for i in range(6, 12)]
+            report(550, 196)
+            advance(10)
+            report(520, 196)
+            if during_settle:
+                report(520, 196, False)
+                advance(40)
+                assert page.files_drag_x and page.files_drag_surface._pointer in ui.MOTION.tracks
+            app.moon.files = [{'path': 'new.gcode', 'modified': 12}, *original_files]
+            app.moon.files_ver += 1
+            app.tick()
+            if not during_settle:
+                report(520, 196, False)
+                advance(40)
+                app.tick()
+            advance(320)
+            assert app.files_page == 0 and page.files_drag_x == 0 and not clicks
+            assert [tile.file_path for tile in page.files_preview_tiles] == [
+                f'{i}.gcode' for i in range(5, 11)], during_settle
+            app.moon.files = original_files
+            app.moon.files_ver += 1
+
         for direction in (1, -1):
             original = int(direction < 0)
             app.files_page = original
@@ -250,7 +321,7 @@ def run(base, work, baseline, shots):
                 report(origin - direction * distance, 196)
                 if distance in (300, 600):
                     advance(14)
-                    assert page.files_drag_x == -direction * distance
+                    assert page.files_drag_x == -direction * (distance - PAGE_JITTER_PX)
                     assert page.files_preview_delta == direction
                     pixels = crop(120, 180, 664, 1)
                     assert sum(bool(pixels[i:i + 3].strip(b'\0')) for i in range(0, len(pixels), 4)) > 620
@@ -260,13 +331,26 @@ def run(base, work, baseline, shots):
             report(origin - direction * 600, 196, False)
             assert app.files_page == original + direction
             assert page.files_grid is incoming and page.files_preview is outgoing
-            assert page.files_drag_x == direction * (page.files_pitch - 600)
+            assert page.files_drag_x == direction * (page.files_pitch - 600 + PAGE_JITTER_PX)
             assert crop(120, 128, 664, 336) == before
             shot(f'files-{direction}-release0')
             advance(52)
             shot(f'files-{direction}-release52')
+            if direction == 1:
+                from memory_budget import LEAN_SHED, MemoryBudget, register_asset_caches
+
+                budget = app.memory_budget = MemoryBudget(lambda: True)
+                try:
+                    register_asset_caches(app, ui._thumb_cache, home=('browse', 'home'), files=page.key)
+                    assert budget.shed_caches(LEAN_SHED)[0] is False
+                    assert page.files_preview is outgoing
+                finally:
+                    app.memory_budget = None
             advance(240)
-            assert page.files_drag_x == 0 and page.files_preview is None
+            assert page.files_drag_x == 0 and page.files_preview is outgoing
+            if direction == 1:
+                assert budget.shed_caches(LEAN_SHED)[0] is True
+                assert page.files_preview is None
             shot(f'files-{direction}-settled')
         assert not clicks
 
@@ -277,6 +361,9 @@ def run(base, work, baseline, shots):
         for index, step in enumerate(range(8, 161, 8)):
             advance(10)
             report(620 - step + noise[index % len(noise)], 196)
+        # Let the follower reach the outermost edge of this noise envelope.
+        advance(10)
+        report(458, 196)
         advance(50)
         held = page.files_drag_x
         assert abs(held + 160) <= 4
@@ -295,7 +382,7 @@ def run(base, work, baseline, shots):
         assert caught_at and page.files_drag_x == caught_at and not clicks
         report(450, 196, False)
         advance(320)
-        assert page.files_drag_x == 0 and page.files_preview is None and not clicks
+        assert page.files_drag_x == 0 and not clicks
         report(450, 196)
         report(450, 196, False)
         advance(40)
