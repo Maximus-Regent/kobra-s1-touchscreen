@@ -1176,10 +1176,12 @@ def render_worker(source, output):
             renderer.install(source, work)
             renderer.matrix()
             renderer.home_retry_cases()
-            renderer.filename_followup_cases()
             # The injected thumbnail waits change the active job and the
             # refresh deadlines. Keep the stock artwork sequence intact.
+            # Run them before the filename cases: after those, ready Files
+            # previews are not painted into their tiles (also true on main).
             renderer.thumbnail_detail_cases()
+            renderer.filename_followup_cases()
             renderer.home_small_thumbnail_case()
         finally:
             for path in work.glob('app.log*'):
