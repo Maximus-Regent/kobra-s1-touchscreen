@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 from urllib.parse import parse_qs
+from unittest.mock import patch
 
 from screens_layout import intersect
 
@@ -66,6 +67,26 @@ def touch_tile(r, rect):
     r.touch((x0 + x1) // 2, (y0 + y1) // 2)
 
 
+def check_tiles(r, bounds, *, locked):
+    tiles = move_tiles(r)
+    assert set(tiles) == set(bounds)
+    evidence = []
+    for box in bounds:
+        obj = tiles[box]
+        nodes = list(descendants(obj))
+        label = obj.title.get_text()
+        events = sum(node.get_event_count() for node in nodes)
+        clickable = obj.has_flag(r.lv.OBJ_FLAG.CLICKABLE)
+        assert not any(node.has_flag(r.lv.OBJ_FLAG.CLICKABLE) for node in nodes[1:]), label
+        # One click and five press-feedback/lifecycle handlers on an enabled tile.
+        assert events == (0 if locked else 6) and clickable == (not locked), (label, events, clickable)
+        if locked:
+            assert obj._base_fill[0] == r.main.DIM, label
+        evidence.append({'label': label, 'rect': box, 'nodes': len(nodes),
+                         'events': events, 'clickable': clickable})
+    return evidence
+
+
 def replay(r, baseline):
     app = r.app
     app.nav('controls')
@@ -75,6 +96,7 @@ def replay(r, baseline):
     r.wait(lambda: 'Homed: XYZ' in r.labels())
     idle = sorted(move_tiles(r), key=lambda box: (box[1], box[0]))
     assert len(idle) == 14
+    idle_tiles = check_tiles(r, idle, locked=False) if not baseline else None
 
     r.configure({'toolhead': {'homed_axes': 'xy'}}, post_delay_ms=0)
     r.wait(lambda: (('Homed: XY' if baseline else 'Z isn’t homed') in r.labels()))
@@ -116,33 +138,42 @@ def replay(r, baseline):
         return original_send(*args, **kwargs)
 
     app.moon.send = send
+
+    def tap_locked():
+        for bounds in idle:
+            touch_tile(r, bounds)
+            r.run_for(.10)
+        assert not attempted and len(r.posts()) == requests, (attempted, r.posts()[requests:])
+
     locked_title = 'Move controls are locked' if baseline else 'Locked during print'
     states = {}
     for state in ('printing', 'paused'):
         r.configure({'print_stats': {'state': state, 'filename': fixture.FILENAME}})
         r.wait(lambda: app.pstate() == state)
-        if app.view != ('browse', 'controls'):
+        if state == 'printing':
+            # The worker publishes telemetry before the UI handles the new print.
+            # Let the automatic navigation finish before returning to Controls.
+            r.wait(lambda: app.view == ('print', 'print'))
             app.browse = True
             app.nav('controls')
-        r.wait(lambda: locked_title in r.labels())
-        evidence = []
-        if not baseline:
-            tiles = move_tiles(r)
-            assert set(tiles) == set(idle)
-            for bounds in idle:
-                obj = tiles[bounds]
-                nodes = list(descendants(obj))
-                events = sum(node.get_event_count() for node in nodes)
-                clickable = any(node.has_flag(r.lv.OBJ_FLAG.CLICKABLE) for node in nodes)
-                assert obj._base_fill[0] == r.main.DIM and not events and not clickable, obj.title.get_text()
-                evidence.append({'label': obj.title.get_text(), 'rect': bounds, 'nodes': len(nodes),
-                                 'events': events, 'clickable': clickable})
-        for bounds in idle:
-            touch_tile(r, bounds)
-            r.run_for(.10)
-        assert not attempted and len(r.posts()) == requests, (attempted, r.posts()[requests:])
+        r.wait(lambda: app.view == ('browse', 'controls') and locked_title in r.labels())
+        evidence = check_tiles(r, idle, locked=True) if not baseline else []
+        tap_locked()
         states[state] = {'tiles': evidence, 'taps': len(idle), 'send_calls': len(attempted),
                          'command_requests': len(r.posts()) - requests}
+        if not baseline:
+            # A real print end navigates away. Refresh the retained Controls
+            # region in place to exercise re-registering and removing handlers.
+            controls = app.current
+            with patch.object(app, 'printing', return_value=False):
+                assert app.refresh_parts() and app.current is controls
+                unlocked = check_tiles(r, idle, locked=False)
+                assert unlocked == idle_tiles
+            assert app.refresh_parts() and app.current is controls
+            relocked = check_tiles(r, idle, locked=True)
+            assert relocked == evidence
+            tap_locked()
+            states[state].update(unlocked=unlocked, relocked=relocked, taps=2 * len(idle))
     return {'tabs': tab_tree, 'locked': states}
 
 
@@ -164,7 +195,8 @@ def main():
             assert 'Traceback (most recent call last)' not in r.app_log.read_text()
         finally:
             r.close()
-    print(f'PASS: {len(requests.splitlines())} active command requests and 28 locked taps with zero commands')
+    locked_taps = sum(state['taps'] for state in tree['locked'].values())
+    print(f'PASS: {len(requests.splitlines())} active command requests and {locked_taps} locked taps with zero commands')
 
 
 if __name__ == '__main__':
