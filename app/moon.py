@@ -1424,8 +1424,8 @@ class Moon:
             if self._light_revision != revision:
                 confirmed = self.light
             else:
-                # A failed read leaves the latest acknowledged POST as evidence,
-                # even when that POST belongs to a superseded intent.
+                # Acknowledgement survives a rejection but is discarded when a
+                # later POST may have changed the lamp without confirming it.
                 observed = self._light_ack if confirmed is None else confirmed
                 if observed is not None:
                     self.light = observed
@@ -1495,9 +1495,10 @@ class Moon:
                     self._gcode('M104 S0', timeout=15)
                 except Exception as e:
                     log.error('cool after filament op: %s', e)
-        mmu = self._query({'mmu': ['gate', 'filament']}).get('mmu') or {}
+        mmu = payload.mapping(self._query({'mmu': ['gate', 'filament']}).get('mmu'))
         g = mmu.get('gate')
         filament = (payload.text(mmu.get('filament'), 32) or '').casefold()
+        # A missing filament reading cannot confirm a feed from the gate alone.
         if type(g) is not int or not filament:
             raise MoonReplyError('Invalid filament readback')
         if gate is not None and (g != gate or filament != 'loaded'):
@@ -1577,6 +1578,9 @@ class Moon:
                     self.notice = (kw['done'], False, time.monotonic())
             except Exception as e:
                 failed = True
+                if kind == 'light' and not isinstance(e, MoonError):
+                    with self._command_lock:
+                        self._light_ack = None
                 self._command_error(key, kind, what, kw, e)
             finally:
                 if kind == 'light':

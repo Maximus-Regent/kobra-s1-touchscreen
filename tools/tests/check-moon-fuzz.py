@@ -53,6 +53,8 @@ class Fixture:
         self.requests = deque()
         self.posts = []
         self.command_replies = deque()
+        self.lamp = False
+        self.light_read_error = False
         self.version_replies = {}
         self.version_reads = []
         self.pongs = set()
@@ -141,7 +143,9 @@ class Fixture:
         elif path == '/server/history/list':
             result = {'jobs': self.history}
         elif path == '/machine/device_power/devices':
-            result = {'devices': [{'device': 'chamber_light', 'status': 'off'}]}
+            if self.light_read_error:
+                raise TimeoutError('synthetic light read timeout')
+            result = {'devices': [{'device': 'chamber_light', 'status': 'on' if self.lamp else 'off'}]}
         else:
             raise AssertionError(path)
         return io.BytesIO(json.dumps({'result': result}).encode())
@@ -479,6 +483,97 @@ def malformed_filename(f):
     assert f.posts == sent
 
 
+def filename_flips(f):
+    warning = 'Slot 2 · still empty'
+    resume = 'POST', '/printer/print/resume'
+    sent = list(f.posts)
+    f.change(print_stats={'state': 'paused', 'filename': FILE, 'message': RUNOUT},
+             mmu={'reason_for_pause': RUNOUT})
+    f.wait(lambda: 'Resume anyway' in f.labels())
+    seq = f.app.print_seq
+    f.touch(136, 428, .12)
+    assert f.posts == sent
+    # replies_and_guards exercises the timed hold. Start here at its confirmed action.
+    token = f.client.runout_token
+    assert token is not None
+    f.app.act('resume', what='Resume', runout_hold=token)
+    f.wait(lambda: len(f.posts) > len(sent))
+    assert f.posts == sent + [resume], f.posts
+    # The hold completes while the first printing reply has no filename.
+    f.change(print_stats={'state': 'printing', 'filename': '', 'message': ''},
+             mmu={'reason_for_pause': ''})
+    f.wait(lambda: f.app.pending is None)
+    assert f.app.print_seq == seq and f.app.resume_warning is not None
+    for name in (FILE, BAD_FILENAMES[0], FILE, '', FILE):
+        f.change(print_stats={'filename': name})
+        assert f.fresh() and f.app.print_seq == seq
+        assert f.app.resume_warning is not None
+    f.wait(lambda: warning in f.labels())
+
+    f.change(print_stats={'state': 'paused', 'filename': BAD_FILENAMES[0], 'message': RUNOUT},
+             mmu={'reason_for_pause': RUNOUT, 'action': 'Loading'})
+    f.wait(lambda: warning in f.labels() and 'filament moving' in f.labels())
+    assert not f.client.resume_allowed(f.client.state) and f.client.runout_token is not None
+    assert not f.client.resume_allowed(f.client.state, runout_hold=f.client.runout_token)
+    f.touch(136, 428, 1.15)
+    assert f.posts == sent + [resume] and f.app.print_seq == seq
+    f.change(print_stats={'filename': FILE, 'state': 'complete', 'message': ''},
+             mmu={'reason_for_pause': '', 'action': 'Idle'})
+    f.wait(lambda: f.app.view[0] == 'done')
+    f.change(print_stats={'state': 'printing', 'filename': FILE})
+    f.wait(lambda: f.app.view[0] == 'print')
+    assert f.app.print_seq == seq + 1 and f.app.resume_warning is None
+    assert warning not in f.labels()
+
+
+def light_timeout_after_change(f):
+    f.wait(lambda: f.client.light is False)
+    f.light_read_error = True
+    started, release = threading.Event(), threading.Event()
+
+    def switch_on(_timeout):
+        started.set()
+        assert release.wait(5), 'no queued light follow-up'
+        f.lamp = True
+        return {'result': 'ok'}
+
+    def switch_off(_timeout):
+        f.lamp = False
+        raise TimeoutError('synthetic timeout after switching the light off')
+
+    sent = list(f.posts)
+    f.command_replies.extend((switch_on, switch_off))
+    first = f.client.send('light', on=True, what='Light')
+    try:
+        f.wait(started.is_set)
+        final = f.client.send('light', on=False, what='Light')
+    finally:
+        release.set()
+    f.wait(lambda: final.finished and f.client._light_preview is None)
+    assert first.result is True and final.failed and final.result is None
+    assert f.posts == sent + [('POST', '/machine/device_power/device')] * 2
+    assert f.client.notice[5] == 'Light · no reply'
+    assert f.client.light_status(time.monotonic()) == (f.lamp, False)
+    f.light_read_error = False
+
+
+def missing_filament_readback(f):
+    f.change(print_stats={'state': 'paused', 'message': RUNOUT},
+             mmu={'reason_for_pause': RUNOUT, 'gate_status': [1, 1, 1, 0], 'filament': 'Unloaded'})
+    assert not f.client.resume_allowed(f.client.state)
+    sent = list(f.posts)
+    # The command query has a valid gate, but the requested filament field is absent.
+    filament = f.status['mmu'].pop('filament')
+    try:
+        command = f.client.send('filament', gate=1, cool=False, recovering=True, what='Load')
+        f.wait(lambda: command.finished)
+    finally:
+        f.status['mmu']['filament'] = filament
+    assert command.failed and 'Invalid filament readback' in f.client.notice[0]
+    assert f.posts == sent + [('POST', '/printer/gcode/script')]
+    assert not f.client.resume_allowed(f.client.state)
+
+
 def invalid_metadata_path(f):
     path = 'missing-metadata.gcode'
     f.metadata = []
@@ -575,6 +670,9 @@ def main():
             malformed_filename(f)
             invalid_metadata_path(f)
             malformed_versions(f)
+            filename_flips(f)
+            light_timeout_after_change(f)
+            missing_filament_readback(f)
             assert not f.failures and all(thread.is_alive() for thread in f.workers), f.failures
         finally:
             log = f.log.read_text()

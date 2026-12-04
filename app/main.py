@@ -963,6 +963,7 @@ class App:
         self.heating_heater = None
         self.last_print = None     # {'file','result','duration','progress'}
         self.cur = {}              # live info about the running print
+        self.print_file = ''       # last valid filename for the current print
         self.sel_slot = 0
         self.start_file = None
         self.started_file = None   # what we last asked the printer to print
@@ -1633,12 +1634,14 @@ class App:
             self.paused_by_user = False
         if ps in ACTIVE:
             fn = self.cur_file()
-            if not self.in_print or self.cur.get('file') != fn:   # a new print began (panel, slicer, anywhere)
+            if not self.in_print or (fn and self.print_file and fn != self.print_file):
                 self.in_print = True
                 self.print_seq += 1
                 self.browse = False
-                self.cur = {'file': fn}
+                self.print_file = fn
                 self.resume_warning = None
+            self.print_file = fn or self.print_file
+            self.cur['file'] = fn
             if self.resume_warning is not None:
                 self.update_resume_warning(st)
             self.cur['progress'] = self.progress()
@@ -1683,7 +1686,7 @@ class App:
             self.pending = None
             if k == 'pause' and done:
                 self.paused_by_user = True
-            if done and p.get('resume_warning') is not None and p['override_file'] == self.cur_file():
+            if done and p.get('resume_warning') is not None and p['override_seq'] == self.print_seq:
                 self.resume_warning = p['resume_warning']
                 self.update_resume_warning(self.st())
             if k == 'start':
@@ -1727,7 +1730,7 @@ class App:
                 # Inserting a spool can reveal a stale Loaded reading from before the runout.
                 waiting_for_unload = mmu.get('gate') == slot and str(mmu.get('filament', '')).casefold() == 'loaded'
                 pending['resume_warning'] = slot, waiting_for_unload
-                pending['override_file'] = self.cur_file()
+                pending['override_seq'] = self.print_seq
         if kind == 'start':
             # A retry can begin while the last job still reports cancelled.
             pending['prior_stats'] = self.st().get('print_stats')
