@@ -35,14 +35,17 @@ Each script writes into `app/` by default. Set `OUT=<dir>` to build elsewhere. A
 ## Boot assets
 
 `boot_player/build_frames.py` bakes `app/boot-assets/` from the Home turntable: panel-native rotated frames,
-the status plates, the pulse animation and the SSID glyph atlas. It needs Python 3 with Pillow and the icon
-pipeline in [`tools/icons`](../tools/icons/) (run its `build.sh` first). Install liblz4 on the build host to
-bake from an LZ4 Home pack.
+the status plates, the pulse animation and the SSID glyph atlas. It uses the shipped A8 icon pack in
+`app/assets/icons/` and the fixed 24 px coverage mask `boot_player/loader-circle.a8` for the boot-only loader.
+The mask was fitted from `boot_player/loader-circle.svg`, which is kept as a source reference.
+Install Python 3 with Pillow and Raqm (Ubuntu 24.04's `python3-pil`) and liblz4 to bake from the shipped Home pack.
 
 ```sh
 python3 native/boot_player/build_frames.py            # reads app/hero/kobra_printer, writes native/boot_player/out/
 cp native/boot_player/out/*.raw native/boot_player/out/*.lvraw native/boot_player/out/hero.* app/boot-assets/
+bash scripts/verify.sh --update
+python3 -B tools/tests/check-home-pack.py
 ```
 
-Rebake the boot assets whenever the hero pack changes, or the boot-to-Home handoff will no longer match pixel
-for pixel.
+Rebake after changing the Home pack, boot fonts or boot icon inputs. The Home pack test rebuilds the boot assets
+in a temporary directory and compares them byte for byte with the checked-in bundle.

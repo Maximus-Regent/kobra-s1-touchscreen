@@ -56,7 +56,8 @@ KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-runout-resume.py
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py --rapid
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py --reconnect
-python3 -B tools/tests/check-home-pack.py  # Pillow and liblz4
+python3 -B tools/tests/check-home-pack.py  # Pillow with Raqm and liblz4
+KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-boot-handoff.py  # host cc and hero codec
 ```
 
 ### Startup token budget

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Verify base-frame transcodes preserve boot pixels, layers and atomic output."""
+"""Verify Home transcodes and reproduce the shipped boot assets."""
+from filecmp import cmp
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 import zlib
+
+from PIL import features
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "native/boot_player"))
@@ -114,6 +118,23 @@ class HomePackTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid base frame"):
             transcode_hero(self.source, output, "raw")
         self.assertFalse(output.exists())
+
+
+class BootAssetsTest(unittest.TestCase):
+    @unittest.skipUnless(features.check_feature('raqm'), 'boot asset rebuild requires Pillow with Raqm')
+    def test_rebuild_matches_shipped_assets(self):
+        shipped = ROOT / 'app/boot-assets'
+        with TemporaryDirectory(prefix='kobra-boot-assets-') as directory:
+            work = Path(directory)
+            output = work / 'assets'
+            subprocess.run([sys.executable, '-B', ROOT / 'native/boot_player/build_frames.py',
+                            '--output', output, '--preview', work / 'preview'], check=True)
+            self.assertEqual(sorted(p.name for p in output.iterdir()),
+                             sorted(p.name for p in shipped.iterdir()))
+            for file in sorted(output.iterdir()):
+                with self.subTest(asset=file.name):
+                    self.assertTrue(cmp(file, shipped / file.name, shallow=False),
+                                    f'{file.name} differs from a fresh boot build')
 
 
 if __name__ == "__main__":
