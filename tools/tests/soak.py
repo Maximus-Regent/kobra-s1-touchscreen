@@ -196,13 +196,16 @@ class Workload:
         lvgl.display.set_rotation = rotate
         import heap_trim
         import hero3d
+        import idle_work
         import memory_budget
         import printmode
         import ui_motion
+        import ui_type
 
         self.clock = Clock()
         for module in (self.ui, moon, printmode, ui_motion, heap_trim, hero3d):
             module.time = self.clock
+        idle_work.monotonic = ui_type.monotonic = self.clock.monotonic
         self.errors = Errors()
         logging.getLogger().addHandler(self.errors)
         sys.unraisablehook = lambda error: self.errors.record(error.exc_value)
@@ -232,7 +235,7 @@ class Workload:
         from thumb_cache import PIXEL_BYTES, files_cache_name
 
         # Exercise mmap, tile bindings and pressure eviction with real cache entries.
-        for index, record in enumerate(FILES):
+        for index, record in enumerate(self.app.moon.files):
             pixels = bytes((30 + index * 12, 70, 130, 255)) * (PIXEL_BYTES // 4)
             self.app.files_thumbs.flash.store(files_cache_name(moon.file_revision(record)), pixels)
         assert self.app.screens[self.ui.BROWSE_VIEWS['home']].hero3d is not None

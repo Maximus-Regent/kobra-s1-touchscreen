@@ -84,35 +84,59 @@ class CacheShedTest(unittest.TestCase):
 
     def test_trim_requests_do_not_move_a_pending_trim(self):
         timer, trim = Mock(), Mock()
-        app = SimpleNamespace(touching=Mock(return_value=True), modal_open=lambda: False, last_touch=0)
+        create_timer = Mock(return_value=timer)
+        app = SimpleNamespace(touching=Mock(return_value=False), modal_open=Mock(return_value=False), last_touch=0)
         busy = Mock(return_value=False)
         with patch('ctypes.CDLL', return_value=SimpleNamespace(malloc_trim=trim)), \
-                patch('os.confstr', return_value=None), patch('heap_trim.time.monotonic', return_value=40):
+                patch('os.confstr', return_value=None), patch('heap_trim.time.monotonic', return_value=40) as clock, \
+                patch('idle_work.monotonic', clock):
             manager = HeapTrim()
-            manager.start(SimpleNamespace(timer_create=lambda *_: timer), app, busy=busy)
-            manager.request(after_shed=True)
-            manager._when_idle(timer)
-            trim.assert_not_called()
-            app.touching.return_value = False
-            manager._when_idle(timer)
+            manager.start(SimpleNamespace(timer_create=create_timer), app, busy=busy)
+            fire = create_timer.call_args.args[0]
+            timer.set_period.assert_called_once_with(2000)
+            clock.return_value = 42
+            fire(timer)
             trim.assert_called_once_with(0)
 
             manager.request()
+            timer.set_period.assert_called_with(30_000)
+            clock.return_value = 43
+            timer.reset.reset_mock()
+            manager.request()
+            manager.schedule(False)
+            timer.reset.assert_not_called()
+
             manager.request(after_shed=True)
+            timer.set_period.assert_called_with(1000)
             timer.reset.assert_called_once()
-            timer.resume.assert_called_once()
-            busy.return_value = True
-            manager._when_idle(timer)
+            clock.return_value = 44
+            app.modal_open.return_value = True
+            fire(timer)
             trim.assert_called_once()
+            self.assertIsNone(manager.timer.at)
+
+            app.modal_open.return_value = False
+            app.last_touch = 46
+            clock.return_value = 47
+            manager.schedule(False)
+            timer.set_period.assert_called_with(1000)
+            clock.return_value = 48
+            busy.return_value = True
+            fire(timer)
+            trim.assert_called_once()
+            timer.set_period.assert_called_with(2000)
+            clock.return_value = 50
             busy.return_value = False
-            manager._when_idle(timer)
+            fire(timer)
             self.assertEqual(trim.call_count, 2)
 
             manager.warmup_done()
-            manager._when_idle(timer)
+            timer.set_period.assert_called_with(2000)
+            clock.return_value = 52
+            fire(timer)
             manager.warmup_done()
             self.assertEqual(trim.call_count, 3)
-            self.assertEqual(timer.resume.call_count, 2)
+            self.assertFalse(manager.pending)
 
     def test_memavailable_reuses_fd_and_observes_changes(self):
         with tempfile.TemporaryFile() as source, patch.object(kms_display, '_MEMINFO_FD', source.fileno()):

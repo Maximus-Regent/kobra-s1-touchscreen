@@ -58,6 +58,7 @@ from boot_handoff import native_image, wait_hero, wait_status
 from hero_layout import HOME_HERO_RECT
 from waiting_art import STATUS_X, STATUS_W
 from heap_trim import HeapTrim  # noqa: E402
+from idle_work import GlyphIdle
 from fbdev_180 import DisplayPipeline
 from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SNAPSHOT_LIMIT, available_kib
 from memory_budget import (GROW_KIB, GROW_MARGIN_KIB, LEAN_SHED, REARM_KIB, TINT_CANCEL_KIB, TINT_RESERVE_KIB,
@@ -1064,6 +1065,7 @@ class App:
         self.fails = []
         self.stock_watch = None
         self.update_deadline = 0.0
+        self.glyph_idle = GlyphIdle(lv, self, MOTION, safe)
         self.update_timer = lv.timer_create(safe(self.update_due), 0, None)
         _thumb_cache.enable_files(
             os.path.join(self.moon.cache_dir, 'files-xrgb-v1'),
@@ -2195,22 +2197,24 @@ class App:
         # until a producer publishes new data. Explicit navigation always checks.
         moon = self.moon
         last = screen.last_parts
-        read_ahead = self.files_thumbs.allow_read_ahead
-        hero = getattr(screen, 'hero3d', None)
-        lamp_changed = hero is not None and hero.ok and not hero.boot_frozen and hero.variant != bool(moon.light)
-        face_pending = (hero is not None and hero.ok and hero.image is not None and not hero.boot_frozen
-                        and self.first_frame_rendered and hero.display_status is None)
-        return (lamp_changed or face_pending or (self.memory_budget is None and
-                                 getattr(screen, 'files_read_ahead', read_ahead) != read_ahead) or
-                getattr(screen, 'files_ready', self.files_thumbs.ready_revision) != self.files_thumbs.ready_revision or
-                last is None or (last[0] is not self._state and
-                                 not (thermals and self.same_except_measured_temperature(last[0], self._state))) or
+        if (last is None or (last[0] is not self._state and
+                             not (thermals and self.same_except_measured_temperature(last[0], self._state))) or
                 last[1] != self.frame_pending or
                 last[2] != moon.files_ver or last[3] != moon.meta_ver or last[4] is not moon.net or
                 last[5] != moon.busy.get('filament') or last[6] != moon.busy.get('move') or
                 last[7] != moon.busy.get('dryer') or
                 (screen.key == BROWSE_VIEWS['settings'] and last[8] != (moon.versions, moon.versions_checked)) or
-                (screen.key in COMMAND_PARTS and last[9] != moon.command_version))
+                (screen.key in COMMAND_PARTS and last[9] != moon.command_version)):
+            return True
+        ready = self.files_thumbs.ready_revision
+        if getattr(screen, 'files_ready', ready) != ready or (self.memory_budget is None and
+                (ahead := getattr(screen, 'files_read_ahead', None)) is not None
+                and ahead != self.files_thumbs.allow_read_ahead):
+            return True
+        hero = getattr(screen, 'hero3d', None)
+        return (hero is not None and hero.ok and not hero.boot_frozen and
+                (hero.variant != bool(moon.light) or
+                 (hero.image is not None and self.first_frame_rendered and hero.display_status is None)))
 
     def refresh_parts(self):
         moon = self.moon
@@ -2800,19 +2804,23 @@ class App:
     def next_update(self, now):
         # Bound the fallback interval even if no state or animation is due.
         deadline = now + 60
-        offline = self.initial_status_deadline if self.view == BOOT_VIEW else self.offline_deadline()
-        if offline is not None and now < offline:
-            deadline = min(deadline, offline)
+        view = self.view
+        mode = view[0]
+        offline = self.initial_status_deadline if view == BOOT_VIEW else self.offline_deadline()
+        if offline is not None and now < offline < deadline:
+            deadline = offline
         finger = self.touching()
         modal = self.modal_open()
-        wall = time.time()
-        if self.view == VIEWS['offline']:
+        visible = not (self.dimmed or modal)
+        self.heap_trim.schedule(finger or modal)
+        self.glyph_idle.schedule(now, finger or not visible or self._wake_pending)
+        if view == VIEWS['offline']:
             for since, seconds in ((self.moon.offline_since, 45), (self.startup_since, 90)):
                 if since is not None and now < since + seconds:
                     deadline = min(deadline, since + seconds)
-        elif not self.dimmed and not modal and not self._state.get('stale'):
-            deadline = min(deadline, now + 60 - wall % 60)
-            if self.view[0] == 'done' or (self.view[0] in ('browse', 'print') and self.printing()):
+        elif visible and not self._state.get('stale'):
+            deadline = min(deadline, now + 60 - time.time() % 60)
+            if mode == 'done' or (mode in ('browse', 'print') and self.printing()):
                 # Raw telemetry can change without a wake when its rounded value stays the same.
                 deadline = min(deadline, now + 5)
         if self.pending is not None:
@@ -2825,11 +2833,11 @@ class App:
         if now < (light_deadline := self.moon.light_deadline) < deadline:
             deadline = light_deadline
         for target, command in self.targets.values():
-            if (target > 0 or self.view == BROWSE_VIEWS['controls']) and now < command.started + 4 < deadline:
-                deadline = command.started + 4
+            if (target > 0 or view == BROWSE_VIEWS['controls']) and now < (due := command.started + 4) < deadline:
+                deadline = due
         if not finger:
             if (not self.dimmed and not self._wake_pending and not getattr(self.pointer, 'physical_down', False)
-                    and self.view[0] in ('browse', 'print', 'done')):
+                    and mode in ('browse', 'print', 'done')):
                 deadline = min(deadline, self.last_touch + DIM_AFTER)
             if not self.toast_modal and self.toast_key is not None and now < self.toast_key[1] + BANNER_SECONDS:
                 deadline = min(deadline, self.toast_key[1] + BANNER_SECONDS)
@@ -2842,28 +2850,27 @@ class App:
                     deadline = self.retry_at
                 if (self.memory_budget is None and not self.printmode.lean_requested(now)
                         and not self.memory_pressure and not self.dimmed
-                        and self.current is self.screens.get(self.view) and self.frame_pending is None
-                        and self.prebuild_views and self.view != VIEWS['offline']):
+                        and self.current is self.screens.get(view) and self.frame_pending is None
+                        and self.prebuild_views and view != VIEWS['offline']):
                     deadline = min(deadline, max(now + IDLE_WORK_GAP, self.idle_work_deadline(), self.prebuild_at))
-        if not finger and not modal and not self.dimmed and not self._wake_pending:
-            if self.memory_budget is None or self.view == BROWSE_VIEWS['files']:
+        if not finger and visible and not self._wake_pending:
+            if self.memory_budget is None or view == BROWSE_VIEWS['files']:
                 deadline = min(deadline, self.files_thumbs.retry_deadline())
-            deadline = min(deadline, self.glyph_warmup_at(now))
-            idle_at = self.idle_work_deadline()
-            if self.memory_budget is None and not self.printmode.lean_requested(now) and now < idle_at:
+            if (self.memory_budget is None and not self.printmode.lean_requested(now)
+                    and now < (idle_at := self.idle_work_deadline())):
                 deadline = min(deadline, idle_at)
-            screen = self.screens.get(self.view)
+            screen = self.screens.get(view)
             if screen is not None and screen is self.current and screen.wake_deadline is not None:
                 wake_at = screen.wake_deadline()
                 if wake_at is not None and now < wake_at:
                     deadline = min(deadline, wake_at)
-        if self.view == BROWSE_VIEWS['filament'] and self.dry_started and not modal and not self.dimmed:
+        if view == BROWSE_VIEWS['filament'] and self.dry_started and visible:
             started, minutes = self.dry_started
-            if (left := started + minutes * 60 - wall) > 0:
+            if (left := started + minutes * 60 - time.time()) > 0:
                 dryer = self.dryer()
                 if dryer['on'] and not dryer['left']:
                     deadline = min(deadline, now + left % 60 + .001)
-        return min(deadline, self.printmode.deadline(now, busy=finger or modal or self.dimmed))
+        return min(deadline, self.printmode.deadline(now, busy=finger or not visible))
 
     def glyph_warmup_at(self, now):
         budget = self.memory_budget
@@ -3025,13 +3032,6 @@ class App:
                     warm_preview(self, self.current)
                 if HOTPATH_TUNING and self.printmode.speculative:
                     self.collect_idle_garbage(now)
-                if now >= self.glyph_warmup_at(now):
-                    scanout = getattr(self.display_pipeline, 'scanout', None)
-                    if (MOTION.tracks or self.idle_input_pending() or getattr(scanout, 'busy', False)
-                            or (self.snapshots is not None and self.snapshots.transition is not None)):
-                        self.glyph_warmup.next_at = now + .2
-                    else:
-                        self.glyph_warmup.step()
         if (self.memory_budget is None and not finger and not self.dimmed and not self._wake_pending
                 and not self.modal_open() and want != BROWSE_VIEWS['files']):
             if not self.files_cache_lean and want[0] == 'browse':
