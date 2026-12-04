@@ -12,6 +12,9 @@ their digests in [`SHA256SUMS`](SHA256SUMS).
 | [`hero_display/`](hero_display/) | `app/libhero_display.so` | Composites the live status face onto the printer's own screen in the Home hero, using the pack's per-frame gain and uv layers | clang 18 + lld, uClibc ARM sysroot (plus host `cc` for tests) |
 | [`snapshot_repair/`](snapshot_repair/) | `app/artifacts/snapshot_repair.so` | Clipped LVGL redraw of a stale slide destination into its retained CMA snapshot page | clang 18 + lld, uClibc ARM sysroot, pinned LVGL source and stock `lv_conf.h` |
 | [`tint_worker/`](tint_worker/) | `app/hero_tint_worker` | Bakes filament-tinted hero frames into the cache at nice +19. Exits if the app exits or `MemAvailable` drops below its floor (63 MiB, or 44 MiB in adaptive mode). | `arm-linux-gnueabihf-gcc`, static, zlib 1.3.1 and LZ4 1.10.0 (checksum-verified) |
+
+The tint worker and the Python fallback use LZ4 fast for LZ4 cache entries. The offline Home pack uses
+LZ4-HC to reduce its shipped size. Both encoders produce blocks readable by the same decoder.
 | [`boot_player/`](boot_player/) | `app/boot-player` | Draws the boot and Wi-Fi wait screen straight to fb0 before Python starts, and hands its last frame to the app | `arm-linux-gnueabihf-gcc`, static |
 
 All targets build for `-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard`.
