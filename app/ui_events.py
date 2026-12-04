@@ -3,16 +3,13 @@ import os
 import select
 
 
-# Wake sources share one pipe. Keep the event bytes unique, including the
-# stock-pause (0x83) and live-status (0x84) events in flight.
-FILES_SOURCES_CHANGED = b'\x85'
-
 WAKE = b'\0'
 GROWTH_READY = b'\x80'
 GROWTH_INVALIDATED = b'\x81'
 MEMORY_CHANGED = b'\x82'
 STOCK_PAUSED = b'\x83'
 LIVE_STATUS = b'\x84'
+FILES_SOURCES_CHANGED = b'\x85'
 
 # Each event has a byte on the shared pipe. Keep new event constants above this check.
 _events = tuple(value for name, value in globals().items() if name.isupper() and isinstance(value, bytes))
