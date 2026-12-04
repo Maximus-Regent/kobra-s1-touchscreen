@@ -140,7 +140,8 @@ both modes. `gklib` runs at nice −5 and the UI never goes below 0.
 
 Both modes coalesce new display values over one LVGL frame. Moonraker keeps raw readings at full resolution.
 In LEAN, routine label refreshes run at most twice a second. Print attention and pending command changes can
-refresh immediately. A visible live view refreshes within five seconds even when the raw sample produces no wake.
+refresh immediately. While a print is active or Done is visible, awake live views refresh within five seconds
+even when the raw sample produces no wake.
 
 ## Memory
 

@@ -58,6 +58,8 @@ Every PR updates the `Unreleased` section.
 ### Fixed
 
 - Fit Home print progress and time remaining on two fixed lines with 16 px of card padding.
+- Skip five-second telemetry refreshes on idle browse tabs. Keep the fallback during an active print or on Done.
+- Show the no-preview icon on Print when the file's metadata arrives without a preview.
 
 - Release temporary LVGL text measurement points so Files paging and other screen updates keep memory bounded.
 

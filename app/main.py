@@ -2787,7 +2787,7 @@ class App:
                     deadline = min(deadline, since + seconds)
         elif not self.dimmed and not modal and not self._state.get('stale'):
             deadline = min(deadline, now + 60 - wall % 60)
-            if self.view[0] in ('browse', 'print', 'done'):
+            if self.view[0] == 'done' or (self.view[0] in ('browse', 'print') and self.printing()):
                 # Raw telemetry can change without a wake when its rounded value stays the same.
                 deadline = min(deadline, now + 5)
         if self.pending is not None:
@@ -5106,7 +5106,8 @@ class App:
                 self.surfaces.clear_copies()
             changed = title.update((fn, now_paused, acc), self.print_title, fn, now_paused, acc,
                                    motion=swap)
-            changed = thumb.update((fn, thumbnail_key(metadata)), draw_thumb, metadata) or changed
+            changed = thumb.update((fn, thumbnail_key(metadata), metadata is not None),
+                                   draw_thumb, metadata) or changed
             if phase_changed:
                 paused = now_paused
                 tint_readout(TX3 if paused else TX)

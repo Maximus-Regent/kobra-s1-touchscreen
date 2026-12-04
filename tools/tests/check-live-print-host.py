@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Print telemetry pacing, bar phase changes and the fallback refresh on host LVGL."""
+"""Verify Print telemetry pacing, fallback refresh and late metadata on host LVGL."""
 import os
 from pathlib import Path
 import runpy
@@ -43,6 +43,16 @@ def run(base, work):
         device.set_display(app.disp)
         return SimpleNamespace(indev=device, reports=SimpleNamespace(queue=[]))
 
+    wells = []
+    thumb_box = main.thumb_box
+
+    def record_print_well(parent, x, y, width, height, metadata, **style):
+        well = thumb_box(parent, x, y, width, height, metadata, **style)
+        if (width, height) == (256, 136):
+            wells.append(well)
+        return well
+
+    main.thumb_box = record_print_well
     main.Moon = FixtureMoon
     main.App.create_pointer = pointer
     app = main.App()
@@ -110,6 +120,14 @@ def run(base, work):
     pump(deadline + .15)
     assert app.cur['duration'] == 11, 'The fallback should consume the latest raw duration'
     print('PASS Print fallback: a suppressed reading reaches the UI within the five-second interval')
+    assert wells[-1].get_child(0).has_flag(lv.OBJ_FLAG.HIDDEN), 'Loading should show an empty well'
+    name = app.cur_file()
+    app.moon._meta[name] = {'_revision': (name, 0, 0), 'time': 1750}
+    app.moon.meta_ver += 1
+    app.moon.notify()
+    pump(time.monotonic() + .7)
+    assert not wells[-1].get_child(0).has_flag(lv.OBJ_FLAG.HIDDEN), 'Late metadata should show the no-preview icon'
+    print('PASS Print thumbnail: late metadata without a preview reveals the placeholder')
     assert 'Traceback' not in (work / 'app.log').read_text()
 
 
