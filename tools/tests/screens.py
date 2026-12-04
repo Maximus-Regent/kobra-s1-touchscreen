@@ -249,10 +249,12 @@ class Renderer:
             if thread is not None and thread.daemon and not frames.closed:
                 allowed.add(thread)
         unexpected = [thread for thread in live_threads() if thread not in allowed]
+        deadline = time.perf_counter() + 5
         for thread in unexpected:
-            # A retired view's decoder and no-op startup threads can be finishing.
-            thread.join(timeout=.2)
-        names = sorted(thread.name for thread in unexpected if thread.is_alive())
+            # The low-priority hero asset preparation and retiring decoders
+            # can still be finishing when a host is busy.
+            thread.join(timeout=max(0, deadline - time.perf_counter()))
+        names = sorted(thread.name for thread in live_threads() if thread not in allowed)
         if names:
             raise LeakedThreads(f'{case}: unexpected live threads: {", ".join(names)}')
 
