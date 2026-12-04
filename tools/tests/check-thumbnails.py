@@ -16,6 +16,7 @@ import statistics
 import tempfile
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from PIL import Image, ImageDraw
@@ -318,16 +319,32 @@ def run(base, output, repeats, prefetch, native_scaler):
             window._attempts.clear()
             visit(1, 'flash-forward', lambda: app.files_turn(1))
 
-        app.open_start(files[0]['path'])
+        name = files[0]['path']
+        start_preview_height = getattr(main, 'PREVIEW_H', 224)
+        if candidate:
+            pump(lambda: not cache.waiting and cache.pending is None)
+            app.last_touch = time.monotonic() - main.IDLE_TOUCH_GAP
+            home = app.screens[main.BROWSE_VIEWS['home']]
+            ready_tints = SimpleNamespace(hero=SimpleNamespace(cache_sig=None), service=FixtureMoon.quiet,
+                                          ready=lambda: True)
+            with patch.object(home, 'rich_tints', ready_tints, create=True):
+                app.warm_rich_previews()
+            assert cache.waiting, 'Idle warm-up did not queue a Start preview'
+            pump(lambda: not cache.waiting and cache.pending is None)
+            warmed = set(cache.entries)
+
+        app.open_start(name)
+        if candidate:
+            assert not cache.waiting and cache.pending is None, 'Opening warmed Start queued a preview decode'
+            assert any(key in warmed and key.width == 256 and key.height == start_preview_height
+                       and entry.users > 0 for key, entry in cache.entries.items())
+            print('Start used its warmed preview without queuing a decode', flush=True)
         pump(lambda: app.view[1] == 'start' and all(key in cache.entries for key in cache.live.values()))
         dwell(.08)
         screenshot('start')
         if candidate:
-            assert any(key.width == 256 and key.height == 224 and entry.users > 0
-                       for key, entry in cache.entries.items())
             # The timing routes ran in RICH. Let the real print transition enter LEAN.
             app.printmode.enabled = True
-        name = files[0]['path']
         app.moon.state = {**checks.READY,
                            'print_stats': {'state': 'printing', 'filename': name, 'print_duration': 650,
                                            'total_duration': 650, 'info': {'current_layer': 62, 'total_layer': 240}},
@@ -355,7 +372,7 @@ def run(base, output, repeats, prefetch, native_scaler):
             pump(lambda: app.view[1] == 'files')
             app.open_start(files[1]['path'])
             pump(lambda: app.view[1] == 'start' and any(
-                key.height == 224 and entry.users > 0 for key, entry in cache.entries.items()))
+                key.height == start_preview_height and entry.users > 0 for key, entry in cache.entries.items()))
             app.browse = False
             app.request_update()
             pump(print_retired_browse)

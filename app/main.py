@@ -3709,7 +3709,7 @@ class App:
                 return
             self.growth_previews = iter(revisions)
         for revision in self.growth_previews:
-            if _thumb_cache.preview_full(256, 224):
+            if _thumb_cache.preview_full(256, PREVIEW_H):
                 break
             if self.idle_input_pending():
                 self.growth_previews = None
@@ -3717,7 +3717,7 @@ class App:
                 return
             meta = self.moon.file_metadata(revision)
             source = thumbnail_source(meta) if meta else None
-            if source is not None and _thumb_cache.prewarm(source, 256, 224, radius=R_CARD, background=WELL, outside=BG):
+            if source is not None and _thumb_cache.prewarm(source, 256, PREVIEW_H, radius=R_CARD, background=WELL, outside=BG):
                 return
             if self.memory_budget.growth_blocked_at is not None:
                 break
