@@ -1652,7 +1652,7 @@ class App:
             source, started_ns = self.wake_trace
             event = 'frame deadline expired' if expired else 'first interactive frame'
             log.info('[wake] %s %s %.1fms', source, event, (available_ns - started_ns) / 1e6)
-        self.brightness.fade_to(255, BACKLIGHT_WAKE_S)
+        self.brightness.fade_to(255, BACKLIGHT_WAKE_S, immediate=not expired)
         if self.memory_budget is not None:
             self.schedule_growth()
         self.request_update()

@@ -134,15 +134,13 @@ def run(work):
     assert app.toast_obj is scrim
     app.dismiss_toast()
 
-    banner = notice('Fixture info', False)
-    if app.surfaces.allowed('banner'):
-        deadline = time.monotonic() + .15
-        while style(banner, 'TRANSLATE_Y', 0) == banner.banner_edge and time.monotonic() < deadline:
-            pump(.002)
-    # Press the visible part of the entering banner and drag beyond its bounds.
+    banner = notice('Fixture info with a second line to exercise the first frame of a wide banner.', False)
     target = banner.get_child(0)
+    label = target.get_child(0)
     app.scr.update_layout()
     area = lv.area()
+    label.get_coords(area)
+    assert area._pointer[0].y1 >= 0, 'banner text was clipped on its first frame'
     target.get_coords(area)
     drag_out(target, banner, 'banner', (300, max(1, area._pointer[0].y2 - 4)), (300, 110))
     assert app.toast_obj is banner

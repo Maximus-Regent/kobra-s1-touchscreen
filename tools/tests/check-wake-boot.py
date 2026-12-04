@@ -179,6 +179,8 @@ def run(base, case, work, status_delay):
 
         until(lambda: not app._wake_pending, wake_step)
         assert not app._wake_pending and presented
+        if case != 'fallback':
+            assert len(brightness) == 1 and main.DIM_LEVEL < brightness[0][0] < 255, brightness
         expected = {'done': 'done', 'error': 'error', 'runout': 'print'}.get(case, 'browse')
         assert presented[0][0] == expected, presented
 
@@ -208,6 +210,7 @@ def run(base, case, work, status_delay):
             app.wake_deadline = time.monotonic() - 1
             app.service_display_wake()
             assert not app._wake_pending and len(presented) == before
+            assert brightness[-1][0] == main.DIM_LEVEL, 'expired guard advanced the first write'
             app.snapshots = None
             until(lambda: brightness[-1][0] == 255, input_step)
 

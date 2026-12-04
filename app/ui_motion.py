@@ -157,7 +157,7 @@ class BrightnessRamp:
         self.timer = lv.timer_create(self.step, BACKLIGHT_STEP_MS, None)
         self.timer.pause()
 
-    def fade_to(self, target, duration):
+    def fade_to(self, target, duration, *, immediate=False):
         if self.supported is None:
             self.supported = self.can_ramp()
         self.target = target
@@ -170,6 +170,8 @@ class BrightnessRamp:
         self.duration = duration
         self.timer.reset()
         self.timer.resume()
+        if immediate:
+            self.step(self.timer, immediate=True)
 
     def set_level(self, level):
         if self.write(level) is False:
@@ -177,11 +179,15 @@ class BrightnessRamp:
         self.level = level
         return True
 
-    def step(self, timer):
-        progress = min(1., (time.monotonic() - self.started) / self.duration)
+    def step(self, timer, *, immediate=False):
+        elapsed = BACKLIGHT_STEP_MS / 1000 if immediate else time.monotonic() - self.started
+        progress = min(1., elapsed / self.duration)
         eased = progress * progress * (3 - 2 * progress)
         level = round(self.origin + (self.target - self.origin) * eased)
-        if level != self.level and not self.set_level(level):
+        if immediate and level == self.origin:
+            level += 1 if self.target > self.origin else -1
+        # A timer tick can round below the first step that was written ahead of the curve.
+        if (level - self.level) * (self.target - self.origin) > 0 and not self.set_level(level):
             self.supported = False
             self.set_level(self.target)
             timer.pause()
@@ -436,12 +442,19 @@ class SurfaceMotion:
 
     def animate(self, panel, start, end, spec, *, dialog=False, closing=False):
         modal = spec is MODAL_IN
+        steps = MODAL_STEPS
+        if modal and not dialog:
+            # Large sheets need at most one intermediate position before settling.
+            spec = .040, ease_out
+            steps = 2
+        elif spec is BANNER_IN:
+            start = max(start, -8)  # Keep the label on screen during the entrance.
         last = None
 
         def draw(t):
             nonlocal last
             if modal:
-                t = round(t * MODAL_STEPS) / MODAL_STEPS
+                t = round(t * steps) / steps
             y = round(start + (end - start) * t)
             state = t if dialog else y
             if state == last:
