@@ -92,12 +92,15 @@ and no banding. A bake-time 6-bit ordered dither matches the panel glass.
 
 **How the runtime assets are built:**
 
-- **Home hero.** A 72-frame turntable, 336×428, elevation 18°, in two light states. Each frame carries a filament
-  strand patch and an A8 tint mask, so the app can recolour the feed tube to whatever is loaded. Frames ship as
-  zlib-packed XRGB8888 (`app/hero/kobra_printer/`).
+- **Home hero.** A 72-frame turntable, 340×428, elevation 18°, in two light states. Each frame carries a filament
+  strand patch and an A8 tint mask, so the app can recolour the feed tube to whatever is loaded. The studio
+  renders at 4× supersampling. Home draws the finished LZ4-packed XRGB8888 frames at native panel size
+  (`app/hero/kobra_printer/`).
 - **ACE Pro.** One straight-front still, 384×296. A base with all spools black, plus per-slot additive spool masks,
   empty-bay patches for every run of adjacent empty slots, and per-slot tray-LED glows (`app/assets/ace/`).
 - **Boot frames.** The same turntable baked into panel-native boot frames by `native/boot_player/build_frames.py`.
+
+<img src="media/renders/home-hires-before-after.png" alt="Home hero before and after at 4× nearest-neighbour" width="760">
 
 ### Hero r4.1 and live status faces
 

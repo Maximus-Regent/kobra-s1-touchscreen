@@ -3,7 +3,6 @@
 #include <stdint.h>
 
 #include "lz4.h"
-#include "lz4hc.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -19,7 +18,7 @@ EXPORT int kobra_lz4_encode(const void *src, size_t src_bytes, void *dst, size_t
 {
     if (!src_bytes || !dst_bytes || src_bytes > LZ4_MAX_INPUT_SIZE || dst_bytes > INT_MAX)
         return 0;
-    return LZ4_compress_HC(src, dst, (int)src_bytes, (int)dst_bytes, LZ4HC_CLEVEL_DEFAULT);
+    return LZ4_compress_default(src, dst, (int)src_bytes, (int)dst_bytes);
 }
 
 EXPORT void kobra_expand_mask(uint8_t *dst, const uint8_t *alpha, unsigned width, unsigned height, int dark)

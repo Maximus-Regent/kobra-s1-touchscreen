@@ -4,9 +4,8 @@ A procedural, photoreal Blender model of the Anycubic Kobra S1 Combo: the S1 pri
 four spools. The whole scene is built from code, with no hand-edited `.blend`. It's pre-rendered into the two
 runtime assets the app ships:
 
-- **Home hero, the printer alone.** A 72-frame turntable, 336×428, drawn 1:1 at (104, 52). Every frame comes in
-  light-on and light-off states, plus a filament-strand patch and tint mask, so the feed tube shows the loaded
-  filament's real colour. → `app/hero/kobra_printer/`
+- **Home hero, the printer alone.** A 72-frame turntable, 340×428, drawn 1:1 at (100, 52). Every frame comes in
+  light-on and light-off states, with native-pixel filament tint layers and a UV-mapped live display. → `app/hero/kobra_printer/`
 - **ACE Pro, for the Filament screen.** One straight-front still, 384×296, with per-slot spool tint masks,
   empty-bay patches and tray-LED glows. → `app/assets/ace/`
 
@@ -19,7 +18,7 @@ runtime assets the app ships:
 | `blender/build_kobra.py` | Builds the scene (modules → rig → look-dev) and saves `blender/kobra_s1_combo.blend` (tracked in Git LFS; a rebuild overwrites it) |
 | `blender/kobra/common.py`, `materials.py` | Scene conventions, geometry helpers, the thin-glass shader, palette and slot colours |
 | `blender/kobra/body.py`, `interior.py`, `ace.py` | S1 exterior, chamber (CoreXY, toolhead, bed), ACE Pro and spools |
-| `blender/kobra/rig.py`, `look.py`, `studio.py` | Cycles setup (OptiX → CUDA → Metal → CPU), look-dev materials, product-studio lighting |
+| `blender/kobra/rig.py`, `look.py`, `studio.py` | Cycles setup (OptiX → CUDA → CPU), look-dev materials, product-studio lighting |
 | `blender/kobra/printer_only.py` | The Home hero scene: hides the ACE, adds the PTFE feed-tube shader, the loaded-filament strand and a light-linked accent light |
 | `blender/render_turntable.py` | 72-frame device turntable → `device/kobra_printer_master/` |
 | `blender/render_ace.py` | ACE Pro still and masks → `device/ace_master/` |
@@ -39,18 +38,34 @@ Blender 5.3 (5.2 also works). On Windows, Git Bash finds it at the default insta
 ```sh
 cd model3d
 ./build_all.sh quick      # smoke test: 4 frames, low samples
-./build_all.sh            # full render and pack
+KOBRA_REQUIRE_GPU=1 ./build_all.sh  # require OptiX or CUDA
 ```
 
-| Step | Time (RTX 3060 Laptop) |
-|---|---|
-| Printer turntable (on + off + strand passes) | ~45 min |
-| ACE pack (4× supersampling, 4 masks, 10 empty runs, 4 LEDs) | ~20 min |
-| Stills | ~10 min |
+The Home pack uses 4× supersampling, up to 192 base samples and 128 matched samples for the filament and
+display layers. Cycles uses a one-pixel Blackman-Harris film filter and high-quality Open Image Denoise with
+accurate albedo and normal guides. Lanczos-3 and a 0.68 px unsharp mask finish the frames at panel resolution.
+The camera fits a full revolution at the same scale.
 
-Then copy `device/kobra_printer/` to `app/hero/kobra_printer/` and `device/ace/` to `app/assets/ace/`, rebake
-the boot assets ([native/README.md](../native/README.md#boot-assets)), and regenerate the app manifest
-(`scripts/verify.sh --update`).
+To render the README stills and its 36-frame, 3840×2160 loop, run these from `model3d/`
+after rendering the device masters. `--frames` exports portrait stills using the device indices.
+
+```sh
+blender -b -P blender/render_stills.py -- --only hero_front_right,hero_front_left,hero_rear_right,hero_front_right_light_off,hero_front_right_red --sizes 4k --out renders/stills4k
+blender -b -P blender/render_stills.py -- --loop-frames all --samples 64 --out renders/stills4k/turntable
+```
+
+Run the following from the repository root to convert the layered zlib pack to LZ4-HC.
+Install liblz4 on the build host, such as WSL.
+
+```sh
+python3 tools/assets/pack_turntable.py model3d/device/kobra_printer model3d/device/kobra_printer_lz4 --hero-codec lz4
+```
+
+Copy the LZ4 pack to `app/hero/kobra_printer/` and the ACE pack to `app/assets/ace/`, rebake the boot assets
+([native/README.md](../native/README.md#boot-assets)), and regenerate the app manifest (`scripts/verify.sh --update`).
+The LZ4 conversion changes only the base frame encoding. Each base frame has a CRC32 of its stored block
+in `frames[*].crc32`. The filament and display layers keep their existing zlib payloads and frame-relative
+coordinates.
 
 To render the ACE at native 4K for media, run this from `model3d/`. The still uses the scene’s filament
 colours and physical winding pitch.

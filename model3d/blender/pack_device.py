@@ -160,8 +160,10 @@ def main():
             for e in fr.get("empty_patches", {}).values():
                 argb(e)
             for lay in fr.get("filament", {}).values():
-                argb(lay["patch"])
-                a8(lay["mask"])
+                if "patch" in lay:
+                    argb(lay["patch"])
+                if "mask" in lay:
+                    a8(lay["mask"])
             for v in ("light_on", "light_off"):
                 lay = (fr.get("display") or {}).get(v)
                 if lay:

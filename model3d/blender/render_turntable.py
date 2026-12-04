@@ -1,11 +1,11 @@
 """Device turntable v2 (2026-12-02): supersampled renders -> final 8-bit master frames
 + per-slot additive tint masks + manifest.json.  Replaces render_device.py for the device deliverable.
 
-blender -b -P render_turntable.py -- [--layout printer|combo] [--w 336 --h 428] [--ss 3]
-        [--step 5] [--hero -28] [--elev 18] [--samples 128] [--mask-samples 96]
+blender -b -P render_turntable.py -- [--layout printer|combo] [--w 340 --h 428] [--ss 4]
+        [--step 5] [--hero -28] [--elev 18] [--samples 192] [--mask-samples 128]
         [--out ../device/kobra_printer_master] [--frames 0,18,36] [--only on,off,fil] [--keep-hi]
 
-Default = the Home hero since 2026-12-02: the S1 alone (kobra/printer_only.py), 336x428, elev 18, with the
+Default = the Home hero since 2026-12-02: the S1 alone (kobra/printer_only.py), 340x428, elev 18, with the
 loaded-filament 'fil' pass.  --layout combo is the earlier printer + ACE-on-top hero (masks + empty bays).
 
 Per frame (camera + lights fixed, the model turns like on a real product turntable):
@@ -18,13 +18,16 @@ Runtime: base frame, then for each loaded slot draw its mask (8-bit grey = alpha
 image_recolor = slot colour, recolor_opa 255, blend ADDITIVE.  base + colour*mask == the render with
 that filament colour (display-space additive; exact where the base under the spool is black).
 """
-import sys, os, json, math, argparse, time
+import sys, os, json, math, argparse, runpy, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from pathlib import Path
 import bpy
 import numpy as np
 from mathutils import Vector
 from bpy_extras.object_utils import world_to_camera_view
+
+HOME_RECT = runpy.run_path(str(Path(HERE).parents[1] / "app" / "hero_layout.py"))["HOME_HERO_RECT"]
 
 
 def args():
@@ -34,14 +37,14 @@ def args():
     p.add_argument("--layout", choices=("combo", "printer"), default="printer",
                    help="printer = the S1 alone (ACE, spools, PTFE loop and cables hidden; the owner keeps "
                         "the ACE beside the printer) with the loaded-filament strand pass 'fil'")
-    p.add_argument("--w", type=int, default=None, help="default 336 (printer) / 320 (combo)")
-    p.add_argument("--h", type=int, default=428)
-    p.add_argument("--ss", type=int, default=3, help="supersampling factor")
+    p.add_argument("--w", type=int, default=None, help="default 340 (printer) / 320 (combo)")
+    p.add_argument("--h", type=int, default=None)
+    p.add_argument("--ss", type=int, default=None, help="supersampling factor")
     p.add_argument("--step", type=float, default=5.0)
     p.add_argument("--hero", type=float, default=-28.0, help="turntable angle of frame 0")
     p.add_argument("--elev", type=float, default=None, help="default 18 (printer) / 11 (combo)")
-    p.add_argument("--samples", type=int, default=128)
-    p.add_argument("--mask-samples", type=int, default=96)
+    p.add_argument("--samples", type=int, default=None)
+    p.add_argument("--mask-samples", type=int, default=None)
     p.add_argument("--out", default=None, help="default ../device/kobra_<layout>_master")
     p.add_argument("--frames", default=None)
     p.add_argument("--only", default=None, help="default on,off,fil (printer) / on,off,mask,empty (combo)")
@@ -51,7 +54,9 @@ def args():
     p.add_argument("--fade-end", type=int, default=418,
                    help="frame row where the floor reflection reaches black (418 = screen y 470 at y0 52)")
     p.add_argument("--peak", type=float, default=216.0, help="highlight shoulder ceiling, 8-bit (UI review H7)")
-    p.add_argument("--sharpen", type=float, default=0.25)
+    p.add_argument("--sharpen", type=float, default=None)
+    p.add_argument("--film-width", type=float, default=None, help="Cycles Blackman-Harris filter width")
+    p.add_argument("--no-denoise", action="store_true", help="pilot renders without OIDN")
     p.add_argument("--keep-hi", action="store_true", help="keep the supersampled 16-bit renders")
     p.add_argument("--hi-dir", default=None, help="where the supersampled renders go (default <out>/_hi)")
     p.add_argument("--fit-only", action="store_true")
@@ -112,14 +117,21 @@ def args():
                         "(r4.1, check-colour's Black footprint); change = v2..r4 dilated change mask")
     p.add_argument("--patch-tol", type=float, default=2.0, help="min patch: reproduce within this many LSB")
     p.add_argument("--reuse-hi", action="store_true",
-                   help="mask/empty passes: use the 3x renders already in --hi-dir instead of re-rendering "
+                   help="mask/empty passes: use the supersampled renders already in --hi-dir instead of re-rendering "
                         "(re-derive masks/patches after a post.py change; same seed/samples, so identical input)")
     return p.parse_known_args(argv)[0]
 
 
 A = args()
 _PR = A.layout == "printer"
-A.w = A.w or (336 if _PR else 320)
+A.w = A.w or (HOME_RECT[2] if _PR else 320)
+A.h = A.h or (HOME_RECT[3] if _PR else 428)
+A.ss = A.ss if A.ss is not None else (4 if _PR else 3)
+A.samples = A.samples if A.samples is not None else (192 if _PR else 128)
+A.mask_samples = A.mask_samples if A.mask_samples is not None else (128 if _PR else 96)
+A.sharpen = A.sharpen if A.sharpen is not None else (0.38 if _PR else 0.25)
+A.sigma = 0.68 if _PR else 0.8
+A.film_width = A.film_width if A.film_width is not None else (1.0 if _PR else 1.5)
 A.elev = A.elev if A.elev is not None else (18.0 if _PR else 11.0)
 A.only = A.only or ("on,off,fil,disp" if _PR else "on,off,mask,empty")
 if A.out is None:
@@ -135,7 +147,16 @@ for _ob in bpy.data.objects:          # loose floor cords inflate the bounds and
         _ob.hide_render = True
 
 W, H, SS = A.w, A.h, A.ss
-rig.setup_render(W * SS, H * SS, A.samples)
+rig.setup_render(W * SS, H * SS, A.samples, denoise=not A.no_denoise)
+sc.cycles.filter_width = A.film_width
+sc.cycles.denoising_input_passes = "RGB_ALBEDO_NORMAL"
+sc.cycles.denoising_prefilter = "ACCURATE"
+sc.cycles.denoising_quality = "HIGH"
+if _PR:
+    sc.render.use_persistent_data = True
+    sc.cycles.adaptive_min_samples = min(48, A.samples)
+    sc.cycles.adaptive_threshold = 0.008
+    look.printer_surface_detail()
 sc.render.dither_intensity = 0.0      # we dither ourselves after downsampling
 sc.render.image_settings.color_depth = "16"
 sc.render.image_settings.compression = 15
@@ -171,27 +192,30 @@ _PTS = {}
 
 
 def extent(angles, names=None):
-    """Projected bounds over turntable angles. Bound-box corners are collected once at angle 0 and
-    rotated analytically (a depsgraph update per angle is very slow with this many modifiers)."""
+    """Project all bounding-box corners with one matrix per angle."""
     from mathutils import Matrix
-    key = id(names)
-    if key not in _PTS:
+
+    if names not in _PTS:
         keep = C.root().rotation_euler.z
         rig.set_turntable(0)
         bpy.context.view_layer.update()
-        _PTS[key] = model_points(names)
-        C.root().rotation_euler.z = keep       # never leave the model at 0 deg (frames render after this)
+        points = np.asarray(model_points(names), dtype=np.float64)
+        _PTS[names] = np.column_stack((points, np.ones(len(points))))
+        C.root().rotation_euler.z = keep
         bpy.context.view_layer.update()
-    pts = _PTS[key]
-    lo_x = lo_y = 1e9
-    hi_x = hi_y = -1e9
-    for ang in angles:
-        R = Matrix.Rotation(math.radians(ang), 4, "Z")
-        for p in pts:
-            v = world_to_camera_view(sc, cam, R @ p)
-            lo_x, hi_x = min(lo_x, v.x), max(hi_x, v.x)
-            lo_y, hi_y = min(lo_y, v.y), max(hi_y, v.y)
-    return lo_x, hi_x, lo_y, hi_y
+
+    points = _PTS[names]
+    projection = cam.calc_matrix_camera(bpy.context.evaluated_depsgraph_get(), x=W, y=H)
+    view = projection @ cam.matrix_world.normalized().inverted()
+    low = np.full(2, np.inf)
+    high = np.full(2, -np.inf)
+    for angle in angles:
+        rotation = Matrix.Rotation(math.radians(angle), 4, "Z")
+        clip = points @ np.asarray(view @ rotation).T
+        xy = 0.5 + 0.5 * clip[:, :2] / clip[:, 3:4]
+        low = np.minimum(low, xy.min(axis=0))
+        high = np.maximum(high, xy.max(axis=0))
+    return low[0], high[0], low[1], high[1]
 
 
 def fit_camera():
@@ -200,7 +224,7 @@ def fit_camera():
     rig.setup_camera(elev_deg=A.elev, focal=85, target=(0, 0, 0.36), dist=3.4)
     cd.sensor_fit = "VERTICAL"
     cd.sensor_height = 24.0
-    angs = list(range(0, 360, 5))
+    angs = ANGLES
     lo_x, hi_x, lo_y, hi_y = extent(angs)
     aspect = W / H
     span_y = hi_y - lo_y
@@ -216,7 +240,7 @@ def fit_camera():
     bpy.context.view_layer.update()
     lo_x, hi_x, lo_y, hi_y = extent(angs)
     print(f"[fit] lens={cd.lens:.2f} shift=({cd.shift_x:.4f},{cd.shift_y:.4f}) "
-          f"x {lo_x * W:.1f}..{hi_x * W:.1f}  y(top) {(1 - hi_y) * H:.1f}..{(1 - lo_y) * H:.1f}")
+          f"x {lo_x * W:.1f}..{hi_x * W:.1f}  y(top) {(1 - hi_y) * H:.1f}..{(1 - lo_y) * H:.1f}", flush=True)
     return dict(lens=cd.lens, shift_x=cd.shift_x, shift_y=cd.shift_y)
 
 
@@ -467,7 +491,7 @@ def _dilate(a, r=1):
 def render(path, samples, adaptive=True, denoise=True, border=None, seed=7):
     sc.cycles.samples = samples
     sc.cycles.use_adaptive_sampling = adaptive
-    sc.cycles.use_denoising = denoise
+    sc.cycles.use_denoising = denoise and not A.no_denoise
     sc.cycles.seed = seed
     if border:
         sc.render.use_border = True
@@ -495,7 +519,7 @@ def main():
     global fils, disps
     fils = {}
     disps = {}
-    fin = dict(sharpen=A.sharpen, fade_px=A.fade_px, fade_end=A.fade_end, peak=A.peak / 255.0)
+    fin = dict(sharpen=A.sharpen, sigma=A.sigma, fade_px=A.fade_px, fade_end=A.fade_end, peak=A.peak / 255.0)
     t0 = time.time()
     for i in frames:
         ang = ANGLES[i]
@@ -510,7 +534,7 @@ def main():
             filament_albedo({})
             p = os.path.join(HI, f"on_{tag}.png")
             tt["on"] = render(p, A.samples)
-            q = post.finish(post.load(p), W, H, sharpen=A.sharpen, fade_px=A.fade_px, fade_end=A.fade_end, peak=A.peak / 255.0)
+            q = post.finish(post.load(p), W, H, **fin)
             post.save_u8(os.path.join(OUT, "light_on", tag + ".png"), q)
             qb["light_on"] = q
         if "off" in only:
@@ -518,7 +542,7 @@ def main():
             filament_albedo({})
             p = os.path.join(HI, f"off_{tag}.png")
             tt["off"] = render(p, A.samples)
-            q = post.finish(post.load(p), W, H, sharpen=A.sharpen, fade_px=A.fade_px, fade_end=A.fade_end, peak=A.peak / 255.0)
+            q = post.finish(post.load(p), W, H, **fin)
             post.save_u8(os.path.join(OUT, "light_off", tag + ".png"), q)
             qb["light_off"] = q
             materials.set_chamber_light(True)
@@ -536,8 +560,7 @@ def main():
                 ps = os.path.join(HI, f"s{s}_{tag}.png")
                 if not (A.reuse_hi and os.path.exists(ps)):
                     tt[f"s{s}"] = render(ps, A.mask_samples, adaptive=False, border=b)
-                m = post.mask_from(ref, post.load(ps), W, H, sharpen=A.sharpen, fade_px=A.fade_px,
-                                   fade_end=A.fade_end, peak=A.peak / 255.0)
+                m = post.mask_from(ref, post.load(ps), W, H, **fin)
                 # bbox from clearly-visible filament (> 12/255) padded by 4 px: keeps the AA edges and
                 # the bounce light next to the spool, drops far-away denoiser specks (tiny, cheap masks)
                 ys, xs = np.where(m > 12 / 255)
@@ -610,8 +633,7 @@ def main():
                 blk_hi = post.load(hs["blk"])
                 blk_q = post.finish(blk_hi, W, H, **fin)
                 a = change_alpha(blk_q, ref_q)
-                m = post.mask_from(blk_hi, post.load(hs["wht"]), W, H, sharpen=A.sharpen, fade_px=A.fade_px,
-                                   fade_end=A.fade_end, peak=A.peak / 255.0)
+                m = post.mask_from(blk_hi, post.load(hs["wht"]), W, H, **fin)
                 ent = {}
                 if A.patch_alpha == "min":
                     base_q = qb.get(v)
@@ -659,8 +681,7 @@ def main():
                         if not (A.reuse_hi and os.path.exists(hs[k])):
                             tt[f"d{v[6:]}_{k}"] = render(hs[k], A.mask_samples, adaptive=False, border=b)
                     display("off")
-                    gains[v] = post.mask_from(post.load(hs["ref"]), post.load(hs["wht"]), W, H, sharpen=A.sharpen,
-                                              fade_px=A.fade_px, fade_end=A.fade_end, peak=A.peak / 255.0)
+                    gains[v] = post.mask_from(post.load(hs["ref"]), post.load(hs["wht"]), W, H, **fin)
                 materials.set_chamber_light(True)
                 both = np.maximum(gains["light_on"], gains["light_off"])
                 bb = bbox_of(both, 3 / 255, 1)
@@ -701,7 +722,14 @@ disps = {}
 
 def write_manifest(frames, masks, cam_fit, empties=None):
     mpath = os.path.join(OUT, "manifest.json")
-    old = json.load(open(mpath)) if os.path.exists(mpath) else {}
+    geometry = {"layout": A.layout, "width": W, "height": H, "frame_count": N,
+                "step_deg": A.step, "hero_angle_deg": A.hero % 360}
+    old = {}
+    if os.path.exists(mpath):
+        with open(mpath, encoding="utf-8") as stream:
+            old = json.load(stream)
+        if any(old.get(key) != value for key, value in geometry.items()):
+            old = {}
     oldf = {f["index"]: f for f in old.get("frames", [])}
     for i in frames:
         f = oldf.get(i, {"index": i})
@@ -724,10 +752,9 @@ def write_manifest(frames, masks, cam_fit, empties=None):
     man = {
         "name": ("Anycubic Kobra S1 Combo turntable" if A.layout == "combo"
                  else "Anycubic Kobra S1 turntable (printer alone; the ACE Pro stands beside it)"),
-        "layout": A.layout,
+        **geometry,
         "version": 2,
-        "width": W, "height": H, "background": "#000000",
-        "frame_count": N, "step_deg": A.step, "hero_angle_deg": A.hero % 360,
+        "background": "#000000",
         "angle_convention": "turntable angle; 0 = printer front faces the viewer, positive = the printer's left side turns into view",
         "frame0": "rest / hero 3/4 front-right view; frame i shows hero + i*step",
         "variants": {"light_on": "chamber light on", "light_off": "chamber light off"},
@@ -743,7 +770,10 @@ def write_manifest(frames, masks, cam_fit, empties=None):
             "default_colors": materials.SLOT_COLORS,
         },
         "render": {"supersampling": SS, "samples": A.samples, "mask_samples": A.mask_samples,
-                   "downsample": "Lanczos-3 in display space", "sharpen": A.sharpen,
+                   "downsample": "Lanczos-3 in display space", "sharpen": A.sharpen, "sharpen_sigma": A.sigma,
+                   "film_filter_width": A.film_width, "denoise": "off" if A.no_denoise else "OIDN High, accurate guides",
+                   "adaptive_threshold": sc.cycles.adaptive_threshold,
+                   "adaptive_min_samples": sc.cycles.adaptive_min_samples,
                    "highlight_peak": A.peak,
                    "dither": "static TPDF +-1 LSB in the darks (fades out 24..64/255), smooth toe to #000",
                    "bottom_fade_px": A.fade_px, "bottom_fade_end_row": A.fade_end,
@@ -792,7 +822,9 @@ def write_manifest(frames, masks, cam_fit, empties=None):
             "qa": f"frames[i].display.qa.glare_frac = share of the visible active area where the display-off "
                   f"base is > {A.glare_level:.0f}/255 (acceptance < 0.10)",
         }
-    json.dump(man, open(mpath, "w"), indent=1)
+    with open(mpath + ".tmp", "w", encoding="utf-8") as stream:
+        json.dump(man, stream, indent=1)
+    os.replace(mpath + ".tmp", mpath)
 
 
 main()

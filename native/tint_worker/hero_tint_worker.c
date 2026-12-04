@@ -16,7 +16,6 @@
 #include <unistd.h>
 #include <zlib.h>
 #include "lz4.h"
-#include "lz4hc.h"
 
 #ifndef HERO_TINT_MEMINFO
 #define HERO_TINT_MEMINFO "/proc/meminfo"
@@ -314,8 +313,7 @@ int main(int argc, char **argv)
         if (grow_memory_kib)
             check_budget(parent);
         if (lz4) {
-            length = LZ4_compress_HC((const char *)base, (char *)encoded, (int)size, (int)capacity - 4,
-                                     LZ4HC_CLEVEL_DEFAULT);
+            length = LZ4_compress_default((const char *)base, (char *)encoded, (int)size, (int)capacity - 4);
             if (!length)
                 fail("cannot compress LZ4 tint frame", path);
             uint32_t crc = crc32(0, encoded, (uInt)length);

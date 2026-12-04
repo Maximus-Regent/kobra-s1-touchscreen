@@ -17,6 +17,8 @@ Pipeline for every frame (see README "Device frames"):
   6. Bottom fade ending at a given row, so the floor reflection ends where the UI's content ends
      (screen y ~470) instead of running into the screen edge (UI review, Home).
 """
+import struct
+
 import numpy as np
 import OpenImageIO as oiio
 
@@ -47,6 +49,8 @@ def _arr(buf):
 
 
 def downsample(arr, w, h, filt="lanczos3"):
+    if arr.shape[:2] == (h, w):
+        return arr
     src = _buf(arr)
     c = 1 if arr.ndim == 2 else arr.shape[2]
     dst = oiio.ImageBufAlgo.resize(src, filtername=filt, roi=oiio.ROI(0, w, 0, h, 0, 1, 0, c))
@@ -168,6 +172,34 @@ def save_u8(path, q, compression=9):
     o.open(path, spec)
     o.write_image(np.ascontiguousarray(q))
     o.close()
+
+
+def strip_png_metadata(path):
+    """Drop text and EXIF (including XMP) without changing the PNG pixel data."""
+    with open(path, "rb") as stream:
+        png = stream.read()
+    signature = b"\x89PNG\r\n\x1a\n"
+    if not png.startswith(signature):
+        raise ValueError(f"{path} is not a PNG")
+    chunks = [signature]
+    offset = len(signature)
+    while offset < len(png):
+        if len(png) - offset < 12:
+            raise ValueError(f"{path} has a truncated PNG chunk header")
+        size, kind = struct.unpack_from(">I4s", png, offset)
+        end = offset + size + 12
+        if end > len(png):
+            raise ValueError(f"{path} has a truncated PNG chunk")
+        if kind not in (b"tEXt", b"zTXt", b"iTXt", b"eXIf"):
+            chunks.append(png[offset:end])
+        offset = end
+        if kind == b"IEND":
+            if offset != len(png):
+                raise ValueError(f"{path} has trailing bytes after IEND")
+            with open(path, "wb") as stream:
+                stream.writelines(chunks)
+            return
+    raise ValueError(f"{path} has no final PNG chunk")
 
 
 def finish(arr, w, h, sharpen=0.25, sigma=0.8, fade_px=0, dither=True, fade_end=None, peak=216.0 / 255.0,

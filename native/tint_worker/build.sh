@@ -28,7 +28,7 @@ build_one() (
     CC="$compiler" CFLAGS="-O3 $*" ./configure --static
     make -j2 libz.a
     "$compiler" "$@" -std=c11 -O3 -Wall -Wextra -Werror -static -s -I . -I "$lz4" \
-        "$here/hero_tint_worker.c" "$lz4/lz4.c" "$lz4/lz4hc.c" libz.a -o "$dest"
+        "$here/hero_tint_worker.c" "$lz4/lz4.c" libz.a -o "$dest"
     file "$dest" 2>/dev/null || true
 )
 

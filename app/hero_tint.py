@@ -37,6 +37,9 @@ def asset_key(manifest, stats):
 
     # Include codec and content metadata (including LZ4 CRCs), even with a publisher pack ID.
     identity = hashlib.sha256(b'lvgl-argb8888-additive-v2\0')
+    if manifest['format'].lower() == 'xrgb8888-lz4':
+        # Rebuild any HC9 tint cache while preserving the identity of existing zlib caches.
+        identity.update(b'lz4-fast-v1\0')
     identity.update(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode())
     identity.update(json.dumps(sorted(stats.items()), separators=(',', ':')).encode())
     return identity.hexdigest()
