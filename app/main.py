@@ -5505,7 +5505,7 @@ class App:
 
     def offline_actions(self, parent, show):
         if show:
-            button(parent, 0, 0, 80, ACT_H, 'Retry connection', 'pri', cb=self.moon.retry_connection)
+            button(parent, 0, 0, STATUS_W, ACT_H, 'Retry connection', 'pri', cb=self.moon.retry_connection)
             button(parent, 0, ACT_H + G, STATUS_W, ACT_H, 'Stock screen at next power-on',
                    sub='Hold to schedule', on_hold=self.schedule_stock_screen)
 
