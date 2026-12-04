@@ -96,6 +96,8 @@ check hero-scrub
 run home-hero-colour "$PYTHON" -B tools/tests/check-home-hero.py colour
 run home-hero-wake "$PYTHON" -B tools/tests/check-home-hero.py wake
 run home-hero-print "$PYTHON" -B tools/tests/check-home-hero.py print
+run home-hero-start "$PYTHON" -B tools/tests/check-home-hero.py start
+run home-hero-start-cancel "$PYTHON" -B tools/tests/check-home-hero.py start-cancel
 check ace-pack
 if ((!smoke)); then
     run thumbnails env LD_LIBRARY_PATH="$KOBRA_HOST_SWSCALE${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \

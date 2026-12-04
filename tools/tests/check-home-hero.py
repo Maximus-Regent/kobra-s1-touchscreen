@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Home hero colour, dim/wake and Print Menu on host LVGL."""
+"""Exercise Home hero colour, dim/wake and print transitions on host LVGL."""
 
 import argparse
 import os
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from host_app import host_lvgl, stage_app
 
 
-CASES = ('colour', 'wake', 'print')
+CASES = ('colour', 'wake', 'print', 'start', 'start-cancel')
 FIXTURES = runpy.run_path(str(Path(__file__).with_name('check-growth-deadline.py')))
 READY = FIXTURES['READY']
 
@@ -253,6 +253,85 @@ def check_print(fixture):
     print(f'PASS Print recovery: Home scrubbed from frame {rear} to {hero.frame}')
 
 
+def check_start(fixture, *, cancelled=False):
+    from queue import Empty
+    from unittest.mock import patch
+    import moon
+
+    app, hero, main = fixture.app, fixture.hero, fixture.main
+    filename = 'fixture.gcode'
+    mmu = {'action': 'Idle', 'num_gates': 1, 'gate_status': [1],
+           'gate_color': ['ff0000'], 'gate_material': ['PLA'], 'ttg_map': [0]}
+    state = {**READY, 'mmu': mmu}
+    if cancelled:
+        # A previous cancellation of this same file must not clear a new Start.
+        state['print_stats'] = {'state': 'cancelled', 'filename': filename, 'print_duration': 12}
+    fixture.publish(state)
+    app.moon.files = [{'path': filename}]
+    app.moon._meta[filename] = {'_revision': (filename, 0, 0), 'time': 120}
+    rear = hero.assets.count // 2
+    fixture.drag(rear)
+    frozen = hero.shown
+    app.open_start(filename)
+    assert app.view == ('browse', 'start')
+    fixture.lv.refr_now(app.disp)
+    fixture.decodes.clear()
+    fixture.steps.clear()
+    x, y = main.X0 + 120, main.ACT_Y + main.ACT_H // 2
+    # Hold Home navigation until the released tap has entered lean mode.
+    with patch.object(app, 'render'):
+        fixture.point(x, y, True)
+        fixture.point(x, y, False)
+        fixture.until(lambda: app.printmode.lean)
+    app.nav('home')
+    assert app.view == fixture.home_key
+    command = app.moon.command('start')
+    assert command is not None and not command.finished
+    assert app.frame_pending == 'start' and not app.printing()
+    for _ in range(8):
+        fixture.step()
+    assert hero.shown is frozen and hero.timer is None and not fixture.decodes and not fixture.steps, (
+        'Home performed hero work during pending Start', rear, hero.frame, fixture.decodes, fixture.steps)
+    assert app.current.snapshot_key()[:3] == frozen.key[:3]
+    fixture.drag(rear - 8, frozen=True)
+
+    requests = []
+
+    def request(path, method='GET', data=None, timeout=6):
+        requests.append((path, method, data, timeout))
+        if method == 'GET':
+            return {'result': {'status': {'mmu': {'ttg_map': [0]}}}}
+        if not cancelled:
+            raise moon.MoonError('fixture rejected the start')
+        return {'result': 'ok'}
+
+    # Run the queued command only after checking the pending Home frame.
+    one_job = SimpleNamespace(get=app.moon._jobs.get_nowait)
+    with patch.object(moon, '_req', request), patch.object(moon, '_lower_worker_priority'):
+        try:
+            moon.Moon._job_loop(app.moon, one_job)
+        except Empty:
+            pass
+    assert requests == [
+        ('/printer/objects/query?mmu=ttg_map', 'GET', None, 6),
+        ('/printer/print/start', 'POST', {'filename': filename}, 75),
+    ]
+    app.tick()
+    assert command.finished and command.failed != cancelled
+    if cancelled:
+        assert app.frame_pending == 'start'
+        fixture.publish({**state, 'print_stats': {**state['print_stats'], 'print_duration': 0}})
+    assert app.frame_pending is None and not app.printing()
+    assert app.printmode.lean and not hero.can_animate()
+    app.dismiss_toast()
+    fixture.until(lambda: app.printmode.idle_since is not None)
+    fixture.confirm_idle()
+    fixture.drag(rear - 8)
+    assert fixture.decodes and fixture.steps
+    outcome = 'cancellation' if cancelled else 'rejection'
+    print(f'PASS pending Start: frame {rear} frozen with zero work, then scrubbed to {hero.frame} after {outcome}')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('case', choices=(*CASES, 'all'))
@@ -265,5 +344,8 @@ if __name__ == '__main__':
         with tempfile.TemporaryDirectory(prefix='kobra-home-hero-') as tmp:
             work = Path(tmp)
             fixture = HomeFixture(args.app.resolve(), work)
-            {'colour': check_colour, 'wake': check_wake, 'print': check_print}[args.case](fixture)
+            if args.case in ('start', 'start-cancel'):
+                check_start(fixture, cancelled=args.case == 'start-cancel')
+            else:
+                {'colour': check_colour, 'wake': check_wake, 'print': check_print}[args.case](fixture)
             assert 'Traceback' not in (work / 'app.log').read_text()
