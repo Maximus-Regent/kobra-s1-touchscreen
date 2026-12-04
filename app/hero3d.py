@@ -777,7 +777,6 @@ class Hero3D:
         if not self.boot_frozen:
             return
         self.boot_frozen = False
-        self._prepare_display()
         self._boot_return = False
         self.position = float(self.frame)
         self.return_due = time.monotonic() + RETURN_DELAY
@@ -825,7 +824,6 @@ class Hero3D:
             self._fail(decoded.error)
             self.delete_widgets(self.image)
             return False
-        self._prepare_display()
         self._publish(decoded)
         for code in (events.PRESSED, events.PRESSING, events.RELEASED, events.PRESS_LOST):
             self.widget_event(self.image, self._touch_event, code)
@@ -911,6 +909,14 @@ class Hero3D:
             self._reader.storage.shed()
             self._reader.overlays.shed()
 
+    @property
+    def display_cache_bytes(self):
+        return self._display_buffers[0].cached_bytes if self._display_buffers is not None else 0
+
+    def shed_display(self):
+        if self._display_buffers is not None:
+            self._display_buffers[0].shed()
+
     def release_frames(self):
         """Drop storage once the retired Home root has detached its images."""
         if self.image is not None:
@@ -936,7 +942,6 @@ class Hero3D:
             return False
         self.display_status = status
         if self.ok and self.image is not None and not self.boot_frozen:
-            self._prepare_display()
             self._present_display()
         return True
 
@@ -955,7 +960,7 @@ class Hero3D:
             self.on_display_visibility(self.shows_display_status)
 
     def _prepare_display(self):
-        if self.display_status is None or not self.assets.has_display or self._display_unavailable:
+        if self._display_unavailable:
             return
         try:
             if self._display_buffers is None:
@@ -965,7 +970,7 @@ class Hero3D:
                 face = FaceTexture(native=library)
                 self._display_buffers = face, _ImageSource(lv.COLOR_FORMAT.ARGB8888), None
             self._display_buffers[0].prepare(self.display_status)
-        except (ImportError, OSError, ValueError, TypeError, KeyError, zlib.error, AttributeError) as exc:
+        except (ImportError, OSError, ValueError, TypeError, KeyError, zlib.error, AttributeError, MemoryError) as exc:
             log.warning('Home display unavailable: %s', exc)
             self._display_unavailable = self._display_buffers is None
 
@@ -975,9 +980,12 @@ class Hero3D:
             return
         self._display_key = key
         layer = self.shown.display if self.shown is not None else None
-        if (layer is None or self._display_buffers is None
-                or self.display_status is None or self.boot_frozen
-                or self._display_buffers[0].status != self.display_status):
+        if layer is None or self.display_status is None or self.boot_frozen:
+            self._show_display_tile(False)
+            return
+        if self._display_buffers is None or self._display_buffers[0].status != self.display_status:
+            self._prepare_display()
+        if self._display_buffers is None or self._display_buffers[0].status != self.display_status:
             self._show_display_tile(False)
             return
         face, source, tile = self._display_buffers

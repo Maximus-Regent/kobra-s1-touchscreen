@@ -23,7 +23,7 @@ PAGE_KIB = os.sysconf('SC_PAGE_SIZE') // 1024
 SOFT_SHED, HARD_SHED, LEAN_SHED = 1, 2, 3
 SURFACE_SHED_ORDER, THUMBNAIL_SHED_ORDER, FILES_SHED_ORDER = 5, 10, 11
 SPOOL_SHED_ORDER = 12
-GLYPH_SHED_ORDER, HERO_SHED_ORDER, RAIL_SHED_ORDER = 20, 30, 40
+GLYPH_SHED_ORDER, HERO_SHED_ORDER, HERO_FACE_SHED_ORDER, RAIL_SHED_ORDER = 20, 30, 31, 40
 SHED_FAILURE_LIMIT = 3
 log = logging.getLogger('ui.memory')
 
@@ -90,14 +90,25 @@ def register_asset_caches(app, thumbnails, *, home, files):
         if budget.level:
             spool_pixels.shed()
 
+    def home_hero():
+        return getattr(app.screens.get(home), 'hero3d', None)
+
     def hero_cost():
-        hero = getattr(app.screens.get(home), 'hero3d', None)
+        hero = home_hero()
         return hero.frame_cache_bytes // 1024 if hero is not None else 0
 
     def shed_hero(_level):
-        hero = getattr(app.screens.get(home), 'hero3d', None)
-        if hero is not None:
+        if (hero := home_hero()) is not None:
             hero.shed_frames()
+
+    def face_cost():
+        hero = home_hero()
+        return (hero.display_cache_bytes + 1023) // 1024 if hero is not None else 0
+
+    def shed_face(_level):
+        # A live face can keep updating while LEAN. Drop its workspace under pressure.
+        if budget.level and (hero := home_hero()) is not None:
+            hero.shed_display()
 
     budget.register_cache('surface copies', order=SURFACE_SHED_ORDER,
                           cost_kib=lambda: sum(app.surfaces.copies.values()) * 4 // 1024, shed=shed_surfaces)
@@ -110,6 +121,7 @@ def register_asset_caches(app, thumbnails, *, home, files):
     # TinyTTF does not expose the current native glyph footprint.
     budget.register_cache('glyphs', order=GLYPH_SHED_ORDER, cost_kib=lambda: 0, shed=shed_glyphs)
     budget.register_cache('hero frames', order=HERO_SHED_ORDER, cost_kib=hero_cost, shed=shed_hero)
+    budget.register_cache('hero status face', order=HERO_FACE_SHED_ORDER, cost_kib=face_cost, shed=shed_face)
 
 
 def register_rail_cache(app):

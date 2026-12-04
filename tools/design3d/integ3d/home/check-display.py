@@ -4,10 +4,13 @@ Run with the same host LVGL and hero codec as tools/tests/screens.py.
 """
 from itertools import product
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from PIL import Image, ImageChops
 
@@ -32,8 +35,7 @@ STATUSES = (
 
 def reference_tile(face, pose, gain, uv):
     """Recompute RGB from the baked footprint and packed UVs without native code."""
-    address, width, height = face.poses[pose]
-    offset = address - face.address
+    offset, width, height = face.poses[pose]
     unit = 255 if (width, height) == (200, 120) else 256
     output = bytearray(len(gain) * 3)
     for pixel, opacity in enumerate(gain):
@@ -58,7 +60,9 @@ def reference_tile(face, pose, gain, uv):
 
 
 def check_uv_bounds(directory):
-    sizes = json.loads((ROOT / 'app/status_faces/manifest.json').read_text())['footprints']
+    bank = ROOT / 'app/status_faces'
+    sizes = {(w, h) for filename in ('manifest.json', 'taper.json')
+             for w, h in json.loads((bank / filename).read_text())['footprints']}
     executable = directory / 'check-display-bounds'
     subprocess.run([
         'cc', '-O2', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
@@ -66,17 +70,40 @@ def check_uv_bounds(directory):
         str(Path(__file__).with_name('check-display-bounds.c')),
         str(ROOT / 'native/hero_display/hero_display.c'), '-o', str(executable),
     ], check=True)
-    subprocess.run([str(executable), *(f'{w}x{h}' for w, h in [*sizes, (2, 2), (128, 128)])], check=True)
+    sizes.update(((2, 2), (2, 128), (128, 2), (128, 128)))
+    subprocess.run([str(executable), *(f'{w}x{h}' for w, h in sorted(sizes))], check=True)
 
 
 
-def check_overlay_shed(app, hero):
-    from memory_budget import HERO_SHED_ORDER, MemoryBudget, SOFT_SHED, register_asset_caches
+def check_display_shed(app, hero):
+    from memory_budget import HERO_SHED_ORDER, HERO_FACE_SHED_ORDER, LEAN_SHED, MemoryBudget, SOFT_SHED
+    from memory_budget import register_asset_caches
 
     # The screenshot renderer disables the budget watcher. Install just the
     # real registrations so the level-30 path can be called deterministically.
     app.memory_budget = budget = MemoryBudget(lambda: False)
     register_asset_caches(app, None, home=app.view, files=None)
+    order, cost, shed = budget._caches['hero status face']
+    assert HERO_FACE_SHED_ORDER == order == HERO_SHED_ORDER + 1
+    status = ('printing', 42, 42, None)
+    hero.set_display_status(status)
+    face, source, tile = hero._display_buffers
+    assert face.preferred and face.track is not None
+    assert cost() == (face.area * 4 + 1023) // 1024
+    expected = bytes(tile.data)
+    shed(LEAN_SHED)
+    assert cost() > 0
+    budget.level = SOFT_SHED
+    shed(SOFT_SHED)
+    assert cost() == 0 and face.texture is face.track is face.status is None
+    assert hero.shows_display_status and not hero.set_display_status(status)
+    assert hero._display_buffers == (face, source, tile) and bytes(tile.data) == expected
+    hero.set_display_status(STATUSES[0])
+    assert cost() == (face.area * 3 + 1023) // 1024 and face.track is None
+    hero.set_display_status(status)
+    assert hero.shows_display_status and bytes(tile.data) == expected
+    budget.level = 0
+
     order, cost, shed = budget._caches['hero frames']
     assert order == HERO_SHED_ORDER == 30
     overlays = hero._reader.overlays
@@ -100,10 +127,53 @@ def check_overlay_shed(app, hero):
     app.memory_budget = None
     return overlays.pack.source
 
+
+def check_face_fallback(directory):
+    from hero_display import FaceTexture, log
+
+    bank = ROOT / 'app/status_faces'
+    archive = directory / 'faces.bin'
+    archive.symlink_to(bank / 'faces.bin')
+    shutil.copyfile(bank / 'manifest.json', directory / 'manifest.json')
+    native = Path(os.environ['KOBRA_HERO_DISPLAY_LIB'])
+    status = STATUSES[0]
+    expected = FaceTexture(directory, native)
+    expected.prepare(status)
+    texture = expected.texture[:]
+    expected.close()
+
+    preferred = directory / 'taper.json'
+    metadata = json.loads((bank / preferred.name).read_text())
+    preferred.write_text(json.dumps({**metadata, 'footprints': [[128, 128]] * 12 + [[200, 120]]}))
+    with patch.object(log, 'warning') as warning:
+        face = FaceTexture(directory, native)
+        face.prepare(status)
+        assert not face.preferred and face.texture == texture
+        face.shed()
+        face.prepare(status)
+        assert face.texture == texture
+        face.close()
+        FaceTexture(directory, native).close()
+        warning.assert_called_once()
+        assert 'texture budget' in str(warning.call_args.args[-1])
+
+    preferred.write_text(json.dumps(metadata))
+    (directory / 'taper.bin').write_bytes(b'bad archive')
+    with patch.object(log, 'warning') as warning:
+        face = FaceTexture(directory, native)
+        failed_archive = face.archive
+        assert face.preferred
+        face.prepare(status)
+        assert not face.preferred and failed_archive.closed and face.texture == texture
+        face.close()
+        warning.assert_called_once()
+
+
 def run(directory):
     check_uv_bounds(directory)
     renderer = Renderer(directory)
     renderer.install(ROOT, directory)
+    check_face_fallback(directory)
     app, lv = renderer.app, renderer.lv
     from hero_layout import HOME_HERO_RECT
 
@@ -114,7 +184,7 @@ def run(directory):
     hero.suspend()
     assert hero.shows_display_status
     origin_x, origin_y = HOME_HERO_RECT[:2]
-    overlay_source = check_overlay_shed(app, hero)
+    overlay_source = check_display_shed(app, hero)
 
     def capture(rect):
         lv._lvgl.lv_refr_now(lv.ffi.NULL)
