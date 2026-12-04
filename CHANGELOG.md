@@ -33,6 +33,8 @@ Every PR updates the `Unreleased` section.
 
 - Check that the original file is still available before enabling Print again. Show catalogue
   errors in Files and let users retry the file-list read while keeping available files visible.
+- Fit Home status-face strokes to each turntable pose and finish the ACE artwork with pixel-aligned
+  badge lettering and frame-anchored RGB666 noise.
 
 - Show command banner text on its first frame, reduce Tune and Wi-Fi sheet redraws, and start waking the
   backlight as soon as the current frame is ready.

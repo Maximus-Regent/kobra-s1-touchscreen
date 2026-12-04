@@ -58,7 +58,7 @@
    "y": 53,
    "w": 128,
    "h": 133,
-   "bytes": 10315
+   "bytes": 10616
   },
   "2": {
    "file": "spool/e2.argb.z",
@@ -66,7 +66,7 @@
    "y": 56,
    "w": 165,
    "h": 129,
-   "bytes": 8896
+   "bytes": 9235
   },
   "3": {
    "file": "spool/e3.argb.z",
@@ -74,7 +74,7 @@
    "y": 52,
    "w": 134,
    "h": 133,
-   "bytes": 8314
+   "bytes": 8796
   },
   "4": {
    "file": "spool/e4.argb.z",
@@ -82,7 +82,7 @@
    "y": 47,
    "w": 192,
    "h": 138,
-   "bytes": 11310
+   "bytes": 11541
   },
   "12": {
    "file": "spool/e12.argb.z",
@@ -90,7 +90,7 @@
    "y": 53,
    "w": 203,
    "h": 133,
-   "bytes": 16496
+   "bytes": 17335
   },
   "23": {
    "file": "spool/e23.argb.z",
@@ -98,7 +98,7 @@
    "y": 52,
    "w": 244,
    "h": 133,
-   "bytes": 15748
+   "bytes": 16781
   },
   "34": {
    "file": "spool/e34.argb.z",
@@ -106,7 +106,7 @@
    "y": 47,
    "w": 262,
    "h": 139,
-   "bytes": 18451
+   "bytes": 19122
   },
   "123": {
    "file": "spool/e123.argb.z",
@@ -114,7 +114,7 @@
    "y": 52,
    "w": 310,
    "h": 134,
-   "bytes": 22704
+   "bytes": 24258
   },
   "234": {
    "file": "spool/e234.argb.z",
@@ -122,7 +122,7 @@
    "y": 47,
    "w": 300,
    "h": 139,
-   "bytes": 23779
+   "bytes": 25019
   },
   "1234": {
    "file": "spool/e1234.argb.z",
@@ -130,7 +130,7 @@
    "y": 47,
    "w": 329,
    "h": 139,
-   "bytes": 29285
+   "bytes": 31257
   }
  },
  "leds": {
@@ -308,12 +308,12 @@
   }
  },
  "dither6": {
-  "method": "bayer4x4, frame-anchored",
+  "method": "ranked high-pass noise, frame-anchored",
   "encode": "(q<<2)|(q>>4)",
   "layers": "bases + NORMAL patch RGB (masks / LEDs / alpha linear)",
-  "zlib_growth_pct": -44.9
+  "source_pack_id": "aec7474d8a461f9f107d8c806c57ad95577d16f4c39b6bce0636626ccec38b87"
  },
- "base_bytes": 67159,
+ "base_bytes": 72794,
  "mask_format": "a8-zlib",
  "patch_format": "argb8888-zlib",
  "formats": {
@@ -321,6 +321,6 @@
   "a8-zlib": "zlib(level 9) of the cropped 8-bit mask (w*h bytes); the runtime expands it into the alpha of an ARGB8888 buffer pre-filled with 0xFF, recolour = the colour, recolor_opa 255, ADDITIVE",
   "argb8888-zlib": "zlib(level 9) of the cropped patch as ARGB8888 (B,G,R,A, straight alpha, RGB = 0 where A = 0), blend NORMAL, drawn before the masks"
  },
- "pack_id": "aec7474d8a461f9f107d8c806c57ad95577d16f4c39b6bce0636626ccec38b87",
+ "pack_id": "f2c668fabef1fc23287c370e68f818887ad4626cd0ac29130195cb096495fb3e",
  "packed_from": "../panel-master"
 }

@@ -602,6 +602,7 @@ class Renderer:
             app.render()
         self.print_live_cases()
         self.thumbnail_cases()
+        self.artwork_cases()
         self.filename_cases()
         self.catalogue_cases()
 
@@ -752,6 +753,27 @@ class Renderer:
             moon.refresh_files()
             self.shot('files-catalogue-retained', 'files',
                       labels=('Lift handle', 'Load failed', 'Retry') if supports_retry else ('Lift handle',))
+
+    def artwork_cases(self):
+        app, moon = self.app, self.app.moon
+        self.state(printer_state())
+        app.done_seen = app.print_seq
+        app.browse = True
+        moon.light = False
+        app.nav('home')
+        self.pump()
+        hero = app.current.hero3d
+        hero.suspend()
+        hero.position = 15
+        decoded = hero.frames.read_contact(hero._frame_key())
+        assert decoded.error is None
+        hero._publish(decoded)
+        assert hero.frame == 15 and hero.shows_display_status
+        self.shot('home-ready-oblique', 'home', labels=('Kobra S1',))
+
+        self.state(printer_state(mmu={**MMU, 'gate_status': [1, 0, 0, 1]}))
+        app.nav('filament')
+        self.shot('filament-mixed-bays', 'filament', labels=('Empty',))
 
     def print_live_cases(self):
         self.state(printer_state())

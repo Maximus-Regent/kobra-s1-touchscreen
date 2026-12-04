@@ -112,7 +112,7 @@ minimal-alpha patch, so every filament colour, including black and white, stays 
 <img src="media/renders/home-r41-before-after.png" alt="Home hero before and after r4.1" width="760">
 
 The base frames render the display off. On the 36 frames where it faces the camera, the pack carries a per-frame
-gain and uv layer, and `libhero_display.so` composites a 200×120 status face onto it: Ready, Printing, Paused,
+gain and UV layer, and `libhero_display.so` composites a status face onto it: Ready, Printing, Paused,
 Heating, Error, Runout or Offline. The face becomes visible again when the model returns to its front pose.
 Home's active job card and filament runout ring still show job and slot details while the model faces away.
 The Print, error and offline screens show their own status and recovery information.
@@ -125,11 +125,13 @@ The r4.2 faces widen the progress ring to 14 px with round caps, put it on a dar
 colors. The r4.3 face manifest draws Runout in amber `WARN`
 instead of `BAD`, matching the app's amber for paused and runout states. The face masks are unchanged.
 
-The hero pack's display quads and per-frame UV layers place the 200×120 face on the model. The longest projected
-edges in the r4.1 turntable are about 63×38 px. Test bakes at 400×240 increased aliasing with the current bilinear
-sampler. To reproduce the masks and preview PNGs, run `python3 tools/design3d/integ3d/home/build-status-faces.py
---out /tmp/kobra-status-faces` from the repository root. The builder reads the face manifest and uses the app's
-bundled Inter ExtraBold font.
+The face builder measures the projected width and height of each screen quad and bakes a set of coverage
+masks for those footprints. Front-facing poses retain the original 200×120 Lanczos mask and sampler.
+The runtime prepares all sizes when status changes. Each pose bilinearly samples
+its selected size and the existing gain layer. To rebuild the masks and preview PNGs, run
+`python3 tools/design3d/integ3d/home/build-status-faces.py --out /tmp/kobra-status-faces` with Pillow
+from the repository root. The builder uses the bundled Inter ExtraBold font for the fitted masks and copies the full-size front
+masks from the archive alongside its input manifest.
 
 <img src="media/renders/status-faces-r42-progress.png" alt="Printing and Heating faces, r4.1 and r4.2" width="760">
 
