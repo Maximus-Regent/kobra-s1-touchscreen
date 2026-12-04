@@ -2,7 +2,7 @@
 
 import lvgl as lv
 
-from ui_type import IC_S, R_CARD, S, S2, TX2, TX3, box, fit_lines, icon, measure, text, text_font
+from ui_type import IC_S, R_CARD, S, S2, TX2, TX3, box, fit_lines, icon, lh, measure, text, text_font
 
 
 def refresh_versions(app, firmware_label, rinkhals_label, width):
@@ -70,17 +70,43 @@ def wifi_details(app, region, button):
         text(panel, label, 24, y, 'label', TX2)
     button(panel, 24, 288, width, 64, 'Close', 's2', cb=close)
 
-    def draw(parent, ssid, ip, signal):
-        address = ip or ('Getting an IP address…' if ssid else 'Unavailable')
-        dbm = 'Unavailable' if signal is None else f'{signal} dBm · {strength(signal)}'
-        for y, value in ((0, ssid or 'Not connected'), (88, address), (144, dbm)):
-            label = text(parent, value, 0, y, 'caption', width=width)
-            label.set_long_mode(lv.LABEL_LONG_MODE.WRAP)
-            label.set_height(lv.SIZE_CONTENT)
+    inter = text_font('', 'caption')
+    rows = (0, 88, 144)
+    labels = [text(values.obj, '', 0, y, 'caption', width=width, face=inter) for y in rows]
+    for label in labels:
+        label.set_long_mode(lv.LABEL_LONG_MODE.WRAP)
+        label.set_height(lv.SIZE_CONTENT)
+    faces = [inter] * len(labels)
+    previous_data = None
+    shown = ('', '', '')
 
     def refresh():
+        nonlocal previous_data, shown
         data = network(app)
-        return values.update(data, draw, *data)
+        if previous_data == data:
+            return False
+        ssid, ip, signal = data
+        address = ip or ('Getting an IP address…' if ssid else 'Unavailable')
+        dbm = 'Unavailable' if signal is None else f'{signal} dBm · {strength(signal)}'
+        current = (ssid or 'Not connected', address, dbm)
+        for i, (label, y, value) in enumerate(zip(labels, rows, current)):
+            if value == shown[i]:
+                continue
+            face = text_font(value, 'caption')
+            if face != faces[i]:
+                # A style change can measure the old text with the incoming font.
+                label.set_text('')
+                # Match token_text's baseline and line spacing for fallback fonts.
+                native, base = face._pointer, inter._pointer
+                spacing = 0 if face == inter else lh('caption') - native.line_height
+                label.set_style_text_font(face, 0)
+                label.set_style_text_line_space(spacing, 0)
+                label.set_y(y + native.base_line - native.line_height + base.line_height - base.base_line)
+                faces[i] = face
+            label.set_text(value)
+        changed = current != shown
+        previous_data, shown = data, current
+        return changed
 
     app.overlay_update = refresh
     refresh()

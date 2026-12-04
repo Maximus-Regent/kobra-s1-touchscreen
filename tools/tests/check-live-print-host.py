@@ -106,6 +106,7 @@ def run(base, work, clock):
     assert budget.level == 0 and not app.memory_pressure
     assert not app.glyph_warmup.shed_for_pressure and app.glyph_warmup.jobs is not None
     assert app.glyph_warmup_at(time.monotonic()) == float('inf')
+    assert app.glyph_idle.deadline.at is None
     print('PASS Print glyphs: hard pressure sheds the cache, recovery defers warm-up during Print')
     assert app.cache['layers'] == 'Nozzle heat-up' and app.cache['pct'] == 53
     app.scr.update_layout()
