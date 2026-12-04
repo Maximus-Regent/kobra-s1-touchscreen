@@ -41,6 +41,7 @@ Every PR updates the `Unreleased` section.
 
 ### Improved
 
+- Sharpen the orange ACE Pro badge on the Filament screen with taller, heavier lettering.
 - Reduce startup memory on the host by moving cache wiring and shared drawing helpers out of the main module.
   Check the main module's parser token budget during repository verification.
 - Use the largest supported plate preview in Files, Start and Print, with a larger crop in Home's

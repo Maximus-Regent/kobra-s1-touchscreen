@@ -5,12 +5,12 @@ ed710af68a4f7d055024527bfb69b05fbb627885d181806d2ba5ee816ad2c567  ./app.sh
 a25bf28f248326ef268703f50abf8dad05a9f77a7d7edf4b7688e96a9922851d  ./artifacts/snapshot_repair.so
 6e3532d8316d88d2ecca4e563d6fb6f1004f6cfe85eda991babf7303a3b5f7cd  ./artifacts/ui_transition.so
 1e7290b35280a048667bbf0ebabac1c7fd52a75300e8b2946ac165715997f2bc  ./assets/LUCIDE-LICENSE.txt
-8b55073097a892c2f5902b71acc6fab284e5005ca707ce7621c679eebb1eb446  ./assets/ace/base.z
+6e048317c39d92859fed20486e3081fab6af2b5c7eb2b1cbf1043587cca7cb57  ./assets/ace/base.z
 22719bdcbf379f159fd17cab25117fd065502f218d2088ff2743aca1b3025d86  ./assets/ace/led/l1.a8.z
 cafe150c1afd93d764da09cd0c4579d0d04d0fe260a9f82fcecd510334e0bc21  ./assets/ace/led/l2.a8.z
 82ede8a0b523692a0a5d7765fe4c68573bb09c541f7b8e0ff0a375ae18fe7ea1  ./assets/ace/led/l3.a8.z
 459a711d8ada480bc3792f3e46f40d9bbe5ebaa598c1ff2f6376950712ae87a0  ./assets/ace/led/l4.a8.z
-a8c8997707bbdba473a4b98ccafac4f671dac5f4b96988701f5d0b18c3f39ba7  ./assets/ace/manifest.json
+bd3272155d29c1cfc67c46e604c3cb04fddab04b4fff91209f6b585a88ac1ddd  ./assets/ace/manifest.json
 83364143476b5be2b035316deb831afb6864614bda985ce0f876fe6529c605a4  ./assets/ace/spool/e1.argb.z
 003db4d68651f548f67956bf01fcef0eaf60ce21579a5b65f2e0910ca2b647df  ./assets/ace/spool/e12.argb.z
 5a5c5a8796e2c275e13f3e7779f4930dfe58dd5657690fec60fa2233a21ba1e9  ./assets/ace/spool/e123.argb.z
