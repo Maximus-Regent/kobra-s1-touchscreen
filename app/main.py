@@ -1722,7 +1722,9 @@ class App:
         k = p['kind']
         st = self.st()
         done = st.get('online') and not st.get('stale') and (
-            (k == 'start' and ps in ACTIVE and self.cur_file() == self.started_file) or
+            (k == 'start' and self.cur_file() == self.started_file and
+             (ps in ACTIVE or (ps == 'cancelled' and p['command'].finished and
+                               st['print_stats'] != p['prior_stats']))) or
             (k == 'pause' and ps == 'paused') or (k == 'resume' and ps == 'printing') or
             (k == 'cancel' and ps not in ACTIVE))
         failed = p['command'].failed
@@ -1777,6 +1779,8 @@ class App:
                 pending['resume_warning'] = slot, waiting_for_unload
                 pending['override_file'] = self.cur_file()
         if kind == 'start':
+            # A retry can begin while the last job still reports cancelled.
+            pending['prior_stats'] = self.st().get('print_stats')
             self.update_priority(command_pending=True)
         command = self.moon.send(kind, **kw)
         if command is not None:
@@ -3384,7 +3388,7 @@ class App:
             return self.frame_pending == 'start' or self.printing()
 
         def frozen():
-            return self.printmode.enabled and self.printing()
+            return self.printmode.enabled and front()
 
         def can_animate():
             active = lv.screen_active()
