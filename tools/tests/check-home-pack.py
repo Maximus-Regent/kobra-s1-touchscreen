@@ -16,6 +16,8 @@ sys.path.insert(0, str(ROOT / "native/boot_player"))
 sys.path.insert(0, str(ROOT / "tools/assets"))
 
 from build_frames import HERO, bgrx, load_frames
+from pack_hero_overlays import build as build_overlays
+from hero_layers import OverlayPack, PACK_NAME
 from pack_turntable import HERO_FORMATS, VARIANTS, transcode_hero
 
 
@@ -118,6 +120,26 @@ class HomePackTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid base frame"):
             transcode_hero(self.source, output, "raw")
         self.assertFalse(output.exists())
+
+    def test_overlay_reads_recheck_integrity(self):
+        path = self.source / PACK_NAME
+        data = build_overlays(self.source)
+        path.write_bytes(data)
+        off_sizes = (0, 0, len(self.gain), len(self.uv))
+        on_sizes = (len(self.patch), *off_sizes[1:])
+        with path.open('rb', buffering=0) as source:
+            pack = OverlayPack(source, self.manifest['pack_id'], 2)
+            self.assertEqual(pack.read(0, False, off_sizes), [None, None, self.gain, self.uv])
+            self.assertEqual(pack.read(0, True, on_sizes), [self.patch, None, self.gain, self.uv])
+            data[-1] ^= 1
+            path.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, 'invalid hero overlay record'):
+                pack.read(0, True, on_sizes)
+            self.assertEqual(pack.read(0, False, off_sizes), [None, None, self.gain, self.uv])
+
+    def test_shipped_overlay_pack_is_reproducible(self):
+        root = ROOT / 'app/hero/kobra_printer'
+        self.assertTrue((root / PACK_NAME).read_bytes() == build_overlays(root))
 
 
 class BootAssetsTest(unittest.TestCase):
