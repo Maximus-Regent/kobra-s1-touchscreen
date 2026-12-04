@@ -1,14 +1,66 @@
 # Performance
 
-All panel numbers below come from the printer itself: the RV1106's single Cortex-A7, the 800×480 panel at
-76.22 Hz, the camera on, and Anycubic's UI paused but resident. Latency is measured from injected evdev input
-to **scanned-out pixels** (the active CRTC framebuffer is read back), not to an LVGL callback. Optical latency
-(finger to driver) isn't included.
+Panel measurements use the RV1106's single Cortex-A7 and the 800×480 display at 76.22 Hz.
+Display latency is measured from injected evdev input to scanout, using the active CRTC framebuffer.
+Optical latency from the finger to the driver is outside this measurement.
 
-> [!NOTE]
-> Each comparison uses its own paired control run. The "this app" column is the closest measured precursor of
-> the v0.9.0-rc1 build. The final paired hold on the fully assembled build is still open (see
-> [RUNBOOK.md#open-items](RUNBOOK.md#open-items)).
+## Wave 3 panel results
+
+The Wave 3 panel sweep's `REPORT.md` and `evidence-summary.txt` compare A, the pre-Wave-3 deployment
+(`baf6c19`), with B, merged main through [#23](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/23)
+(`7d53c2b`). Both used the same isolated Moonraker fixture per workload. The primary and warmed rail tests
+used three interleaved runs per arm. Values are median [min–max] unless shown as counts. The separate candidate
+arms below cover changes that landed after the main comparison.
+
+| Panel metric | A · pre-Wave-3 | B · main | Budget and verdict |
+|---|---:|---:|---|
+| Home idle UI CPU | 4.03 [3.68–4.05]% | 0.55 [0.50–0.67]% | ≈0.6% median · pass |
+| Simulated Print UI CPU | 3.42 [3.39–3.42]% | 2.19 [2.19–2.23]% | Improved |
+| Rail press to visible feedback | 9.8 [8.6–49.2] ms | 14.0 [8.1–30.9] ms | ≈17 ms median · pass, 4.2 ms slower |
+| Rail release to settled, completed native slides | 97.8 [90.3–161.1] ms | 101.6 [89.4–160.4] ms | ≈100 ms median · slight regression |
+| Flip interval, completed native slides | 13.120 [13.091–13.147] ms | 13.120 [13.085–13.156] ms | One vblank · pass on all completed slides |
+| Files changed frames during drag | 22.18 [3.71–25.96] fps | 11.11 [0–18.58] fps | Regression · fix in progress |
+| Files tracking displacement error | 52.75 [43–105] px | 20.0 [15–120] px | Improved, including input delay |
+| Home hero touch to matched pose scanout | 58.9 [22.8–163.5] ms | 90.0 [20.6–187.3] ms | Regression · fix in progress |
+| First Files page, thumbnail request to scanout | Unmeasured | 604.2 [596.3–649.5] ms | 80 ms target missed |
+| Launch to input dispatch | 8.66 [8.64–8.67] s | 9.60 [9.43–9.74] s | Regression · fix in progress |
+| Startup RSS high-water mark at dispatch | 35.76 [35.68–35.76] MiB | 36.29 [36.28–36.33] MiB | ≈38 MiB at dispatch · pass |
+| Settled Home RSS | 44.52 [44.51–44.52] MiB | 43.13 [43.12–43.15] MiB | Improved |
+| Simulated Print RSS | 35.96 [35.95–35.96] MiB | 37.47 [37.47–37.50] MiB | Regression · fix in progress with startup |
+
+Rows without a numeric budget use the paired A result for direction. The startup RSS budget applies at
+dispatch. Settled screens have their own RSS measurements.
+
+The sweep's `REPORT.md` records five direct cuts in B's 36 warmed Home–Files switches, compared with 36/36
+completed slides in A. Press feedback was measured on longer contacts. The short-tap sampler did not verify
+buffered 5 ms presses. The hero latency row covers matched poses only. Matches fell from 145/528 to 72/552.
+The thumbnail measurement covers 24 B observations and has no paired A trace.
+
+At 43 MiB of synthetic headroom, RSS was 38.38 [38.30–38.87] MiB in A and 39.87 [39.67–39.87] MiB in B.
+The same report records 1.65 MiB shed from B's own warm state, with tracked cache use falling from
+4,415 [4,391–4,517] to 1,564 KiB. Wake to full brightness rose from 13.2 [13.1–17.8] to
+209.7 [198.7–222.0] ms with the 180 ms fade. B's first interactive wake frame took 5.0 [4.7–11.5] ms.
+The boot player used its static fallback. All three synchronized B starts accepted the handoff receipt
+and reached KMS Home. The animated reveal remains unverified on the panel. Fake lamp taps changed the label
+in 12/12 attempts per arm at 23.3 [17.8–37.2] ms in A and 23.7 [12.0–59.1] ms in B.
+
+### Separate candidate arms
+
+The sweep's `REPORT.md` and `evidence-summary.txt` record these controlled comparisons separately from A/B:
+
+- Startup compilation [#40](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/40), candidate
+  `8a51528`. Startup RSS high-water mark fell from 36.25 [36.24–36.25] to 35.47 [35.46–35.51] MiB.
+  Launch to dispatch went from 9.74 [9.59–9.77] to 9.60 [9.58–9.61] s. Print RSS remained unmeasured in this arm.
+- Hero tint codec [#41](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/41), candidate `bf11545`.
+  Compared with zlib on `7d53c2b`, LZ4 fast cut worker CPU per colour from 8.74 [8.65–8.88] to
+  1.77 [1.69–1.80] s and frame decode CPU from 11.29 [9.45–12.40] to 5.11 [3.57–6.33] ms.
+  Cache payload grew from 11.52 to 22.20 MB per colour. Median cold direct reads were nearly unchanged
+  at 2.64 [1.11–15.61] vs 2.65 [1.36–12.40] ms per frame. Hero scrub remained unmeasured in this arm.
+
+## Historical comparisons
+
+These runs predate the Wave 3 sweep. Each uses its own control and workload. The “This app” columns
+describe the measured precursor of v0.9.0-rc1.
 
 ## Against the Anycubic stock UI
 
@@ -59,11 +111,13 @@ camera on. They predate the seven-slot rail slide and the native fade loop.
 | Fade, pipelined (before) | 57.3 / 101.4 ms | n/a | 76.2 | 41 |
 | **Fade, primed** | **30.4 / 57.4 ms** | 24.1 / 49.2 ms | **66.7** | 67 |
 
-Priming halves the time to first motion. The goal of zero dropped vblanks at 76.22 Hz isn't met yet. Standalone
-VOP pan and RGA experiments reached a 76.22 FPS median but dropped frames under load, so the NEON path ships.
+In these trials, priming halved the time to first motion and missed vblanks remained. The Wave 3 sweep
+verified single-vblank intervals for completed native slides. Fade cadence remains open.
 `KOBRA_FADE=cut` swaps fades for cuts. `KOBRA_NATIVE_RAIL=0` uses the Python flip loop for both effects.
 
 ## Memory
+
+These readings describe the precursor builds. See the Wave 3 results for current paired RSS measurements.
 
 | Metric | Value |
 |---|---:|
@@ -83,7 +137,7 @@ Adaptive RICH may use more when RAM is free. It sheds at 44 MiB and hard-sheds a
 | First Home flush after constructor (host) | 1.11 s | 0.91 s |
 
 The boot player covers the gap with the designed Wi-Fi wait screen. In host replay, the first KMS frame and the
-first Home frame matched the player's last frame on all 384,000 pixels. Physical handoff timing is still open.
+first Home frame matched the player's last frame on all 384,000 pixels. Physical timing of the animated handoff remains open after the Wave 3 static fallback.
 
 ## How to measure
 

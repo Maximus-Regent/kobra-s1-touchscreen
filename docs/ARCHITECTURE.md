@@ -1,8 +1,8 @@
 # Architecture
 
-The app is one Python process (`app/main.py`) running under a small shell supervisor (`app/kobra-ui.sh`). Three
-native helpers sit beside it. It talks to Klipper only through Moonraker, and it draws straight to the display
-controller with DRM/KMS.
+The app is one Python process (`app/main.py`) running under a small shell supervisor (`app/kobra-ui.sh`). Native
+helpers handle boot art, transitions and frame codecs. The app talks to Klipper only through Moonraker
+and draws straight to the display controller with DRM/KMS.
 
 ```mermaid
 flowchart TB
@@ -50,7 +50,7 @@ flowchart TB
 
 | Piece | Role |
 |---|---|
-| `kobra-ui.sh` | Supervisor started by the Rinkhals app manager. It waits for the Wi-Fi gate, pauses `K3SysUi` (stock starts `wpa_supplicant`/`udhcpc`, so it has to run first), starts the boot player on a cold takeover, then runs `main.py` and restarts it if it exits. Exports `UI_NICE=10`, appends the vendor library dir for the Python child, and restores fbcon and brightness on exit via `kms_restore.py`. |
+| `kobra-ui.sh` | Supervisor started by the Rinkhals app manager. It waits for the Wi-Fi gate, pauses `K3SysUi` (stock starts `wpa_supplicant`/`udhcpc`, so it has to run first on setups that retain stock), starts the boot player on a cold takeover, then runs `main.py` and restarts it if it exits. Exports `UI_NICE=10`, appends the vendor library dir for the Python child, and restores fbcon and brightness on exit via `kms_restore.py`. |
 | `main.py` | The UI: views, state machine, command flows. |
 | `boot-player` | Static C binary that draws the boot and Wi-Fi-wait screen on fb0 from packed `boot-assets/` before Python is up. |
 | `hero_tint_worker` | Static C binary that pre-bakes filament-tinted hero frames into `cache/hero/` at nice +19. It exits when the app exits or when `MemAvailable` drops below its floor. |
@@ -65,19 +65,23 @@ stock screen. That's needed because K3SysUi can't repaint after being paused.
 - **KMS first.** `kms_display.py` submits asynchronous atomic flips of XRGB8888 pages, three pages when available.
   The panel is mounted upside down, so damaged regions are rotated 180° in software before they reach a page. If
   KMS isn't available, it falls back to a fused, rotated fbdev path (`fbdev_180.py`). While idle, KMS mirrors
-  confirmed shadow damage to fb0. A two-second deadline keeps continuous updates from postponing the mirror.
-  Mirroring waits for the next confirmed shadow outside a transition. Graceful shutdown can read back the
-  final confirmed scanout if needed.
+  confirmed shadow damage to fb0 after 500 ms of quiet, capped at 2 s from the first unmirrored update. A
+  mirror that comes due during a transition waits for the next usable confirmed shadow. Graceful shutdown
+  can read back the final confirmed scanout if needed.
+  [#35](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/35)
 - **Retained views.** The five rail views (Home, Filament, Files, Controls, Settings) keep their widget trees.
   Updates mutate them in place, and a view rebuilds only when its signature changes.
 - **Instant navigation.** During idle time, `instant_nav.py` captures fresh snapshots of rail pages into
   CMA-backed scanout buffers. A tap on a cached destination can present at once (a "cut") or supply the endpoint
-  for an animated transition. Freshness checks cover printer status and the hero and ACE state. Input always
-  beats capture: recent touches, pending drawing and active composites defer it.
+  for an animated transition. Destination repair or a bounded full recapture can supply a fresh endpoint.
+  If preparation exceeds its budget, navigation can fall back to a cut. Freshness checks cover printer status
+  and the hero and ACE state. Recent touches, pending drawing and active composites defer capture.
 - **Transitions.** `ui_transition.py` + `ui_transition.so` composite the outgoing shadow and cached destination
   with NEON. Slides use seven slots and fades use seventeen. With three KMS buffers the native loop prepares the
-  next frame while one flip is outstanding, then scans out the cached destination directly for the final slot.
-  A press mid-transition finishes it and swallows the contact until lift. LEAN mode uses cuts.
+  next frame while one flip is outstanding. The native loop consumes DRM completions with the GIL released
+  and flips directly to the cached destination at the endpoint. A press mid-transition finishes it and
+  swallows the contact until lift. LEAN mode uses cuts.
+  [#35](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/35)
 
 ## Input
 
@@ -93,8 +97,20 @@ pixel would read as (0, 0).
 
 `moon.py` does a bounded HTTP bootstrap before the first frame. After that it subscribes over `/websocket` to
 the printer objects it needs and consumes status, file-list, light and history notifications, with keepalive and
-reconnect backoff. Commands and targeted reads go through HTTP workers. Compared with the earlier polling
-client, Moonraker's own idle CPU dropped from ~8.4 % to 2.7 %.
+reconnect backoff. Fresh status resets that backoff.
+[#32](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/32)
+
+Moonraker publishes raw state at full resolution. Its `live_notify` callback raises `LIVE_STATUS` for changed
+values relevant to the visible view, so the UI can update live regions on its next eligible frame. Unchanged
+display values can skip that wake. Structural changes use the normal notification path and refresh the view
+state. Attention changes bypass ordinary coalescing.
+[#30](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/30)
+
+`Moon.send()` registers a pending command by key and wakes the UI as soon as the command is queued.
+Separate normal, urgent and long-running HTTP queues keep a slow action from blocking every control.
+The pending record suppresses identical in-flight requests, tracks the latest intent for controls such as
+heaters, and uses completion and readback to update the UI and surface failures.
+[#32](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/32)
 
 Gotchas the client works around:
 
@@ -146,6 +162,7 @@ on entry and after retiring views. It preserves the visible Files page.
 Names break ties. Keep footprint reads O(1) and preserve displayed objects in shed callbacks. The glyph cache
 reports zero KiB because TinyTTF does not expose its resident footprint, and requests trimming when it clears.
 Cache owners use `can_grow(extra_kib)` before speculative allocations.
+[#23](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/23)
 
 `KOBRA_ADAPTIVE_RAM=0` restores the fixed budget (shed below 66 MiB, resume at 70 MiB, with tint worker
 start/stop/abort at 68/66/63 MiB).
@@ -181,12 +198,26 @@ unpinned previews. Wells stay plain during loading and show the unavailable icon
 
 ## Boot and handoff
 
-1. K3SysUi starts Wi-Fi. The supervisor waits for the WLAN gate, then pauses stock.
-2. On a cold takeover, `boot-player` draws the hero and a status plate ("Connecting to Wi-Fi", the network name,
-   "Starting…") on fb0 from `boot-assets/`.
-3. `main.py` builds Home, claims the player's last frame with a handoff receipt, keeps it visible through the
-   first KMS flip, then reveals Home. Nothing flashes.
-4. A warm restart with Wi-Fi already up skips the player.
+1. The supervisor waits for the WLAN gate. On setups that retain K3SysUi for Wi-Fi, it pauses stock after
+   the gate and checks retirement off the render thread.
+2. On a cold takeover, `boot-player` draws the hero and Wi-Fi status on fb0 from `boot-assets/`, baked
+   from the shipped Home turntable. It can use a static frame if vsync is unavailable.
+3. `main.py` builds Home and uses the handoff receipt to preserve the player's last frame through the first
+   KMS flip, then reveals Home. A warm restart skips the boot player and presents the first view before
+   warming temperature glyphs and starting Moonraker background workers.
+4. On wake, the app submits the retained view before fading up the backlight. The first contact is consumed
+   through lift, and a late runout can wake an already paused printer.
+
+See the merged wake and boot changes in [#31](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/31)
+and the shared Home and boot assets in [#41](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/41).
+
+### Startup parser budget
+
+At 65,536 parser tokens CPython grows its token array while compiling `app/main.py`. The x86-64
+check documents about 4 MiB of extra startup allocation at that step. Cache wiring and shared drawing
+helpers now live in `memory_budget.py` and `ui_type.py`. Keep new helpers in separate modules. `scripts/verify.sh` warns below 2,000 tokens of headroom and fails at the limit.
+See [#40](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/40) and the separate A7 arm in
+[PERFORMANCE.md](PERFORMANCE.md#wave-3-panel-results).
 
 ## Source map
 
@@ -199,7 +230,7 @@ unpinned previews. Wells stay plain during loading and show the unavailable icon
 | `kms_display.py`, `kms_restore.py`, `kms-tunables.sh`, `fbdev_180.py` | Scanout, recovery, optional kernel tunables (all off by default) |
 | `instant_nav.py`, `ui_transition.py`, `ui_motion.py` | Snapshots, transitions, motion tokens |
 | `queued_pointer.py`, `touch_gesture.py`, `ui_events.py` | Input |
-| `hero3d.py`, `hero_tint.py`, `hero_layout.py`, `turntable.py`, `ace_widget.py` | 3D assets |
+| `hero3d.py`, `hero_codec.py`, `hero_tint.py`, `hero_layout.py`, `turntable.py`, `ace_widget.py` | 3D assets |
 | `thumbs.py`, `thumbs_lv.py`, `thumb_cache.py`, `files_thumb_pixels.py` | Thumbnails |
 | `boot_handoff.py`, `waiting_art.py` | Boot player handoff, waiting and offline art |
 | `perfmon.py` | Opt-in perf CSV hook (`KOBRA_PERF=1`) |

@@ -11,6 +11,8 @@ Every PR updates the `Unreleased` section.
 - Document first-time touchscreen setup from a Git LFS checkout, including version and SSH checks, first boot,
   updates and stock-screen recovery.
 - Add a deterministic host screenshot matrix with layout checks, peak RSS and visual comparison against a Git ref.
+- Record the [Wave 3 panel results](docs/PERFORMANCE.md#wave-3-panel-results) and document the shared panel
+  lock and reboot hold in the [hardware runbook](docs/RUNBOOK.md#testing-on-the-hardware).
 
 ### Changed
 
@@ -18,7 +20,9 @@ Every PR updates the `Unreleased` section.
   damage in native code to reduce touch-to-screen delay.
 - Re-render the Home printer hero at 4× supersampling with sharper glass and frame edges, visible build-plate
   grain and a clearer toolhead badge. The 340×428 art shares its layout and 72 angles with the rebaked boot
-  player. Both light variants retain live filament colour and the printer's status face.
+  player. Both light variants retain live filament colour and the printer's status face. Ship LZ4-HC base frames
+  with per-frame CRCs and build LZ4-fast tint caches on-device. Tint payloads grow from 11.52 to 22.20 MB per
+  colour in the Wave 3 sweep's [#41 arm](docs/PERFORMANCE.md#separate-candidate-arms).
 - Center the Home title on the shared top-bar baseline and show its live status face on the printer model.
 - Keep Files paging and its neighbouring page under the finger, and use the shared flick and rebound easing for
   Settings, Controls and the start-sheet slot picker. Extended slot catalogs peek past the first four cards.
@@ -30,11 +34,10 @@ Every PR updates the `Unreleased` section.
 - Add short opening motion for Tune, dialogs and command error cards, and slide command banners in and out.
   Cross-fade small state changes and add `KOBRA_SURFACE_MOTION` to control the effects.
 - Publish new 4K documentation renders and pixel-exact 4× LVGL and panel captures. Restore the inline
-  walkthrough evidence and keep original-size captures available alongside the larger copies.
+  walkthrough evidence and retain the original-size captures. Add clickable 4K README galleries,
+  refresh eight screen captures, and check documentation media for private metadata during verification.
 - Coalesce Moonraker readings into one live frame, animate progress when it changes, and steady the print ETA.
   Print shows the part fan speed, and pause, resume and completion bypass the live frame delay.
-- Add clickable 4K galleries to the README, refresh eight screen captures, and check documentation media for
-  private metadata during repository verification.
 
 ### Improved
 
@@ -78,7 +81,7 @@ Every PR updates the `Unreleased` section.
 
 - Release unused rail snapshots under soft memory pressure, trim the heap after cache shedding, and
   let new asset caches register their footprint and shed callback with the adaptive memory policy.
-- Reuse procfs descriptors for memory admission and skip PSI polling on kernels without PSI support.
+  Reuse procfs descriptors for memory admission and skip PSI polling on kernels without PSI support.
 
 - Ship the pinned ARM `fx_snapshot.so` (`b0cab191175b…`) in the app, with its LVGL source and build script.
   Stock LVGL lacks `lv_snapshot_take_to_draw_buf`, so without it the app fell back to normal rail navigation,
@@ -143,8 +146,9 @@ Every PR updates the `Unreleased` section.
   turntable packs with a different frame count and optional LZ4 base frames.
 
 - Run rail fades in the native DRM loop and flip to the existing destination snapshot for the final
-  frame of native slides and fades. Compare fade rows with NEON and mirror confirmed shadow damage to fb0
-  after 500 ms of quiet or after 2 s of unmirrored updates when scanout is available.
+  frame of native slides and fades. Compare fade rows with NEON. Mirror only confirmed KMS damage to fb0
+  after 500 ms of quiet or 2 s of unmirrored updates when scanout is available. The first image, full updates
+  and external frames still mirror the whole 1.5 MB frame.
 
 - Keep scheduler sampling off the tab submit path. Opt-in slide tracing now reads the UI thread's own clocks and
   one scheduler counter, instead of scanning every thread in `/proc`. A thermal-only release reuses the label-only
@@ -157,10 +161,6 @@ Every PR updates the `Unreleased` section.
 
 - Record integration layers L17.6 through L17.9-REL in [docs/VERSIONS.md](docs/VERSIONS.md) and use 12-character
   manifest prefixes throughout. The app tree now matches frozen `L17.9-REL`.
-
-- Mirror only the confirmed KMS damage into fb0 after the 500 ms quiescence window, instead of copying the whole
-  1.5 MB frame on every small telemetry update. The first image, full updates and external frames still mirror
-  the whole frame.
 
 - Render a stale rail destination and slide to it instead of cutting. Small stale regions are repaired with a
   clipped native redraw into the retained snapshot page (`snapshot_repair.so`, 30 ms budget, override with
@@ -178,6 +178,10 @@ Every PR updates the `Unreleased` section.
   and package instant-navigation libraries when present. Include the owner guide and host rehearsal.
 
 ### Known issues
+
+- Files drag cadence, Home hero scrub latency, startup time and simulated Print RSS regressed in the
+  [Wave 3 panel sweep](docs/PERFORMANCE.md#wave-3-panel-results). Fixes are in progress. The cold first
+  Files page also missed its thumbnail target.
 
 - Touch-down to settled tab slides misses the 150 ms median gate on four of five tabs by up to 3.1 ms
   (144.2–153.1 ms, 45 ms synthetic contacts, L17.11-REL panel hold). Release to settled is 97.6–106.5 ms. The
