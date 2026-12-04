@@ -432,6 +432,7 @@ class Moon:
         self.state = {'online': False, 'booting': True}
         self.light = None
         self._light_revision = 0
+        self._light_ack = None
         self.files = []            # [{'path','modified','size'}], newest first
         self.files_ready = False
         self.files_loaded = False  # At least one successful Moonraker file-list read.
@@ -509,6 +510,7 @@ class Moon:
             self._light_revision += 1
             changed = self.light != on
             self.light = on
+            self._light_ack = None
         if changed:
             self.notify()
         return on
@@ -1207,6 +1209,8 @@ class Moon:
         action = 'on' if on else 'off'
         if previous is None or previous.result != on:
             _req('/machine/device_power/device', 'POST', {'device': 'chamber_light', 'action': action})
+            with self._command_lock:
+                self._light_ack = on
             log.info('sent light %s', action)
         else:
             log.info('skipped light follow-up: already requested %s', action)
@@ -1243,10 +1247,12 @@ class Moon:
             if self._light_revision != revision:
                 confirmed = self.light
             else:
-                # Keep the acknowledged target if the readback itself was lost.
-                observed = command.result if confirmed is None else confirmed
+                # A failed read leaves the latest acknowledged POST as evidence,
+                # even when that POST belongs to a superseded intent.
+                observed = self._light_ack if confirmed is None else confirmed
                 if observed is not None:
                     self.light = observed
+                    self._light_ack = None
                     self._light_revision += 1
             notice = self.notice
             light_notice = notice is not None and len(notice) > 6 and notice[6] == 'light'
