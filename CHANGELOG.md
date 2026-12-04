@@ -11,6 +11,7 @@ Every PR updates the `Unreleased` section.
 - Build reproducible first-install and update packages in GitHub Actions, with SHA-256 sidecars and
   optional draft release assets. Document the prebuilt install path for published releases.
 
+- Add a Linux host soak and short regression for UI resource growth across repeated workflows.
 - Document first-time touchscreen setup from a Git LFS checkout, including version and SSH checks, first boot,
   updates and stock-screen recovery.
 - Add a deterministic host screenshot matrix with layout checks, peak RSS and visual comparison against a Git ref.
@@ -73,6 +74,8 @@ Every PR updates the `Unreleased` section.
 
 - Honor rapid chamber light taps with at most one queued follow-up. Explain that an identical jog tap must
   wait for the current move to finish.
+
+- Release the hero touch buffer when the Home view is retired.
 
 - Stabilize live temperatures, percentages, remaining time, layer counts and clocks with tabular figures.
   Cap the Inter glyph caches, rasterize common glyphs during idle and clear the caches under memory pressure.

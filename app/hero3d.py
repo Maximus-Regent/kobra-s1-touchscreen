@@ -438,7 +438,8 @@ class Hero3D:
         self.press_x = 0
         self.samples = deque(maxlen=12)
         self.color = None
-        self.point = lv.point()
+        # The touch coordinate buffer follows the hero's lifetime.
+        self.point = lv.ffi.new('lv_point_t *')
         try:
             root = Path(os.environ.get('KOBRA_HERO_DIR', str(Path(app_dir) / 'hero' / 'kobra_printer')))
             self.assets = a = _Assets(root)
@@ -1041,7 +1042,7 @@ class Hero3D:
             self._animate('settle', target, SETTLE_SECONDS)
 
     def _touch_event(self, event):
-        if self.boot_frozen:
+        if self.image is None or self.boot_frozen:
             return
         code = event.get_code()
         ev = lv.EVENT_CODE
@@ -1051,8 +1052,8 @@ class Hero3D:
             self.interaction(True)
             self._stop_timer()
             self.frames.cancel()
-            self.touch.get_point(self.point)
-            self.press_x = self.point._pointer[0].x
+            lv._lvgl.lv_indev_get_point(self.touch._pointer, self.point)
+            self.press_x = self.point.x
             self.origin = self.position = float(self.frame)
             self.pressed = True
             self.scrubbing = False
@@ -1065,8 +1066,8 @@ class Hero3D:
     def _drag(self, code):
         now = time.monotonic()
         ev = lv.EVENT_CODE
-        self.touch.get_point(self.point)
-        x = self.point._pointer[0].x
+        lv._lvgl.lv_indev_get_point(self.touch._pointer, self.point)
+        x = self.point.x
         if not self.scrubbing:
             if code != ev.PRESSING.value:
                 self.pressed = False

@@ -95,8 +95,10 @@ def run():
     light = False
     cache_allowed = True
     with tempfile.TemporaryDirectory() as cache:
+        ref_count = len(lv._objects)
         hero = Hero3D(APP, display, touch, lambda: light, lambda: True, lambda: False, cache,
                       widget_event=widget_event, delete_widgets=lambda widget: widget.delete(), can_cache=lambda: cache_allowed)
+        assert len(lv._objects) == ref_count, 'Constructing the hero retained a binding reference'
         hero.set_color(0x3778c2)
         assert hero.attach_home(lv.screen_active())
         if os.environ.get('KOBRA_HERO_DISPLAY_LIB'):
@@ -240,6 +242,7 @@ def run():
         assert hero.timer is None and not hero.variant
         thread = hero.frames.thread
         hero.image.delete()
+        assert hero.image is None
         thread.join(timeout=1)
         assert not thread.is_alive()
 
