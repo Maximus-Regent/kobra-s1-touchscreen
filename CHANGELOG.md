@@ -29,6 +29,8 @@ Every PR updates the `Unreleased` section.
 - Defer thumbnail conversion imports until a PNG is needed. Show cached Files tiles while misses decode and
   keep a visible decode running when another tile's metadata arrives. Release warmed glyphs on the Print screen
   and reuse or decode only the Home frame pixels needed for boot handoff.
+- Keep hold instructions steady, make command banners easier to dismiss, and identify the filament-runout
+  override as “Resume anyway”.
 - Re-render the Home printer hero at 4× supersampling with sharper glass and frame edges, visible build-plate
   grain and a clearer toolhead badge. The 340×428 art shares its layout and 72 angles with the rebaked boot
   player. Both light variants retain live filament colour and the printer's status face. Ship LZ4-HC base frames
