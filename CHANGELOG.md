@@ -21,6 +21,7 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Reuse a spare Home hero pixel buffer and stop the render timer when a held pose is settled.
 - Decode the latest Home hero pose on the render tick during a drag and rotate and copy partial KMS
   damage in native code to reduce touch-to-screen delay.
 - Bake boot status icons from the touchscreen's shipped icon pack and a fixed loader mask. Rebuild the SSID

@@ -8,10 +8,12 @@ import ctypes as c
 import hashlib
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import tempfile
 import threading
 import time
+from unittest.mock import patch
 import zlib
 
 APP = Path(__file__).resolve().parents[2] / 'app'
@@ -20,8 +22,9 @@ sys.path[:0] = [os.environ['KOBRA_HOST_LVGL'], str(APP)]
 import lvgl as lv
 import hero_codec
 from boot_handoff import BootFrame
-from hero3d import Hero3D, _Pixels
+from hero3d import Hero3D, _FrameReader, _FrameStorage, _Pixels
 from hero_layout import HOME_HERO_RECT
+from turntable import FrameQueue
 
 
 def widget_event(widget, callback, code):
@@ -53,6 +56,7 @@ def check_native_codec():
         raise AssertionError('accepted a same-length LZ4 CRC mismatch')
     assert codec.kobra_lz4_decode(source, len(encoded) - 1, target, len(raw)) != 0
     assert codec.kobra_lz4_decode(source, len(encoded), target, len(raw) - 1) != 0
+    check_frame_storage(raw, encoded, corrupt, checksum)
 
     w, h = 7, 7
     mask = bytearray((index * 13) % 53 for index in range(w * h))
@@ -63,6 +67,84 @@ def check_native_codec():
     expected.add_tube_rim(mask, w, h, 0x110804)
     codec.kobra_expand_mask(rgba, alpha, w, h, 0x110804)
     assert rgba.raw == expected.view
+
+
+def check_frame_storage(raw, encoded, corrupt, checksum):
+    storage = _FrameStorage()
+    base = storage.borrow(len(raw), storage.epoch)
+    data = base.data
+    other = storage.borrow(len(raw), storage.epoch)
+    assert other.data is not data
+    del base
+    reused = storage.borrow(len(raw), storage.epoch)
+    assert reused.data is data
+    storage.shed()
+    del reused, other
+    assert storage.bytes == 0, 'an outstanding frame returned to a shed pool'
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        bundled = root / 'f000.lz4'
+        bundled.write_bytes(encoded)
+        baked = root / 'light_off' / 'f000.lz4'
+        baked.parent.mkdir()
+        crc = checksum.to_bytes(4, 'little')
+        baked.write_bytes(encoded + crc)
+        assets = SimpleNamespace(size=len(raw), frames=[([(bundled, len(encoded))], [(None, None)])],
+                                 encoded_size=len(encoded), identity='fixture', compressed=True, codec='lz4',
+                                 checksums=[(checksum,)], display_layers=None)
+        reader = _FrameReader(assets, lambda: True)
+        key = (0, False, 0x3778c2, root)
+        with patch.object(hero_codec, 'verify_crc', wraps=hero_codec.verify_crc) as verified:
+            first = reader(key)
+            repeat = reader(key)
+            assert first.baked and repeat.baked and repeat.base.view == raw
+            assert verified.call_count == 2
+            replacement = baked.with_suffix('.tmp')
+            replacement.write_bytes(corrupt + crc)
+            replacement.replace(baked)
+            fallback = reader(key)
+            assert fallback.error is None and not fallback.baked and fallback.base.view == raw
+            assert verified.call_count == 4
+            baked.unlink()
+            bundled.write_bytes(corrupt)
+            assert isinstance(reader(key).error, ValueError)
+
+
+def check_contact_notify():
+    entered, release, waiting, worker_read = (threading.Event() for _ in range(4))
+    contact, demand = (0, False, None, None), (1, False, None, None)
+
+    def decode(key):
+        if key == contact:
+            entered.set()
+            assert release.wait(1)
+        else:
+            worker_read.set()
+        return SimpleNamespace(key=key, error=None)
+
+    frames = FrameQueue(decode, 0)
+    thread = threading.Thread(target=frames.read_contact, args=(contact,))
+    condition_wait = frames.changed.wait
+
+    def wait(timeout=None):
+        waiting.set()
+        return condition_wait(timeout)
+
+    with patch.object(frames.changed, 'wait', side_effect=wait):
+        thread.start()
+        try:
+            assert entered.wait(1)
+            frames.request(demand, contact, (), lambda _: False)
+            assert waiting.wait(1), 'worker never waited for the contact read'
+            release.set()
+            assert worker_read.wait(1), 'worker was not woken when the contact read finished'
+        finally:
+            release.set()
+            frames.cancel(close=True)
+            thread.join(timeout=1)
+            if frames.thread is not None:
+                frames.thread.join(timeout=1)
 
 
 def run():
@@ -146,6 +228,7 @@ def run():
         pressed = True
         touch.read()
         assert hero.pressed
+        assert hero.frames.wanted == (), 'press started a speculative decode'
         x += 84
         touch.read()
         assert hero.frame == 0 and hero.position != 0
@@ -163,6 +246,8 @@ def run():
                    y0 <= top <= bottom <= min(479, y0 + hero.assets.height - 1)
                    for left, top, right, bottom in areas), areas
         assert areas, 'LVGL never flushed the updated hero'
+        wait_for(lambda: hero.timer is None)
+        assert hero.pressed
 
         # Fresh movement produces a coast. A held finger releases without one.
         for _ in range(7):
@@ -203,6 +288,7 @@ def run():
         hero.update(hero.color, allow_intro=False, front=True)
         wait_for(lambda: hero.frame == 0 and hero.variant and hero.shown.key[2] == 0x110804)
         assert hero.timer is None
+
         attempts = []
 
         def out_of_memory_once(key):
@@ -249,5 +335,6 @@ def run():
 
 if __name__ == '__main__':
     check_native_codec()
+    check_contact_notify()
     run()
     print('Home hero scrub, damage, coast, colour/light switch, boot receipts and memory shed passed')
