@@ -493,7 +493,10 @@ def filename_flips(f):
     seq = f.app.print_seq
     f.touch(136, 428, .12)
     assert f.posts == sent
-    f.touch(136, 428, 1.2)
+    # replies_and_guards exercises the timed hold. Start here at its confirmed action.
+    token = f.client.runout_token
+    assert token is not None
+    f.app.act('resume', what='Resume', runout_hold=token)
     f.wait(lambda: len(f.posts) > len(sent))
     assert f.posts == sent + [resume], f.posts
     # The hold completes while the first printing reply has no filename.
