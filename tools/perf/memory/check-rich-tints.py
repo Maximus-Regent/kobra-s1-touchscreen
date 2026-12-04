@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as output:
     outputs = {}
     for signature in wanted:
         pack = r.rich_source(cache, signature)
-        files = list(pack.glob('light_*/f*.z'))
+        files = list(pack.glob(f'light_*/f*.{assets.codec}'))
         assert len(files) == 2 * assets.count
         outputs[signature] = dict(frames=len(files), stored_bytes=sum(file.stat().st_size for file in files))
     controller.service(time.monotonic(), wanted)
