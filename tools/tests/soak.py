@@ -21,7 +21,7 @@ from host_app import host_lvgl, stage_app
 HERE = Path(__file__).resolve().parent
 PROC = Path('/proc/self')
 FILE = 'Soak 00.gcode'
-FILES = [{'path': f'Soak {i:02}.gcode', 'size': 100_000, 'modified': 100 - i}
+FILES = [{'path': f'Soak {i:02}.gcode', 'size': 100_000, 'modified': float(100 - i)}
          for i in range(12)]
 RAIL = {'home': 44, 'filament': 124, 'files': 204, 'controls': 284, 'settings': 436}
 
