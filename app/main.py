@@ -86,6 +86,7 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_BODY
 from controls_layout import controls_tabs, move_status
 from touch_gesture import Contact
 from start_layout import CHOICE_PITCH, CHOICE_Y, PREVIEW_H, draw_pending_choices, filename_scroll, start_title
+from files_motion import clear_grid_image, fill_preview, finish_preview, make_grid, move_grids, warm_preview
 if PROFILE_STARTUP:
     _startup_profile.append(('imports loaded', time.monotonic()))
 
@@ -1462,13 +1463,10 @@ class App:
         return self.contact is None or not self.contact.dragged
 
     def shift_files(self, view, offset):
-        if offset == getattr(view, 'files_drag_x', 0):
-            return False
-        view.files_drag_x = offset
-        view.files_drag_surface.set_style_translate_x(offset, 0)
-        return True
+        return move_grids(self, view, offset)
 
     def clear_files_preview(self, view):
+        clear_grid_image(self, view.files_grid)
         if view.files_preview is not None:
             delete_widgets(view.files_preview)
             view.files_preview = None
@@ -1481,24 +1479,13 @@ class App:
         if self.shift_files(view, 0):
             MOTION.request_frame()
 
-    def prepare_files_preview(self, view, delta):
-        if delta == view.files_preview_delta:
+    def prepare_files_preview(self, view, delta, *, refresh=False):
+        if not refresh and delta == view.files_preview_delta:
             return
-        pitch = view.files_pitch
         if view.files_preview is None:
-            view.files_preview = box(view.files_drag_surface, 0, 0, pitch - G, 336)
-            view.files_preview_tiles = [self.make_file_tile(view.files_preview, i) for i in range(FILES_PAGE_SIZE)]
-        view.files_preview.set_x(pitch * (1 + delta))
-        view.files_preview_delta = delta
-        start = (self.files_page + delta) * FILES_PAGE_SIZE
-        files = self.sorted_files()[start:start + FILES_PAGE_SIZE]
-        ready = self.files_thumbs.ready if self.files_thumbs.allow_read_ahead else EMPTY
-        gates = self.gates()
-        mapping = (self.st().get('mmu') or EMPTY).get('ttg_map')
-        for i, tile in enumerate(view.files_preview_tiles):
-            key = file_revision(files[i]) if i < len(files) else None
-            metadata = self.moon.file_metadata(key) if key is not None else None
-            self.refresh_file_tile(tile, key, metadata, ready.get(key), gates, mapping)
+            view.files_preview, view.files_preview_tiles = make_grid(self, view.files_drag_surface, 0,
+                                                                    view.files_pitch - G)
+        fill_preview(self, view, delta)
 
     def finish_contact(self, _):
         if self.touch_pressed():
@@ -1514,7 +1501,8 @@ class App:
                         offset = contact.visual_offset(can_turn, view.files_pitch)
                         if offset and can_turn:
                             self.prepare_files_preview(view, delta)
-                        self.shift_files(view, offset)
+                        if self.shift_files(view, offset):
+                            MOTION.request_frame()
                 elif scroll is not None and self.active_scroll() is scroll and contact.axis == scroll.axis:
                     scroll.pull(contact.scroll_position())
                 # LVGL schedules the damaged viewport at its normal refresh cadence.
@@ -1580,8 +1568,8 @@ class App:
             self.files_turn(delta, swipe=True)
         if animate and offset:
             MOTION.start(view.files_drag_surface, lambda t: self.shift_files(view, round(offset * (1 - t))),
-                         spec, done=lambda: self.clear_files_preview(view), after_paint=turn)
-        else:
+                         spec, done=lambda: finish_preview(self, view), after_paint=turn)
+        elif offset or not animate:
             self.reset_files_motion(view)
 
     def backlight(self, v):
@@ -2656,7 +2644,7 @@ class App:
             # Deleting views can unpin previews after the first LEAN shed.
             self.lean_cache_shed = False
         caches_ready, reclaimed = self.memory_budget.shed_caches(LEAN_SHED if cache_lean else level)
-        self.lean_cache_shed = cache_lean
+        self.lean_cache_shed = cache_lean and caches_ready
         if reclaimed or retired:
             self.heap_trim.request(after_shed=True)
         return caches_ready
@@ -2927,6 +2915,8 @@ class App:
             if self.snapshots is not None and not self.snapshots.shed_snapshots():
                 return
             _thumb_cache.shed_unpinned()
+            if (files := self.screens.get(BROWSE_VIEWS['files'])) is not None:
+                self.clear_files_preview(files)
         self.heap_trim.request(after_shed=True)
         mode.shed_pending = False
 
@@ -2941,6 +2931,8 @@ class App:
                 if (hero := getattr(home, 'hero3d', None)) is not None:
                     hero.shed_frames()
                 _thumb_cache.shed_unpinned()
+                if not MOTION.tracks and (files := self.screens.get(BROWSE_VIEWS['files'])) is not None:
+                    self.clear_files_preview(files)
                 if self.glyph_warmup.shed():
                     self.heap_trim.request(after_shed=True)
                 if self.snapshots is not None:
@@ -3003,6 +2995,8 @@ class App:
                     self.run_idle_work(time.monotonic(), capture)
                 if self.idle_input_ready:
                     return
+                if want == BROWSE_VIEWS['files']:
+                    warm_preview(self, self.current)
                 if HOTPATH_TUNING and self.printmode.speculative:
                     self.collect_idle_garbage(now)
                 if now >= self.glyph_warmup_at(now):
@@ -3758,10 +3752,9 @@ class App:
         pitch = width + G
         viewport = scroll_clip(self.scr, 120, 128, width, 336)
         strip = box(viewport, -pitch, 0, 3 * pitch, 336)
-        grid = box(strip, pitch, 0, width, 336)
         view = self.current
         view.files_drag_surface = strip
-        view.files_grid = grid
+        view.files_grid, view.files_tiles = make_grid(self, strip, pitch, width)
         view.files_drag_x = 0
         view.files_pitch = pitch
         view.files_preview = None
@@ -3769,7 +3762,6 @@ class App:
         view.files_preview_delta = 0
         view.files_arrows = {delta: item[0] for delta, item in arrows.items()}
         view.files_ready = None
-        view.files_tiles = [self.make_file_tile(grid, i) for i in range(FILES_PAGE_SIZE)]
         previous = None
 
         def refresh():
@@ -3808,8 +3800,11 @@ class App:
             for i, tile in enumerate(view.files_tiles):
                 key = visible_keys[i] if i < visible else None
                 changed = self.refresh_file_tile(tile, key, rows.get(key), ready.get(key), gates, mapping) or changed
+            if changed:
+                clear_grid_image(self, view.files_grid)
             if self.view == view.key:
                 self.files_thumbs.page_drawn(visible_keys, ready, failures, ready_revision)
+                warm_preview(self, view, refresh=True)
             view.files_ready = ready_revision
             view.files_read_ahead = read_ahead
             return changed

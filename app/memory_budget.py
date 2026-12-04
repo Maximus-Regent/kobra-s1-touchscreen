@@ -53,6 +53,8 @@ def psi_avg10():
 
 def register_asset_caches(app, thumbnails, *, home, files):
     """Register the optional assets owned by the current app."""
+    from files_motion import grid_cost_kib
+
     budget = app.memory_budget
 
     def shed_surfaces(_level):
@@ -65,6 +67,11 @@ def register_asset_caches(app, thumbnails, *, home, files):
 
     def shed_files(_level):
         if budget.level or not app.lean_cache_shed:
+            if (screen := app.screens.get(files)) is not None:
+                if (screen.files_drag_x or
+                        screen.files_drag_surface._pointer in app.surfaces.motion.tracks):
+                    return False
+                app.clear_files_preview(screen)
             if app.view != files:
                 app.files_thumbs.request({}, 0)
             app.files_thumbs.shed_unpinned()
@@ -88,7 +95,7 @@ def register_asset_caches(app, thumbnails, *, home, files):
     budget.register_cache('thumbnail previews', order=THUMBNAIL_SHED_ORDER,
                           cost_kib=lambda: thumbnails.bytes // 1024, shed=shed_previews)
     budget.register_cache('Files grid', order=FILES_SHED_ORDER,
-                          cost_kib=lambda: app.files_thumbs.ready_kib, shed=shed_files)
+                          cost_kib=lambda: app.files_thumbs.ready_kib + grid_cost_kib(app, files), shed=shed_files)
     # TinyTTF does not expose the current native glyph footprint.
     budget.register_cache('glyphs', order=GLYPH_SHED_ORDER, cost_kib=lambda: 0, shed=shed_glyphs)
     budget.register_cache('hero frames', order=HERO_SHED_ORDER, cost_kib=hero_cost, shed=shed_hero)
