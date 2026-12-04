@@ -2,11 +2,17 @@
 # Run the host regression suite and keep per-check logs and image evidence.
 set -euo pipefail
 smoke=0
-if [[ $# == 1 && $1 == --smoke ]]; then
+if [[ ${1:-} == --smoke ]]; then
     smoke=1
-elif (($#)) && [[ $# != 2 || $1 != --baseline || -z $2 ]]; then
-    echo "Usage: $0 [--baseline GIT_REF | --smoke]" >&2
+    shift
+fi
+if (($#)) && [[ $# != 2 || $1 != --baseline || -z $2 ]]; then
+    echo "Usage: $0 [--smoke] [--baseline GIT_REF]" >&2
     exit 2
+fi
+screen_args=("$@")
+if ((smoke && $# == 0)); then
+    screen_args=(--smoke)
 fi
 cd "$(dirname "$0")/../.."
 
@@ -107,7 +113,7 @@ check memory-cache-shed
 check lvgl-refs
 check scroll
 check press-frame
-run screens "$PYTHON" -B tools/tests/screens.py --output "$out/screens" "$@"
+run screens "$PYTHON" -B tools/tests/screens.py --output "$out/screens" "${screen_args[@]}"
 if ((smoke)); then
     cat "$out/screens.log"
 fi
