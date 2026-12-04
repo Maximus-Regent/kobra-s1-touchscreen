@@ -141,7 +141,7 @@ def exercise_console():
     console = bytearray(kms.SIZE)
     touching = False
     scanout = kms.Scanout(ffi, console, touching=lambda: touching)
-    def write(offset, width, height, value):
+    def write(offset, width, height, value, *, confirm=True):
         page = scanout.begin_frame()
         pixels = ffi.new('uint8_t[]', bytes([value]) * (width * height * 4))
 
@@ -150,10 +150,12 @@ def exercise_console():
             assert h == 1 or src_pitch == dst_pitch
             ffi.memmove(dst, src, w * h * 4)
 
+        scanout.write(rotate, pixels, offset, width, height, width * 4, last=True)
+        if not confirm:
+            return page
         receiver = Thread(target=receive_flips, args=(scanout._device, page.fb_id, []))
         receiver.start()
         try:
-            scanout.write(rotate, pixels, offset, width, height, width * 4, last=True)
             scanout.collect_flip()
         finally:
             receiver.join(1)
@@ -208,12 +210,13 @@ def exercise_console():
 
         touching = True
         with patch.object(kms.time, 'monotonic', side_effect=lambda: now):
+            cap = now + .25 + 10
             for row in range(1, 13):
                 now += .25
                 write(row * kms.STRIDE, 16, 1, 100 + row)
-                assert scanout.service_deadline is None
+                assert scanout.service_deadline == cap
                 scanout.service()
-                assert console == expected, 'Mirrored into fb0 during a long touch'
+                assert console == expected, 'Mirrored into fb0 during an ordinary drag'
             assert scanout._mirror_at < now
             touching = False
             assert scanout.service_deadline < now
@@ -221,6 +224,35 @@ def exercise_console():
             expected = bytes(console)
             assert expected == ffi.buffer(scanout._front.pixels, kms.SIZE)[:]
             assert scanout.service_deadline is None
+
+            touching = object()
+            write(0, 16, 1, 120)
+            assert scanout.service_deadline == now + 10
+            now += 9.75
+            # A fresh contact gets a full grace period even with old dirty pixels.
+            touching = object()
+            assert scanout.service_deadline == now + 10
+            for row in range(1, 40):
+                now += .25
+                write(row * kms.STRIDE, 16, 1, 120 + row)
+                scanout.service()
+                assert console == expected
+            now += .25
+            write(40 * kms.STRIDE, 16, 1, 160, confirm=False)
+            prepared = write(41 * kms.STRIDE, 16, 1, 161, confirm=False)
+            assert console == expected and scanout._front is not prepared
+            receiver = Thread(target=receive_flips, args=(scanout._device, prepared.fb_id, []))
+            receiver.start()
+            try:
+                scanout.service()
+                assert scanout._front is prepared and not scanout.busy
+                expected = bytes(console)
+                assert expected == ffi.buffer(prepared.pixels, kms.SIZE)[:]
+                assert scanout.service_deadline is None
+            finally:
+                receiver.join(1)
+            assert not receiver.is_alive()
+            touching = False
 
         other = next(page for page, _ in scanout._pages if page is not scanout._front)
         scanout._pending = other

@@ -1116,7 +1116,8 @@ class App:
 
     def create_display_pipeline(self):
         try:
-            return DisplayPipeline(lv, self.disp, W, H, widget_event=widget_event, touching=self.touching)
+            return DisplayPipeline(lv, self.disp, W, H, widget_event=widget_event,
+                                   touching=lambda: (self.contact or True) if self.touching() else None)
         except (AttributeError, OSError, ValueError) as error:
             log.info('Using the Rinkhals fbdev flush: %s', error)
             return None
