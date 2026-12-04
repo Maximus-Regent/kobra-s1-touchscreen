@@ -8,7 +8,6 @@ from contextlib import contextmanager
 import faulthandler
 import fcntl
 from html import escape
-from importlib.util import module_from_spec, spec_from_file_location
 import json
 import os
 from pathlib import Path
@@ -17,7 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from threading import Event, Thread
+from threading import Event, Thread, current_thread, enumerate as live_threads
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,6 +24,7 @@ from urllib.parse import quote, urlencode
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 
+from host_app import host_lvgl, require_hero_codec, stage_app
 from screens_layout import Layout
 
 
@@ -121,6 +121,10 @@ def quiet(*_args, **_kwargs):
     pass
 
 
+class LeakedThreads(RuntimeError):
+    pass
+
+
 class Renderer:
     def __init__(self, output):
         self.output = output
@@ -136,11 +140,7 @@ class Renderer:
             raise RuntimeError(f'Network access in screenshot fixture ({event})')
 
     def install(self, source, work):
-        # Use the tested in-process framebuffer and app staging from the growth test.
-        spec = spec_from_file_location('growth_deadline', SCRIPT.with_name('check-growth-deadline.py'))
-        fixtures = module_from_spec(spec)
-        spec.loader.exec_module(fixtures)
-        fixtures.stage_app(work, source / 'app')
+        stage_app(work, source / 'app')
         self.thumbnails = make_thumbnails(work)
         self.dark_thumbnail = make_dark_thumbnail(work / 'dark.png')
         for key in tuple(os.environ):
@@ -161,9 +161,9 @@ class Renderer:
         time.monotonic = self.clock.monotonic
         time.monotonic_ns = lambda: 100_000_000_000 + self.clock.ms * 1_000_000
         sys.addaudithook(self.block_network)
-        main, moon, lv = fixtures.host_lvgl(work, touch=lambda: self.contact)
+        main, moon, lv = host_lvgl(work, touch=lambda: self.contact)
         self.main, self.moon, self.lv = main, moon, lv
-        self.framebuffer = fixtures.host_lvgl.keep[0]
+        self.framebuffer = host_lvgl.keep[0]
         self.layout = Layout(lv, main)
         main.App.create_display_pipeline = quiet  # FULL buffer as in design/host/sim.py
 
@@ -173,7 +173,6 @@ class Renderer:
             return SimpleNamespace(indev=device, reports=SimpleNamespace(queue=()))
 
         main.App.create_pointer = pointer
-        main.Foreground.set_nice = quiet
         main.available_kib = lambda: 100_000
         main.shutil.disk_usage = lambda _: SimpleNamespace(free=64_200_000_000)
 
@@ -239,8 +238,29 @@ class Renderer:
             self.app.handle_wake()
             self.lv.timer_handler()
 
-    def shot(self, name, view, *, labels=(), overlay=False, check_glyphs=False, frames=18):
+    def check_threads(self, case, fixture_worker=None):
+        allowed = {current_thread(), fixture_worker}
+        # A retained Home view owns its decoder across navigation. Only allow
+        # that specific daemon, so a decoder from a retired view is still caught.
+        for view in (*self.app.screens.values(), self.app.current):
+            hero = getattr(view, 'hero3d', None)
+            frames = getattr(hero, 'frames', None)
+            thread = getattr(frames, 'thread', None)
+            if thread is not None and thread.daemon and not frames.closed:
+                allowed.add(thread)
+        unexpected = [thread for thread in live_threads() if thread not in allowed]
+        deadline = time.perf_counter() + 5
+        for thread in unexpected:
+            # The low-priority hero asset preparation and retiring decoders
+            # can still be finishing when a host is busy.
+            thread.join(timeout=max(0, deadline - time.perf_counter()))
+        names = sorted(thread.name for thread in live_threads() if thread not in allowed)
+        if names:
+            raise LeakedThreads(f'{case}: unexpected live threads: {", ".join(names)}')
+
+    def shot(self, name, view, *, labels=(), overlay=False, check_glyphs=False, frames=18, fixture_worker=None):
         app, lv = self.app, self.lv
+        self.check_threads(name, fixture_worker)
         self.pump(frames)
         actual_view = app.view[1]
         if actual_view != view or lv.screen_active()._pointer != app.scr._pointer or app.failed_view:
@@ -858,14 +878,14 @@ class Renderer:
                     assert moon._refresh_work == {'files_retry'}
                     hold_retry = True
                     start = len(self.catalogue_trace)
-                    worker = Thread(target=run_retry, daemon=True)
+                    worker = Thread(target=run_retry, name='fixture-catalogue-retry', daemon=True)
                     moon._background.set()
                     worker.start()
                     try:
                         assert started.wait(5), 'Retry never reached the file-list request'
                         moon.retry_files()
                         assert not moon._refresh_work
-                        self.shot('files-catalogue-retrying', 'files', labels=('Loading files',))
+                        self.shot('files-catalogue-retrying', 'files', labels=('Loading files',), fixture_worker=worker)
                     finally:
                         release.set()
                         worker.join(timeout=5)
@@ -1073,6 +1093,7 @@ def render_worker(source, output):
             renderer.matrix()
             renderer.home_retry_cases()
             renderer.filename_followup_cases()
+            renderer.check_threads('after final capture')
         finally:
             for path in work.glob('app.log*'):
                 (output / path.name).write_bytes(path.read_bytes())
@@ -1321,9 +1342,19 @@ def main():
     binding = os.environ.get('KOBRA_HOST_LVGL')
     if not binding or not (Path(binding) / 'lvgl').is_dir():
         parser.error('set KOBRA_HOST_LVGL to the directory containing the host lvgl package')
+    try:
+        os.environ['KOBRA_HERO_CODEC_LIB'] = str(require_hero_codec(ROOT))
+    except SystemExit as error:
+        print(f'screens: {error}', file=sys.stderr)
+        return 2
     if args.worker:
         faulthandler.dump_traceback_later(WORKER_TIMEOUT - 10)
-        render_worker(*map(Path, args.worker))
+        try:
+            render_worker(*map(Path, args.worker))
+        except LeakedThreads as error:
+            print(error, file=sys.stderr, flush=True)
+            # Python would otherwise wait for leaked non-daemon threads on exit.
+            os._exit(2)
         faulthandler.cancel_dump_traceback_later()
         return 0
     if args.max_diff_percent is not None and (not args.baseline or not 0 <= args.max_diff_percent <= 100):

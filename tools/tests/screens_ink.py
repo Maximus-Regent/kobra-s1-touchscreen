@@ -58,6 +58,10 @@ class TextInk:
                       'int32_t, int32_t, int32_t *, int);'
                       'int32_t lv_obj_get_ext_draw_size(const void *);')
         self.lib = self.ffi.dlopen(lv._library_path)
+        breaker_type = self.ffi.typeof('uint32_t (*)(const char *, uint32_t, const void *, '
+                                      'int32_t, int32_t, int32_t *, int)')
+        if self.ffi.typeof(self.lib.lv_text_get_next_line) != breaker_type:
+            raise RuntimeError('LVGL line breaker cdef differs from the pinned host signature')
 
     def native_pointer(self, pointer):
         return self.ffi.cast('const void *', int(self.lv.ffi.cast('uintptr_t', pointer)))
