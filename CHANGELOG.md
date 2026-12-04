@@ -21,6 +21,9 @@ Every PR updates the `Unreleased` section.
 - Open read-only Wi-Fi details from Settings to see the full network name, IP address and signal strength.
 - Add a single host regression suite runner with per-check logs and a host-only hero codec build.
 
+- Detect label ink and hit-box collisions in the host screenshot audit. Check clipping using actual
+  glyph masks from Inter and the printer’s CJK font, and run both layout checks in the host suite.
+
 ### Changed
 
 - Fail pull request checks on new or worse screen layout findings and verify CI dependency downloads by SHA-256.
@@ -87,6 +90,7 @@ Every PR updates the `Unreleased` section.
 
 - Keep the latest acknowledged chamber light state when a later command fails and its readback is lost.
 - Keep top-level app JSON metadata ASCII for the Rinkhals app loader.
+- Use ‘Shared slot’ consistently on the Start screen.
 - Use typographic apostrophes in Move copy, keep the thumbnail index usable when stale files cannot be
   removed, and skip stale Files rail captures or captures with an unreadable input state.
 - Publish host hero codec rebuilds atomically and report a missing host codec when staging App fixtures.

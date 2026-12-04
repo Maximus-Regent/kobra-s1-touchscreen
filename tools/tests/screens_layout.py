@@ -1,37 +1,39 @@
 """Inspect the visible LVGL tree and top-bar ink in the screenshot matrix."""
 
+from dataclasses import dataclass
+from itertools import combinations
+
+from screens_ink import Ink, TextInk, dimensions, intersect
+
 
 MIN_TEXT = 18
 MIN_TOUCH = 64
 MIN_GAP = 16
 
 
-def intersect(a, b):
-    return max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
-
-
-def dimensions(rect):
-    return rect[2] - rect[0], rect[3] - rect[1]
+@dataclass
+class Widget:
+    path: tuple
+    name: str
+    rect: tuple
+    ink: Ink | None = None
 
 
 class Layout:
     def __init__(self, lv, main):
         self.lv, self.main = lv, main
-        self.size = lv.point()
         self.area = lv.area()
-        self.glyph = lv.ffi.new('lv_font_glyph_dsc_t *')
         self.sources = {}
-        self.styles = {}
         self.fonts = {}
-        self.click_ext = {}
+        self.ink = TextInk(lv, self.fonts)
         self.controls = set()
+        self.overlap_exemptions = {}
         self.bars = {}
         self.observe_widgets()
 
     def observe_widgets(self):
         lv, main = self.lv, self.main
         set_text = lv.label.set_text
-        set_click_ext = lv.obj.set_ext_click_area
         widget_event = main.widget_event
         hold = main.hold
         topbar = main.App.topbar
@@ -45,21 +47,6 @@ class Layout:
         def recorded_text(obj, value):
             remember(self.sources, obj, value)
             return set_text(obj, value)
-
-        def recorded_click_ext(obj, value):
-            remember(self.click_ext, obj, value)
-            return set_click_ext(obj, value)
-
-        def record_style(name):
-            setter = getattr(lv.obj, 'set_style_text_' + name)
-
-            def set_style(obj, value, selector):
-                if selector == 0:
-                    style = self.styles.get(obj._pointer, {})
-                    style[name] = value
-                    remember(self.styles, obj, style)
-                return setter(obj, value, selector)
-            return set_style
 
         def record_control(obj):
             pointer = obj._pointer
@@ -93,10 +80,6 @@ class Layout:
 
         # LVGL's DOTS can mutate the label buffer. Keep the exact input text as in the Round 5 checks.
         lv.label.set_text = recorded_text
-        lv.obj.set_ext_click_area = recorded_click_ext
-        # Stock host LVGL does not export the inline typed style getters.
-        for name in ('font', 'letter_space', 'line_space', 'align'):
-            setattr(lv.obj, 'set_style_text_' + name, record_style(name))
         main.widget_event = recorded_event
         main.hold = recorded_hold
         main.App.topbar = recorded_bar
@@ -113,13 +96,20 @@ class Layout:
         coords = self.area._pointer[0]
         return coords.x1, coords.y1, coords.x2 + 1, coords.y2 + 1
 
+    def draw_rect(self, obj, rect):
+        ext = self.ink.ext_draw_size(obj)
+        x0, y0, x1, y1 = rect
+        return x0 - ext, y0 - ext, x1 + ext, y1 + ext
+
     def visible(self, obj, clip):
         if obj.has_flag(self.lv.OBJ_FLAG.HIDDEN):
             return
         rect = self.rect(obj)
         yield obj, rect, clip
-        if not obj.has_flag(self.lv.OBJ_FLAG.OVERFLOW_VISIBLE):
-            clip = intersect(rect, clip)
+        # LVGL lets children draw through the parent's extended draw area.
+        if obj.has_flag(self.lv.OBJ_FLAG.OVERFLOW_VISIBLE):
+            rect = self.draw_rect(obj, rect)
+        clip = intersect(rect, clip)
         if min(dimensions(clip)) > 0:
             for child in self.children(obj):
                 yield from self.visible(child, clip)
@@ -131,92 +121,89 @@ class Layout:
         value = obj.get_text().strip()
         return bool(value) and not all(0xe000 <= ord(char) <= 0xf8ff for char in value)
 
-    def glyph_descent(self, available):
-        glyph = self.glyph
-        descent = -glyph.ofs_y
-        if descent <= available or glyph.resolved_font not in self.fonts or not glyph.box_w:
-            return descent
-        # Tiny TTF allocates a padded A8 bitmap. Only ink below the clip counts.
-        lv = self.lv
-        bitmap = lv._lvgl.lv_font_get_glyph_bitmap(glyph, lv.ffi.NULL)
-        if bitmap == lv.ffi.NULL:
-            return descent
-        try:
-            buf = lv.ffi.cast('const lv_draw_buf_t *', bitmap)
-            for row in range(glyph.box_h - 1, -1, -1):
-                pixels = lv.ffi.buffer(buf.data + row * buf.header.stride, glyph.box_w)
-                if any(bytes(pixels)):
-                    return descent - (glyph.box_h - 1 - row)
-            return 0
-        finally:
-            lv._lvgl.lv_font_glyph_release_draw_data(glyph)
-
     def label(self, obj, clip, flag):
         lv = self.lv
         value = obj.get_text()
         expected = self.sources.get(obj._pointer, value)
         if value != expected:
             flag('truncation', expected, f'{expected!r} rendered as {value!r}')
-        style = {}
-        parent = obj
-        while parent is not None:
-            for key, setting in self.styles.get(parent._pointer, {}).items():
-                style.setdefault(key, setting)
-            parent = parent.get_parent()
-        face = style.get('font')
-        if face is None:
-            face = lv.font()
-            face._pointer = lv.ffi.addressof(lv._lvgl, 'lv_font_montserrat_14')
-            font_size = 14
-        else:
-            font_size = self.fonts.get(face._pointer, face._pointer.line_height)
-        if font_size < MIN_TEXT:
-            flag('text size', expected, f'{expected!r} uses {font_size} px (min {MIN_TEXT})', MIN_TEXT - font_size)
-        # Measure the intended string even when DOTS modified the visible buffer.
-        x0, y0, x1, y1 = self.rect(obj, content=True)
-        width, height = x1 - x0, y1 - y0
+        rect = self.rect(obj, content=True)
         mode = obj.get_long_mode()
         wrap = mode in (lv.LABEL_LONG_MODE.WRAP.value, lv.LABEL_LONG_MODE.DOTS.value)
-        lv.text_get_size(self.size, expected, face, style.get('letter_space', 0),
-                         style.get('line_space', 0), width,
-                         lv.TEXT_FLAG.NONE if wrap else lv.TEXT_FLAG.EXPAND)
-        size = self.size._pointer[0]
+        ink = self.ink.measure(obj, value, expected, rect, wrap)
+        draw = self.ink.draw
+        if draw.opa <= 2:
+            return None
+        face = draw.font
+        font_size = self.fonts.get(face, face.line_height)
+        if font_size < MIN_TEXT:
+            flag('text size', expected, f'{expected!r} uses {font_size} px (min {MIN_TEXT})', MIN_TEXT - font_size)
+        width, height = dimensions(rect)
+        size = self.ink.size
         if size.x > width or size.y > height:
             flag('text fit', expected, f'{expected!r} needs {size.x}×{size.y} px, has {width}×{height}',
                  max(size.x - width, size.y - height))
+        if ink is not None:
+            own_clip = self.draw_rect(obj, self.rect(obj)) if wrap else rect
+            clip = intersect(own_clip, clip)
+            x0, y0, x1, y1 = ink.rect
+            over = max(clip[0] - x0, clip[1] - y0, x1 - clip[2], y1 - clip[3])
+            if over > 0:
+                flag('text clipping', expected, f'{expected!r} exceeds its visible container by {over} px', over)
+        return ink, clip
 
-        # Match Round 5's ink bounds so a font's empty ascender/descender space can overhang a container.
-        above, below = 0, 0
-        last_baseline = y0 + size.y - face._pointer.base_line
-        for char in set(expected) - {'\n', ' '}:
-            if lv._lvgl.lv_font_get_glyph_dsc(face._pointer, self.glyph, ord(char), 0):
-                above = max(above, self.glyph.box_h + self.glyph.ofs_y)
-                below = max(below, self.glyph_descent(clip[3] - last_baseline))
-        alignment = style.get('align')
-        if alignment == lv.TEXT_ALIGN.RIGHT:
-            x0 += width - size.x
-        elif alignment == lv.TEXT_ALIGN.CENTER:
-            x0 += (width - size.x) // 2
-        top = y0 + face._pointer.line_height - face._pointer.base_line - above
-        bottom = last_baseline + below
-        over = max(clip[0] - x0, x0 + size.x - clip[2], clip[1] - top, bottom - clip[3])
-        if over > 0:
-            flag('text clipping', expected, f'{expected!r} exceeds its visible container by {over} px', over)
-
-    def touch(self, obj, rect, clip, flag):
-        lv, pointer = self.lv, obj._pointer
+    def hit_box(self, obj, clip):
+        lv = self.lv
         if obj.has_state(lv.STATE.DISABLED) or not obj.has_flag(lv.OBJ_FLAG.CLICKABLE):
-            return
-        if pointer not in self.controls:
-            return
-        x0, y0, x1, y1 = rect
-        ext = self.click_ext.get(pointer, 0)
-        width, height = dimensions(intersect((x0 - ext, y0 - ext, x1 + ext, y1 + ext), clip))
+            return None
+        if obj._pointer not in self.controls and not isinstance(obj, lv.button):
+            return None
+        obj.get_click_area(self.area)
+        bounds = self.area._pointer[0]
+        return intersect((bounds.x1, bounds.y1, bounds.x2 + 1, bounds.y2 + 1), clip)
+
+    def control_name(self, obj, rect):
+        name = ' / '.join(child.get_text() for child in self.children(obj) if self.is_text(child))
+        return name or f'control at ({rect[0]}, {rect[1]})'
+
+    def touch(self, name, hit_box, flag):
+        width, height = dimensions(hit_box)
         if min(width, height) < MIN_TOUCH:
-            name = ' / '.join(child.get_text() for child in self.children(obj) if self.is_text(child))
-            name = name or f'control at ({x0}, {y0})'
             flag('touch target', name, f'{name!r} has {width}×{height} px (min {MIN_TOUCH}×{MIN_TOUCH})',
                  MIN_TOUCH - min(width, height))
+
+    def allow_overlap(self, first, second, reason):
+        """Document an intentional overlap between two specific live widgets."""
+        assert reason.strip() and len(reason.splitlines()) == 1, 'Provide one line explaining the overlap'
+        pair = frozenset((first._pointer, second._pointer))
+        self.overlap_exemptions[pair] = reason
+        for obj in (first, second):
+            self.main.widget_event(obj, lambda _: self.overlap_exemptions.pop(pair, None),
+                                   self.lv.EVENT_CODE.DELETE)
+
+    def overlaps(self, entries, flag):
+        for first, second in combinations(entries, 2):
+            a, b = first.path[-1], second.path[-1]
+            # A control's own label and nested controls are allowed to occupy its hit box.
+            if a in second.path or b in first.path:
+                continue
+            common = intersect(first.rect, second.rect)
+            if min(dimensions(common)) <= 0:
+                continue
+            if frozenset((a, b)) in self.overlap_exemptions:
+                continue
+            if first.ink is not None:
+                common = first.ink.overlap_rect(second.ink, common)
+            elif second.ink is not None:
+                common = second.ink.overlap_rect(None, common)
+            if common is None:
+                continue
+            names = sorted((first.name, second.name))
+            first_kind = 'ink' if first.ink else 'hit box'
+            second_kind = 'ink' if second.ink else 'hit box'
+            flag('widget overlap', ' / '.join(names),
+                 f'{first.name!r} {first_kind} overlaps {second.name!r} {second_kind} at {common}',
+                 min(dimensions(common)))
 
     def topbar(self, app, image, flag):
         if app.scr._pointer not in self.bars:
@@ -293,14 +280,28 @@ class Layout:
         layer = self.lv.layer_top()
         for root in (app.scr, layer):
             root.update_layout()
+            entries = []
+            paths = {}
             for obj, rect, clip in self.visible(root, self.rect(root)):
+                parent = obj.get_parent()
+                path = paths.get(parent._pointer, ()) if parent is not None else ()
+                path += (obj._pointer,)
+                paths[obj._pointer] = path
                 if min(dimensions(intersect(rect, clip))) <= 0:
                     continue
                 if self.is_text(obj):
                     observed.append(obj.get_text())
-                    self.label(obj, clip, flag)
+                    measured = self.label(obj, clip, flag)
+                    if measured is not None:
+                        ink, text_clip = measured
+                        if ink is not None:
+                            entries.append(Widget(path, obj.get_text(), intersect(ink.rect, text_clip), ink))
                 # The modal catches touches before the background can receive them.
                 if root is layer or not app.modal_open():
-                    self.touch(obj, rect, clip, flag)
+                    if hit_box := self.hit_box(obj, clip):
+                        name = self.control_name(obj, rect)
+                        self.touch(name, hit_box, flag)
+                        entries.append(Widget(path, name, hit_box))
+            self.overlaps(entries, flag)
         gap = self.topbar(app, image, flag)
         return observed, findings, {'labels': len(observed), 'topbar_gap_px': gap}
