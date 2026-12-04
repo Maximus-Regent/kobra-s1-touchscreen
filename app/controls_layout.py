@@ -30,9 +30,9 @@ def move_status(parent, x, width, printing, homed):
         title, color = 'Locked during print', TX2
     elif missing:
         if len(missing) == 1:
-            title = f"{missing[0]} isn't homed"
+            title = f'{missing[0]} isn’t homed'
         elif len(missing) == 2:
-            title = f"{' and '.join(missing)} aren't homed"
+            title = f"{' and '.join(missing)} aren’t homed"
         else:
             title = 'Not homed'
         color, detail = WARN, 'Tap Home all'

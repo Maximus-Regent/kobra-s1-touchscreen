@@ -77,12 +77,12 @@ def replay(r, baseline):
     assert len(idle) == 14
 
     r.configure({'toolhead': {'homed_axes': 'xy'}}, post_delay_ms=0)
-    r.wait(lambda: (('Homed: XY' if baseline else "Z isn't homed") in r.labels()))
+    r.wait(lambda: (('Homed: XY' if baseline else 'Z isn’t homed') in r.labels()))
     if not baseline:
         assert 'Tap Home all' in r.labels() and 'Steps in mm' in r.labels()
         assert set(move_tiles(r)) == set(idle)
-        for axes, title in (('x', "Y and Z aren't homed"), ('yz', "X isn't homed"), ('', 'Not homed'),
-                            ('xy', "Z isn't homed")):
+        for axes, title in (('x', 'Y and Z aren’t homed'), ('yz', 'X isn’t homed'), ('', 'Not homed'),
+                            ('xy', 'Z isn’t homed')):
             r.configure({'toolhead': {'homed_axes': axes}})
             r.wait(lambda: title in r.labels())
             assert 'Tap Home all' in r.labels() and 'Steps in mm' in r.labels()

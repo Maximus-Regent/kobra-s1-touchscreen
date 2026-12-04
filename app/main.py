@@ -3361,7 +3361,7 @@ class App:
         if r['status'] == 'shared':
             n = sum(1 for x in rows if x['g'] == r['g'])
             return '%d colors share slot %d' % (n, r['g'] + 1)
-        return 'Slot %d isn\'t %s' % (r['g'] + 1, r['want'])
+        return 'Slot %d isn’t %s' % (r['g'] + 1, r['want'])
 
     # ---------------------------------------------------------------- screens: browse
     def mount_home_hero(self, view, face_status):
