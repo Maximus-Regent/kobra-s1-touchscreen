@@ -11,7 +11,7 @@ from threading import Lock
 import time
 from types import SimpleNamespace
 
-from files_thumb_layout import FallbackPaused, HEIGHT, WIDTH
+from files_thumb_layout import FallbackPaused, HEIGHT, WIDTH, bind_symbol
 from pixel_memory import buffer as pixel_buffer
 from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, available_kib
 
@@ -70,8 +70,6 @@ class PngImage(ct.Structure):
 
 class PngDecoder:
     def __init__(self):
-        from files_thumb_pixels import bind_symbol
-
         self.lib = ct.CDLL('libpng16.so.16')
         png = ct.POINTER(PngImage)
         self.begin = bind_symbol(self.lib, 'png_image_begin_read_from_file', (png, ct.c_char_p), ct.c_int)

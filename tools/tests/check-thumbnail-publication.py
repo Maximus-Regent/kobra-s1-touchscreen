@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'app'))
-from thumb_cache import FilesThumbnailWindow, files_cache_name
+from thumb_cache import FilesThumbnailWindow, PngDecoder, files_cache_name
 
 
 class FilesPublication(unittest.TestCase):
@@ -21,6 +21,13 @@ class FilesPublication(unittest.TestCase):
 
     def notify(self):
         self.published.append(dict(self.window.ready))
+
+    def test_preview_decoder_does_not_import_scaler(self):
+        with patch.dict(sys.modules, {'files_thumb_pixels': None}):
+            with patch('thumb_cache.ct.CDLL') as library:
+                decoder = PngDecoder()
+        library.assert_called_once_with('libpng16.so.16')
+        self.assertIs(decoder.finish, library.return_value.png_image_finish_read)
 
     def prepare(self, second_source):
         self.window._window = (((self.first, ('first.png',)), (self.second, second_source)), 2)

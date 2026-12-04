@@ -7,7 +7,7 @@ import os
 import re
 import time
 
-from files_thumb_layout import BAND, HEIGHT, OUTSIDE, RADIUS, WELL, WIDTH, FallbackPaused
+from files_thumb_layout import BAND, HEIGHT, OUTSIDE, RADIUS, WELL, WIDTH, FallbackPaused, bind_symbol
 from pixel_memory import buffer as pixel_buffer, fill
 
 
@@ -18,16 +18,6 @@ DARK_GAMMA = bytes(round(255 * (value / 255) ** .7) for value in range(256))
 VENDOR_LIB = '/ac_lib/lib/third_lib'
 FALLBACK_CPU_NS = 2_500_000_000
 log = logging.getLogger('ui.files')
-
-
-def bind_symbol(library, name, argtypes, restype):
-    try:
-        symbol = getattr(library, name)
-    except (OSError, AttributeError) as error:
-        raise AttributeError(f'{name}: {error}', name=name) from error
-    symbol.argtypes = argtypes
-    symbol.restype = restype
-    return symbol
 
 
 class LanczosScaler:
