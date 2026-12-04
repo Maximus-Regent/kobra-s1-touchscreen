@@ -645,6 +645,45 @@ class Renderer:
         self.shot('controls-move-locked', 'controls', labels=('Locked during print', 'Home all', 'Motors off', 'Z · Bed'))
         self.material_cases()
 
+    def home_retry_cases(self):
+        app, moon = self.app, self.app.moon
+        # The fixture also runs against the pre-feedback baseline.
+        feedback = hasattr(moon, 'retry_status')
+        self.state(printer_state())
+        near_end = printer_state('printing', virtual_sdcard={'progress': .9999})
+        self.state(near_end)
+        app.browse = True
+        app.nav('home')
+        self.shot('home-near-end', 'home', labels=('Printing', '99%', 'Back to print'))
+
+        finishing = dict(near_end, virtual_sdcard={'progress': 1.0})
+        moon._publish_state(finishing)
+        self.shot('home-finishing', 'home',
+                  labels=('Finishing' if feedback else 'Printing', '100%', 'Back to print'))
+        moon._publish_state(dict(finishing, print_stats=dict(finishing['print_stats'], state='paused')))
+        self.shot('home-paused-at-100', 'home', labels=('Paused', '100%', 'Back to print'))
+        self.state(printer_state('complete'))
+        self.shot('home-after-finishing', 'done')
+
+        self.state(printer_state('printing'))
+        self.state({'online': False})
+        self.shot('offline-retry-idle', 'offline', labels=('Retry connection', 'A print was running.'))
+        self.tap(612, 348)
+        self.shot('offline-retry-pending', 'offline',
+                  labels=('Connecting…' if feedback else 'Retry connection', 'A print was running.'))
+        if feedback:
+            # No subscription worker runs in the matrix. Deliver its failure on this frame.
+            moon._connection_retry = 'connecting', moon.retry_deadline()
+            moon._failed_subscription(OSError('Fixture subscription failed'))
+        self.shot('offline-retry-failed', 'offline',
+                  labels=('Retry connection', 'Retry couldn’t connect.' if feedback else 'Can’t reach the printer',
+                          'A print was running.'))
+        self.tap(612, 348)
+        if feedback:
+            moon._connection_retry = None, None  # Successful subscription status.
+        self.state(printer_state('printing'))
+        self.shot('offline-retry-succeeded', 'print', labels=('PRINTING', 'Pause'))
+
     def material_cases(self):
         app, moon = self.app, self.app.moon
         materials = [
@@ -712,6 +751,7 @@ def render_worker(source, output):
         try:
             renderer.install(source, work)
             renderer.matrix()
+            renderer.home_retry_cases()
         finally:
             for path in work.glob('app.log*'):
                 (output / path.name).write_bytes(path.read_bytes())

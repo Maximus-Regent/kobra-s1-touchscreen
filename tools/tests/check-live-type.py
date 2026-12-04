@@ -140,15 +140,20 @@ def check_home(main, moon, lv):
     positions = set()
     for seconds, duration in durations:
         app.time_left = lambda: seconds
-        for percent in (0, 5, 9, 10, 38, 99, 100):
+        for percent in (0, 5, 9, 10, 38, 99):
             app.moon.state['virtual_sdcard'] = {'progress': percent / 100}
             app.refresh_labels()
             positions.add(check_label(f'{percent}%\n{duration} left', 'caption', inset=16))
     assert len(positions) == 1, positions
+    state_position = check_label('Printing', 'label')[:2]
+    app.moon.state['virtual_sdcard'] = {'progress': 1}
+    app.refresh_labels()
+    assert check_label('Finishing', 'label')[:2] == state_position
+    assert check_label('100%\nPlease wait…', 'caption', inset=16) in positions
     app.moon.state['virtual_sdcard'] = {'progress': .996}
     app.refresh_labels()
     assert check_label('99%\n99h 59m left', 'caption', inset=16) in positions
-    state_position = check_label('Printing', 'label')[:2]
+    assert check_label('Printing', 'label')[:2] == state_position
 
     app.moon.state['print_stats']['state'] = 'paused'
     app.render()
@@ -159,14 +164,15 @@ def check_home(main, moon, lv):
     ready = HOST['READY']
     state = app.moon.state
     heating_job = {**state['print_stats'], 'info': {'current_layer': 0, 'total_layer': 1234}}
-    for heater, target, caption in (
-        ('extruder', 300, 'Heating nozzle'), ('heater_bed', 110, 'Heating bed'),
-        ('extruder', 0, 'Preparing print…'),
+    for heater, target, phase, caption in (
+        ('extruder', 300, 'Heating', '8%\nHeating nozzle'),
+        ('heater_bed', 110, 'Heating', '21%\nHeating bed'),
+        ('extruder', 0, 'Starting', 'Preparing print…'),
     ):
         app.moon.state = {**ready, 'print_stats': heating_job,
                           heater: {'temperature': 24, 'target': target}}
         app.render()
-        assert check_label('Heating', 'label')[:2] == state_position
+        assert check_label(phase, 'label')[:2] == state_position
         assert check_label(caption, 'caption', inset=16) in positions
 
     # The wall-clock phrase belongs to Print's full-width readout.
@@ -199,7 +205,7 @@ def check_home(main, moon, lv):
         app.nav('home')
         app.scr.update_layout()
         lv.refr_now(app.disp)
-        for caption in ('Heating nozzle', 'Heating 24°→300°', 'Loading filament…', 'Unloading filament…'):
+        for caption in ('Heating', '8%\nHeating nozzle', 'Heating 24°→300°', 'Loading filament…', 'Unloading filament…'):
             assert find_text(app.scr, caption) is None, caption
     app.moon.busy.pop('filament', None)
     return app

@@ -68,6 +68,8 @@ PING_INTERVAL = 3.0
 RESPONSE_TIMEOUT = 3.0
 RECONNECT_DELAYS = (.15, .5, 1.0, 2.0, 4.0, 8.0)
 RECONNECT_STABLE = 3.0
+# Also bound feedback while an open socket is waiting for firmware startup.
+RETRY_FEEDBACK_SECONDS = 15.0
 
 
 def _subscription(view, state):
@@ -489,6 +491,8 @@ class Moon:
         self._background = threading.Event()
         self._initial_status_done = threading.Event()
         self._retry_subscription = threading.Event()
+        self._retry_lock = threading.Lock()
+        self._connection_retry = None, None  # (phase, UI deadline)
         self.state = {'online': False, 'booting': True}
         self.light = None
         self._light_revision = 0
@@ -569,8 +573,23 @@ class Moon:
                 log.exception('Could not start Moonraker worker %s', target.__name__)
         self._refresh_loop()
 
+    @property
+    def retry_status(self):
+        phase, deadline = self._connection_retry
+        if deadline is not None:
+            return 'pending' if time.monotonic() < deadline else 'failed'
+        return phase
+
+    def retry_deadline(self):
+        return self._connection_retry[1]
+
     def retry_connection(self):
-        self._retry_subscription.set()
+        with self._retry_lock:
+            if self.retry_status == 'pending':
+                return
+            self._connection_retry = 'queued', time.monotonic() + RETRY_FEEDBACK_SECONDS
+            self._retry_subscription.set()
+        self.notify()
 
     def _set_light(self, on, *, revision=None):
         with self._command_lock:
@@ -671,7 +690,13 @@ class Moon:
             state = {'online': False, 'error': str(error)[:160]}
         elif not state.get('stale'):
             state = dict(state, stale=True)
+        with self._retry_lock:
+            retry_failed = self._connection_retry[0] == 'connecting'
+            if retry_failed:
+                self._connection_retry = 'failed', None
         self._publish_state(state)
+        if retry_failed:
+            self.notify()
 
     def _subscribe(self):
         _lower_worker_priority()
@@ -697,7 +722,12 @@ class Moon:
                 if ws is not None:
                     ws.close()
             self._retry_subscription.wait(RECONNECT_DELAYS[retry])
-            self._retry_subscription.clear()
+            with self._retry_lock:
+                self._retry_subscription.clear()
+                phase, deadline = self._connection_retry
+                if phase == 'queued':
+                    # A tap during a failed automatic attempt wakes the next attempt.
+                    self._connection_retry = 'connecting', deadline
             retry = min(retry + 1, len(RECONNECT_DELAYS) - 1)
 
     def _initial_status(self):
@@ -818,6 +848,10 @@ class Moon:
                     self._schedule_refresh('history')
             if state.get('online') and state is not last_raw:
                 if payload.status_is_fresh(state):
+                    if (self._connection_retry[0] is not None
+                            and state['webhooks'].get('state') != 'startup'):
+                        with self._retry_lock:
+                            self._connection_retry = None, None
                     self.last_online = state
                     self._publish_state(state)
                     state = self.state

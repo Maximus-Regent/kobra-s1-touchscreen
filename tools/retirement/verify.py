@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from threading import Lock
 from types import SimpleNamespace
 
 
@@ -362,19 +363,23 @@ def guard_tests(app):
                               globals_={
         'button': lambda *a, **kw: buttons.append((a[5], kw)), 'STATUS_W': 344, 'ACT_H': 68, 'G': 8, 'time': time,
     })
-    moon = load_app_methods(app / 'moon.py', 'Moon', 'retry_connection')
+    moon = load_app_methods(app / 'moon.py', 'Moon', 'retry_connection',
+                            globals_={'time': time, 'RETRY_FEEDBACK_SECONDS': 15})
     class OfflineMoon:
         retry_connection = moon.retry_connection
+        retry_status = None
+        _retry_lock = Lock()
         _retry_subscription = SimpleNamespace(set=lambda: effects.append('retry wake'))
+        notify = staticmethod(lambda: None)
         send = staticmethod(rejected)
 
     buttons, effects = [], []
     safe = SimpleNamespace(moon=OfflineMoon(), to_stock=rejected, reboot=rejected, hard_exit=rejected,
                            ui_wake=SimpleNamespace(notify=lambda: None))
     safe.schedule_stock_screen = lambda: methods.schedule_stock_screen(safe)
-    methods.offline_actions(safe, None, False)
+    methods.offline_actions(safe, None, False, False, safe.moon.retry_connection)
     assert not buttons and not effects
-    methods.offline_actions(safe, None, True)
+    methods.offline_actions(safe, None, True, False, safe.moon.retry_connection)
     assert [label for label, _ in buttons] == ['Retry connection', 'Stock screen at next power-on']
     with (patch.object(subprocess, 'run', rejected), patch.object(guard, 'get', rejected)):
         assert set(buttons[0][1]) == {'cb'} and 'cb' not in buttons[1][1]
@@ -390,7 +395,7 @@ def guard_tests(app):
     calls = {node.func.attr for node in ast.walk(offline)
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
     assert calls <= {'topbar', 'use_wait_status', 'offline_long', 'booting', 'get', 'append', 'update', 'join',
-                     'new', 'setx'}
+                     'new', 'setx', 'retry_connection'}
     topbar = next(n for n in ast.walk(offline) if isinstance(n, ast.Call)
                   and isinstance(n.func, ast.Attribute) and n.func.attr == 'topbar')
     assert any(k.arg == 'offline' and isinstance(k.value, ast.Constant) and k.value.value is True
