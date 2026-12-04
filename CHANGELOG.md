@@ -118,6 +118,8 @@ Every PR updates the `Unreleased` section.
 ### Fixed
 
 - Place filament recovery notices in the standard header banner and restore the rail gap above Print.
+- Wait for the reconnect file list before enabling Print again. Show availability on Home’s recent print,
+  and align the Files Retry and sort pills with 64 px-high touch targets.
 - Keep the filament warning tied to the current print when Moonraker briefly loses its filename.
 - Discard an older chamber light acknowledgement when a later request may have changed the lamp without replying.
 - Keep valid print and pause status usable when Moonraker supplies an invalid filename. Show unavailable

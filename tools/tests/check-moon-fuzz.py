@@ -475,6 +475,8 @@ def malformed_filename(f):
     f.change(print_stats={'state': 'complete'})
     f.wait(lambda: f.app.view[0] == 'done')
     assert f.app.last_print['file'] == ''
+    # The reconnect above can finish before its queued file-list read.
+    f.wait(lambda: 'Original file unavailable' in f.labels())
     assert f.main.rerun_state(f.client, False) == 'missing'
     labels = tuple(f.labels())
     assert 'Original file unavailable' in labels and 'Print again' in labels, labels

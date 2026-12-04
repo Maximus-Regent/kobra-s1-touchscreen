@@ -507,6 +507,7 @@ class Moon:
         self.files_loaded = False  # At least one successful Moonraker file-list read.
         self.files_failed = False
         self.files_retrying = False
+        self.files_subscription = None  # Subscription whose file-list attempt finished.
         self._files_listing = False
         self.cache_dir = CACHE
         self._by_path = {}
@@ -1048,6 +1049,8 @@ class Moon:
             with self._refresh:
                 self._files_listing = True
                 self._refresh_work.discard('files_retry')
+            # Capture before the request so a reply crossing a reconnect cannot certify the new session.
+            subscription = getattr(self, '_subscription_ready_at', None)
             failed = False
             try:
                 rows = _req('/server/files/list', params={'root': 'gcodes'})['result']
@@ -1072,10 +1075,12 @@ class Moon:
                 self._publish_files(out)
             finally:
                 with self._refresh:
-                    changed = not self.files_ready or failed != self.files_failed or self.files_retrying
+                    changed = (not self.files_ready or failed != self.files_failed or self.files_retrying
+                               or subscription != self.files_subscription)
                     self.files_loaded = self.files_loaded or not failed
                     self.files_failed = failed
                     self.files_ready = True
+                    self.files_subscription = subscription
                     self.files_retrying = self._files_listing = False
                     if changed:
                         self.files_ver += 1

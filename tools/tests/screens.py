@@ -901,6 +901,108 @@ class Renderer:
             moon.refresh_files()
             self.shot('files-catalogue-retained', 'files',
                       labels=('Lift handle', 'Load failed', 'Retry') if supports_retry else ('Lift handle',))
+            if hasattr(moon, 'files_subscription'):
+                retry = self.label('Retry').get_parent().get_parent()
+                sort = self.label('Newest').get_parent() if app.sort == 'new' else self.label('A to Z').get_parent()
+                assert self.layout.rect(retry) == (424, 72, 528, 120)
+                assert self.layout.rect(sort)[1::2] == (72, 120)
+                assert self.layout.hit_box(retry, self.layout.rect(retry.get_parent())) == (424, 64, 528, 128)
+                assert self.layout.hit_box(sort, (0, 0, *SIZE))[2] < 424
+                with patch.object(moon, '_refresh_work', set()), patch.object(moon, 'files_retrying', False):
+                    self.tap(476, 65)  # Expanded target above the visible pill.
+                    assert moon._refresh_work == {'files_retry'}
+
+    def reprint_catalogue_cases(self):
+        app, moon = self.app, self.app.moon
+        guarded = hasattr(moon, 'files_subscription')
+        self.state(printer_state())
+        app._dismiss_done()
+        app.nav('home')
+        self.files([JOB])
+        moon.history = [{'filename': JOB}]
+        self.pump(75)  # Finish any pending Home idle-return animation before sampling.
+        self.shot('home-recent-file-present', 'home', labels=('LAST PRINT', 'Print again'))
+        title = self.label('Print again')
+        title_rect = self.layout.rect(title)
+        action_rect = self.layout.rect(title.get_parent().get_parent())
+        self.files([])
+        for pending, case, caption in (
+                (False, 'missing', 'Original file unavailable'),
+                (True, 'loading', 'Checking for the original file…')):
+            moon.files_ready = not pending
+            moon.files_ver += 1
+            moon.notify()
+            self.shot(f'home-recent-file-{case}', 'home',
+                      labels=('LAST PRINT', 'Print again', *((caption,) if guarded else ())))
+            title = self.label('Print again')
+            again = title.get_parent().get_parent()
+            assert self.layout.rect(title) == title_rect
+            assert self.layout.rect(again) == action_rect
+            assert again.has_flag(self.lv.OBJ_FLAG.CLICKABLE) == (not guarded)
+            for x, y in ((612, 276), (612, 160)):  # Both the action and the recent card.
+                self.tap(x, y)
+                assert app.view[1] == ('home' if guarded else 'start')
+                if not guarded:
+                    self.label('That file is gone')
+                    app.nav('home')
+        moon.history = []
+        self.files([JOB])
+        self.state(printer_state('printing'))
+        self.state(printer_state('complete'))
+
+        rows = moon.files
+        fail_read = cross_reconnect = False
+
+        def reconnect():
+            self.state(printer_state('complete', stale=True))
+            moon._subscription_ready_at = self.clock.monotonic()
+            self.state(printer_state('complete'))
+
+        def reply(path):
+            if path == '/server/history/list':
+                return {'result': {'jobs': []}}
+            assert path == '/server/files/list', path
+            if cross_reconnect:
+                reconnect()
+            if fail_read:
+                raise OSError('Fixture file list unavailable')
+            return {'result': rows}
+
+        def checked_again(case, *, pending):
+            caption = ('Checking for the original file',) if guarded and pending else ()
+            self.shot(f'print-done-reconnect-{case}', 'done', labels=('Print again', *caption))
+            self.assert_rerun_target(enabled=not (guarded and pending))
+
+        with patch.object(self.moon, '_req', self.catalogue_request('Reconnect', reply)), \
+                patch.object(moon, '_scan_local_files', quiet):
+            moon.refresh_files()
+            reconnect()
+            checked_again('before-relist', pending=True)
+            seen = app.done_seen
+            self.tap(204, 428)
+            assert app.view[1] == ('done' if guarded else 'start')
+            app.done_seen = seen
+            app.render()
+
+            cross_reconnect = True
+            moon.refresh_files()
+            cross_reconnect = False
+            checked_again('crossed-request', pending=True)
+
+            revision = moon.files_ver
+            moon.refresh_files()
+            if guarded:
+                assert moon.files_ver == revision + 1 and moon.files is rows
+            checked_again('unchanged-list', pending=False)
+
+            reconnect()
+            fail_read = True
+            moon.refresh_files()
+            self.shot('print-done-reconnect-failed', 'done', labels=('Couldn’t check the original file',))
+            self.assert_rerun_target(enabled=False)
+            fail_read = False
+            moon.refresh_files()
+            checked_again('recovered', pending=False)
 
     def artwork_cases(self):
         app, moon = self.app, self.app.moon
@@ -1093,6 +1195,7 @@ def render_worker(source, output):
             renderer.matrix()
             renderer.home_retry_cases()
             renderer.filename_followup_cases()
+            renderer.reprint_catalogue_cases()
             renderer.check_threads('after final capture')
         finally:
             for path in work.glob('app.log*'):
