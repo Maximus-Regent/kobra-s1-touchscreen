@@ -22,10 +22,20 @@ def low_resolution(metadata, sources):
                for path, w, h in thumbnail_variants(metadata) if path in sources)
 
 
-@lv.ffi.callback('void(lv_timer_t *)')
-def show_loading(timer):
+_loading_callback = None
+
+
+def _show_loading(timer):
     status = lv.ffi.from_handle(lv._lvgl.lv_timer_get_user_data(timer))
     status.reveal()
+
+
+def _timer_callback():
+    # Bind lazily so App can also be imported by LVGL-free unit tests.
+    global _loading_callback
+    if _loading_callback is None:
+        _loading_callback = lv.ffi.callback('void(lv_timer_t *)', _show_loading)
+    return _loading_callback
 
 
 class PreviewStatus:
@@ -90,7 +100,7 @@ class PreviewStatus:
             self.placeholder.add_flag(lv.OBJ_FLAG.HIDDEN)
         if state == 'pending':
             self.handle = lv.ffi.new_handle(self)
-            self.timer = lv._lvgl.lv_timer_create(show_loading, max(1, wait_ms), self.handle)
+            self.timer = lv._lvgl.lv_timer_create(_timer_callback(), max(1, wait_ms), self.handle)
             if not self.timer:
                 self.timer = self.handle = None
             elif wait_ms <= 0:
