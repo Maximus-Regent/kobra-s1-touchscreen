@@ -29,6 +29,8 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Show command banner text on its first frame, reduce Tune and Wi-Fi sheet redraws, and start waking the
+  backlight as soon as the current frame is ready.
 - Fail pull request checks on new or worse screen layout findings and verify CI dependency downloads by SHA-256.
 - Reuse a spare Home hero pixel buffer and stop the render timer when a held pose is settled.
 - Reverse #42’s glyph reset on entering Print. Keep warmed glyphs across Print and LEAN to improve

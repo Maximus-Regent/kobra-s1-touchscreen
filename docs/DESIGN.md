@@ -53,14 +53,14 @@ The motion tokens live in `app/ui_motion.py`.
 |---|---|---|
 | Touch-down | immediate | The pressed fill is applied in the input callback. Hit areas never move. |
 | Release | `PRESS_OUT = 0.13 s, spring_out` | Eases back to the current resting fill |
-| Tune sheet | `MODAL_IN`, up to 75 ms | Slide up 24 px in up to three steps after the first paint. Close in one redraw. |
+| Tune and Wi-Fi sheets | Up to 40 ms | Slide up 24 px in up to two steps after the first paint. Close in one redraw. |
 | Dialogs and error cards | `MODAL_IN`, up to 75 ms | Slide up 10 px and fade to full opacity. Close in one redraw. |
-| Info banners | `BANNER_IN` / `BANNER_OUT`, 180 / 100 ms | Slide in and out at the top edge. |
+| Info banners | `BANNER_IN` / `BANNER_OUT`, 180 / 100 ms | Text is visible on the first frame. Slide into place and exit at the top edge. |
 | Small state changes | `SWAP`, 180 ms | Cross-fade Print pause/resume regions, file chips, and Wi-Fi network changes. Files paging and Start use cuts. |
 | Rail transition | slide, 7 slots (~92 ms) / fade, 17 slots (~223 ms) | Primed NEON composite at 76.22 Hz. LEAN mode uses cuts. |
 | Modal scrim | black at opacity 204 | Reaches its resting shade on the first frame and freezes live widgets underneath. |
 | Hold | `HOLD_SECONDS = 1.0` | A 4 px underline appears in the first pressed frame and grows across the button. `BAD` for destructive actions. |
-| Dim / wake | 280 ms down, 180 ms up | Wake reveals a completed frame. The wake contact is consumed through lift. |
+| Dim / wake | 280 ms down, 180 ms up | The wake ramp writes its first step when a completed frame is ready. The wake contact is consumed through lift. |
 | Live progress | `PROGRESS_STEP_PX = 3`, `LIVE_PROGRESS` | Visible print progress eases over 130 ms, with a 3 px bar threshold. The Print warm-up bar moves in the same LEAN refresh as the temperature. |
 | Info banner | `BANNER_SECONDS = 6.0` | Dismissed on tap |
 | Files paging | `PAGE_SWIPE = 52`, `PAGE_DOMINANCE = 1.6`, `TAP_SLOP = 12`, `PAGE_JITTER_PX = 4` | The grid follows horizontal movement with a 4 px gap. Small reversals hold the grid in place, and release can turn one page |
