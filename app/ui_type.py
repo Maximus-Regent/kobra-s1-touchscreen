@@ -302,9 +302,13 @@ def text_font(s, token):
 
 
 def measure(s, token, face=None):
-    size = lv.point()
-    lv.text_get_size(size, s, face or text_font(s, token), T[token][2], 0, 32767, lv.TEXT_FLAG.EXPAND)
-    return size._pointer[0].x
+    # The binding keeps every lv.point wrapper in its object registry. LVGL
+    # only writes to this output buffer during the call, so use an untracked one.
+    size = lv.ffi.new('lv_point_t *')
+    face = face or text_font(s, token)
+    lv._lvgl.lv_text_get_size(size, s.encode('utf-8'), face._pointer if face else lv.ffi.NULL,
+                              T[token][2], 0, 32767, lv.TEXT_FLAG.EXPAND.value)
+    return size.x
 
 
 def baseline(y, token):

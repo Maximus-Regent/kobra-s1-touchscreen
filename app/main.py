@@ -1349,9 +1349,7 @@ class App:
         if DEBUG:
             try:
                 log.info('dbg indev down dimmed=%s', self.dimmed)
-                pt = lv.point()
-                self.touch.get_point(pt)
-                log.info('dbg point %d,%d', pt._pointer[0].x, pt._pointer[0].y)
+                log.info('dbg point %d,%d', *self.point())
             except Exception as e:
                 log.info('dbg down %s', e)
         self.finger = True

@@ -46,6 +46,8 @@ Every PR updates the `Unreleased` section.
 
 - Fit Home print progress and time remaining on two fixed lines with 16 px of card padding.
 
+- Release temporary LVGL text measurement points so Files paging and other screen updates keep memory bounded.
+
 - Stabilize live temperatures, percentages, remaining time, layer counts and clocks with tabular figures.
   Cap the Inter glyph caches, rasterize common glyphs during idle and clear the caches under memory pressure.
 
