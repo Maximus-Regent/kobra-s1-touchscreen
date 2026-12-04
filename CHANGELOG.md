@@ -111,6 +111,9 @@ Every PR updates the `Unreleased` section.
 
 - Require 64 MiB of free flash before warming a rich tint pack to leave room for print files and logs.
 - Fall back to a smaller embedded 3MF plate preview when the largest image is corrupt.
+- Keep the screen responsive when Moonraker sends malformed, oversized, late or fragmented replies. Unreadable
+  print status shows "Retrying…" and locks Resume, including the runout hold, until it is readable again.
+  A reply that is not a valid acknowledgement is reported as unconfirmed. The requests the screen sends are unchanged.
 - Fit Home print progress and time remaining on two fixed lines with 16 px of card padding.
 - Skip five-second telemetry refreshes on idle browse tabs. Keep the fallback during an active print or on Done.
 - Show the no-preview icon on Print when the file's metadata arrives without a preview.
