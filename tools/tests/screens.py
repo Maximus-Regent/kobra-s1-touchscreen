@@ -1340,7 +1340,11 @@ def main():
     binding = os.environ.get('KOBRA_HOST_LVGL')
     if not binding or not (Path(binding) / 'lvgl').is_dir():
         parser.error('set KOBRA_HOST_LVGL to the directory containing the host lvgl package')
-    os.environ['KOBRA_HERO_CODEC_LIB'] = str(require_hero_codec(ROOT))
+    try:
+        os.environ['KOBRA_HERO_CODEC_LIB'] = str(require_hero_codec(ROOT))
+    except SystemExit as error:
+        print(f'screens: {error}', file=sys.stderr)
+        return 2
     if args.worker:
         faulthandler.dump_traceback_later(WORKER_TIMEOUT - 10)
         try:
