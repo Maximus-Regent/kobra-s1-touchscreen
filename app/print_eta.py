@@ -11,6 +11,30 @@ def heat_percent(progress):
     return int(progress * 100)
 
 
+def print_finishing(state, progress):
+    return state == 'printing' and progress == 1
+
+
+def home_print_phase(state, starting, heating):
+    if state == 'paused':
+        return 'Paused'
+    if starting:
+        return 'Heating' if heating else 'Starting'
+    return 'Printing'
+
+
+def home_progress(phase, progress, heat, time_left):
+    if heat:
+        name, current, target = heat
+        progress = max(0, min(1, current / target)) if target > 0 else 0
+        return phase, progress, '%d%%\nHeating %s' % (heat_percent(progress), name)
+    if phase in ('Heating', 'Starting'):
+        return phase, progress, 'Preparing print…'
+    if phase == 'Printing' and print_finishing('printing', progress):
+        return 'Finishing', progress, '%d%%\nPlease wait…' % print_percent(progress)
+    return phase, progress, '%d%%\n%s left' % (print_percent(progress), time_left())
+
+
 def _calendar_day(local):
     # Count Gregorian days before this year, plus the local day of the year.
     year = local.tm_year - 1

@@ -99,6 +99,7 @@ Every PR updates the `Unreleased` section.
 
 - Seed the host soak fixture with float file mtimes, matching the Moonraker reply validation, so `soak.py --check` no longer
   times out waiting for Files thumbnails.
+- Match Print’s finishing status on Home and acknowledge connection retries while they are pending.
 - Keep the latest acknowledged chamber light state when a later command fails and its readback is lost.
 - Keep top-level app JSON metadata ASCII for the Rinkhals app loader.
 - Use ‘Shared slot’ consistently on the Start screen.

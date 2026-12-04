@@ -28,7 +28,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from ui_priority import Foreground, UiPriority, activity_mode
 from printmode import PrintMode
-from print_eta import PrintETA, finish_caption, heat_percent, print_percent
+from print_eta import (PrintETA, finish_caption, heat_percent, home_print_phase, home_progress,
+                       print_finishing, print_percent)
 tuned_path = os.path.join(HERE, 'artifacts', 'tuned')
 tuned_package = os.path.join(tuned_path, 'lvgl')
 use_tuned = (os.environ.get('KOBRA_LVGL_STOCK') != '1' and
@@ -3531,14 +3532,12 @@ class App:
         card = Region(self.scr, rx, BODY_Y, rw, 160)
         action = Region(self.scr, rx, by, rw, ACT_H)
         self.strip(rx, by + ACT_H + G, rw)
-        progress_label = progress_bar = start = None
-        heating = False
-        bar_heating = None
+        phase_label = progress_label = progress_bar = start = phase = bar_phase = None
         tx, tw = 160, rw - 176
 
         def draw_card(parent, fn, m, phase, starting, history, color):
-            nonlocal progress_label, progress_bar
-            progress_label = progress_bar = None
+            nonlocal phase_label, progress_label, progress_bar
+            phase_label = progress_label = progress_bar = None
             if not fn and not phase:
                 o = box(parent, 0, 0, rw, 160, r=R_CARD, border=S2, bw=HAIR)
                 inset = PAD - HAIR
@@ -3553,12 +3552,13 @@ class App:
             y = 14 + lh('label') + 4
             if phase:
                 tint = WARN if phase == 'Paused' else color
-                text(o, phase, tx, 12, 'label', tint)
+                phase_label = text(o, phase, tx, 12, 'label', tint)
                 name_text(o, short_name(fn), tx, y, 'body_s', tw, 2)
                 progress_label = text(o, '', tx, 88, 'caption', TX2, width=tw, lines=2)
                 progress_label.set_long_mode(lv.LABEL_LONG_MODE.CLIP)  # Only the explicit break between progress and ETA.
                 _, progress_bar = bar(o, tx, 136, tw, 8, tint, track=S3, marker=False,
                                       visible=lambda: self.live_motion_visible(view))
+                self.cache.pop('h_phase', None)
                 self.cache.pop('h_p', None)
             else:
                 name = name_text(o, short_name(fn), tx, y, 'body_s', tw, 3)
@@ -3586,11 +3586,9 @@ class App:
                 button(parent, 0, 0, rw, ACT_H, 'Files', 'pri', 'folder', cb=lambda: self.nav('files'))
 
         def refresh():
-            nonlocal heating
+            nonlocal phase
             ps = self.pstate()
             printing, starting = ps in ACTIVE, self.frame_pending == 'start'
-            face = face_status()
-            heating = face[0] == 'heating'
             recent = self.moon.files
             hist = next((j for j in self.moon.history if j.get('exists', True)), None)
             last = hist['filename'] if hist else (recent[0]['path'] if recent else None)
@@ -3598,8 +3596,8 @@ class App:
                 last = self.started_file
             fn = self.cur_file() if printing else last
             metadata = self.meta(fn) if fn else None
-            phase = ('Paused' if ps == 'paused' else 'Heating' if heating else 'Printing') if printing else None
-            color = HEAT if heating and self.heating_step() else SILVER
+            phase = home_print_phase(ps, *self.print_phase()) if printing else None
+            color = HEAT if phase == 'Heating' else SILVER
             key = (fn, metadata, thumbnail_key(metadata), phase, starting, bool(hist), color,
                    self.moon.files_ready)
             changed = card.update(key, draw_card, fn, metadata, phase, starting, bool(hist), color,
@@ -3608,21 +3606,14 @@ class App:
                                  fn, printing, starting, bool(hist), before=self.snapshot_widget_changing) or changed
 
         def live():
-            nonlocal bar_heating
+            nonlocal bar_phase
             if progress_label is not None:
-                heat = self.heating_step() if heating else None
-                if heat:
-                    name, temp, target = heat
-                    caption, progress = 'Heating ' + name, temp / target if target > 0 else 0
-                else:
-                    progress = self.progress()
-                    caption = ('Preparing print…' if heating else
-                               '%d%%\n%s left' % (print_percent(progress), dur(self.time_left())))
+                heat = self.heating_step() if phase == 'Heating' else None
+                status, progress, caption = home_progress(phase, self.progress(), heat, lambda: dur(self.time_left()))
+                self.setx('h_phase', phase_label, status)
                 self.setx('h_p', progress_label, caption)
-                showing_heat = heat is not None
-                progress_bar(progress, self.snapshot_widget_changing,
-                             snap=bar_heating != showing_heat or self.pstate() == 'paused')
-                bar_heating = showing_heat
+                progress_bar(progress, self.snapshot_widget_changing, snap=bar_phase != status or phase == 'Paused')
+                bar_phase = status
             if start is not None:
                 self.update_starting_button(start)
 
@@ -5166,7 +5157,7 @@ class App:
             cl, tl_ = int(num(info.get('current_layer'))), int(num(info.get('total_layer')))
             starting, heating = self.print_phase(p)
             warm = bool(starting and heating)
-            finishing = ps.get('state') == 'printing' and p == 1
+            finishing = print_finishing(ps.get('state'), p)
             overline = 'HEATING' if warm else 'STARTING' if starting else 'PAUSED' if paused else 'PRINTING'
             if self.cache.get('print_overline') != overline:
                 self.setx('print_overline', title.obj.get_child(0), overline)
@@ -5459,13 +5450,20 @@ class App:
         ip = text(self.scr, '', STATUS_X + 16, 284, 'caption', TX3, width=STATUS_W - 32)
         actions = Region(self.scr, STATUS_X, 312, STATUS_W, 152)
 
-        def draw_body(parent, phase, was):
+        view.wake_deadline = self.moon.retry_deadline
+
+        def retry():
+            self.moon.retry_connection()
+            refresh()
+
+        def draw_body(parent, phase, was, retry_failed):
             view.waiting_status = wait_status(os.path.join(HERE, 'boot-assets'), phase)
             headline = {'printer_offline': 'Printer offline', 'starting': 'Almost ready…',
                         'loading': 'Reconnecting…' if self.moon.last_online else 'Waiting for printer…'}[phase]
             icon(parent, 'offline' if phase == 'printer_offline' else 'restart', 16, 8, IC_S, TX3)
             text(parent, headline, 48, 4, 'title', width=STATUS_W - 64)
             explanation = ('The printer firmware is starting.' if phase == 'starting' else
+                           'Retry couldn’t connect.\nWait a minute or check Wi-Fi.' if retry_failed else
                            'Can’t reach the printer service.\nIt usually recovers by itself.\nWait a minute or check Wi-Fi.')
             width = STATUS_W - 32
             text(parent, explanation, 16, 40, 'caption', TX2, width=width, lines=3)
@@ -5480,11 +5478,14 @@ class App:
             phase = 'printer_offline' if long else 'starting' if self.booting() else 'loading'
             was = (self.moon.last_online.get('print_stats') or {}).get('state') in ACTIVE
             (chrome.remove_flag if long else chrome.add_flag)(lv.OBJ_FLAG.HIDDEN)
-            changed = body.update((phase, was), draw_body, phase, was)
+            status = self.moon.retry_status if long else None
+            args = phase, was, status == 'failed'
+            changed = body.update(args, draw_body, *args)
             net = self.moon.net
             wifi = ' · '.join(value for value in (net.get('ip'), net.get('ssid')) if value) or 'Not connected'
             self.setx('offline_wifi', ip, 'Wi-Fi · ' + wifi if long else '')
-            return actions.update(long, self.offline_actions, long) or changed
+            pending = status == 'pending'
+            return actions.update((long, pending), self.offline_actions, long, pending, retry) or changed
 
         self.current.parts.append(refresh)
 
@@ -5500,9 +5501,12 @@ class App:
         else:
             self.mount_static_hero(screen)
 
-    def offline_actions(self, parent, show):
+    def offline_actions(self, parent, show, pending, retry):
         if show:
-            button(parent, 0, 0, STATUS_W, ACT_H, 'Retry connection', 'pri', cb=self.moon.retry_connection)
+            control = button(parent, 0, 0, STATUS_W, ACT_H, 'Connecting…' if pending else 'Retry connection',
+                             'dim' if pending else 'pri', cb=None if pending else retry)
+            if pending:
+                control.title.set_style_text_color(lv_color(TX3), 0)
             button(parent, 0, ACT_H + G, STATUS_W, ACT_H, 'Stock screen at next power-on',
                    sub='Hold to schedule', on_hold=self.schedule_stock_screen)
 

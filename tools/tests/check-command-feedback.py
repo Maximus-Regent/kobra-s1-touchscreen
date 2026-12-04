@@ -676,6 +676,39 @@ def check_reconnect(r):
             r.wait(fresh)
     print('PASS reconnect: stable and brief-session backoffs verified, fresh status in all 6 up-windows')
 
+    r.configure(ws_down=True)
+    r.wait(lambda: not moon.state.get('online') and moon._fails >= 3)
+    # Enter the same screen as a long outage without waiting 45 seconds.
+    moon.offline_since = time.monotonic() - 46
+    moon.notify()
+    r.wait(lambda: 'Retry connection' in r.labels())
+    r.shot('offline-retry-idle')
+    r.configure(ws_down=False, ws_stall=True)
+    released = r.tap('Retry connection')
+    pending = r.wait(lambda: 'Connecting…' in r.labels(), timeout=.25)
+    label = next(label for label in r.texts(r.app.scr) if label.get_text() == 'Connecting…')
+    assert not label.get_parent().get_parent().has_flag(r.lv.OBJ_FLAG.CLICKABLE)
+    r.wait(lambda: moon._connection_retry[0] == 'connecting')
+    r.shot('offline-retry-pending')
+    for _ in range(3):
+        r.touch(612, 348)
+        r.run_for(.045)
+    # Guard the callback itself as well as the disabled LVGL target.
+    moon.retry_connection()
+    assert 'Retry connection' not in r.labels() and not moon._retry_subscription.is_set()
+    r.wait(lambda: 'Retry connection' in r.labels() and
+           any('Retry couldn’t connect.' in label for label in r.labels()))
+    r.shot('offline-retry-failed')
+
+    r.tap('Retry connection')
+    r.wait(lambda: 'Connecting…' in r.labels())
+    r.configure(ws_stall=False)
+    r.wait(lambda: fresh() and r.app.view == ('browse', 'home'))
+    assert moon.retry_status is None and not r.posts()
+    r.shot('offline-retry-succeeded')
+    print(f'PASS manual retry: pending in {(pending - released) * 1_000:.0f} ms, '
+          '3 rapid taps and a repeated callback ignored, failure and recovery observed, 0 POSTs')
+
 
 def benchmark(r):
     def metrics(name, samples):
