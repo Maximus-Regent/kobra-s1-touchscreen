@@ -70,7 +70,9 @@ lv.evdev_set_calibration = lambda *a: None
 import moon               # noqa: E402
 import main as M          # noqa: E402
 moon.GCODES = H + '/gcodes'
-M.HERE = H + '/run'       # fonts/ assets/ thumbs.py (symlinks)
+M.HERE = H + '/run'       # assets/ (symlinks)
+if hasattr(M, 'ui_type'):  # Older app checkouts loaded fonts in main.py.
+    M.ui_type.HERE = M.HERE
 M.App.reset_touch_axes = staticmethod(lambda: None)
 M.App.backlight = lambda self, v: None
 M.App.reboot = lambda self, force=False: M.log.info('sim: reboot ignored')

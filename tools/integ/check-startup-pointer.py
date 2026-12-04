@@ -3,31 +3,39 @@
 import logging
 import logging.handlers
 import os
+from pathlib import Path
+import sys
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
 
+cache = tempfile.TemporaryDirectory(prefix='kobra-startup-pointer-')
+os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_MOONRAKER='http://127.0.0.1:1',
+                  KOBRA_HERO_TINT_WORKER='0', KOBRA_ADAPTIVE_RAM='0', KOBRA_INSTANT_NAV='0',
+                  KOBRA_CACHE=cache.name, KOBRA_PRINTMODE='0')
+sys.path.append(str(Path(__file__).resolve().parents[2] / 'app'))
+if binding := os.environ.get('KOBRA_HOST_LVGL'):
+    sys.path.insert(0, binding)
 import lvgl as lv
 
 logging.handlers.RotatingFileHandler = lambda *_a, **_kw: logging.NullHandler()
 import main as ui
+from moon import Moon
 from queued_pointer import INPUT_EVENT, QueuedPointer
 
 
-class Moon:
-    def __init__(self):
+class FixtureMoon(Moon):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
         self.state = {'online': True, 'webhooks': {'state': 'ready'}, 'print_stats': {'state': 'standby'}}
-        self.busy, self.net = {}, {}
-        self.files = self.history = []
-        self.files_ver = self.meta_ver = 0
-        self.light = False
-        self.notice = self.offline_since = None
+        self.files = [{'path': 'fixture.gcode', 'size': 100, 'modified': 1}]
+        self.files_ready = True
 
-    def set_touching(self, _):
+    def quiet(self, *_args):
         pass
 
-    def refresh_files_on_open(self):
-        pass
+    _subscribe = _initial_status = _refresh_loop = _job_loop = _meta_loop = refresh_files_on_open = quiet
 
 
 def ignore(*_):
@@ -51,9 +59,11 @@ def display():
     return result
 
 
-ui.Moon = Moon
+ui.Moon = FixtureMoon
 ui.App.reset_touch_axes = ui.App.keep_stock_paused = ui.App.backlight = ignore
-ui.font = lambda *_: lv.font_get_default()
+ui.App.create_display_pipeline = lambda _: None
+ui.App.reboot = ui.App.to_stock = ignore
+ui.Foreground.set_nice = ignore
 lv.linux_fbdev_create = display
 lv.linux_fbdev_set_file = ignore
 read_fd, write_fd = os.pipe()
@@ -80,6 +90,8 @@ if mode == 'stock':
 
 before_prebuild = threading.Event()
 primary_finished = threading.Event()
+dim_requested = threading.Event()
+dim_finished = threading.Event()
 observe = {}
 errors = []
 build_files = app.scr_files
@@ -141,13 +153,15 @@ def inject():
             for down in (True, False):
                 emit(down, 206, 14)
             for down in (True, False):
-                emit(down, 80, 15, x=275)
+                emit(down, 100, 15, x=190)
             await_view('files')
             deadline = time.monotonic() + .5
             while app.sort != 'name' and time.monotonic() < deadline:
                 time.sleep(.005)
             assert app.sort == 'name', 'second queued tap used the wrong root'
-            app.dim()
+            dim_requested.set()
+            app.ui_wake.notify()
+            assert dim_finished.wait(2), 'app did not dim'
             tap(46, 16)
             assert app.view == ('browse', 'files') and not app.dimmed, 'wake contact navigated'
             time.sleep(.15)
@@ -161,22 +175,27 @@ def inject():
         errors.append(exc)
     finally:
         primary_finished.set()
+        app.ui_wake.notify()
 
 
 class Done(Exception):
     pass
 
 
-select_wait = ui.select.select
+wait = app.ui_wake.wait
 
 
-def wait_for_input(readers, writers, exceptions, seconds):
+def wait_for_input(pointer_fd, drm_fd, delay_ms):
     if primary_finished.is_set():
         raise Done
-    return select_wait(readers, writers, exceptions, seconds)
+    if dim_requested.is_set() and not dim_finished.is_set():
+        # Keep LVGL operations on the app thread. The injector only sends input.
+        app.dim()
+        dim_finished.set()
+    return wait(pointer_fd, drm_fd, delay_ms)
 
 
-ui.select.select = wait_for_input
+app.ui_wake.wait = wait_for_input
 injector = threading.Thread(target=inject, daemon=True)
 started = time.monotonic()
 injector.start()

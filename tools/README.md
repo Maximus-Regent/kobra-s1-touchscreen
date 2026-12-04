@@ -44,21 +44,65 @@ Pillow, Cairo and librsvg, and it uses `app/fonts/Inter-SemiBold.ttf` for the pr
 
 ## Host tests
 
-App tests in `tests/` drive the real `App` with in-process fixtures for Moonraker, KMS and memory, so they never
-touch a printer. They need a host (x86-64) build of the printer's LVGL with the stock Python binding, built from the
-same LVGL commit and `lv_conf.h`. Point `KOBRA_HOST_LVGL` at the directory that contains its `lvgl` package.
-For LZ4 Home packs, build the [hero codec](../native/README.md). The app fixtures look in
-`native/hero_codec/build/` for the host library, or use `KOBRA_HERO_CODEC_LIB` when set.
+App tests in `tests/` drive the real `App` with in-process fixtures for Moonraker, KMS and memory on Linux
+or WSL. From the repository root on x86-64 Ubuntu 24.04, build the pinned [host LVGL binding](../deploy/build-host-lvgl.sh)
+and host hero codec, and install the test dependencies.
 
 ```sh
-KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-growth-deadline.py all
-KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-runout-resume.py
-KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py
-KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py --rapid
-KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py --reconnect
-python3 -B tools/tests/check-home-pack.py  # Pillow with Raqm and liblz4
-KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-boot-handoff.py  # host cc and hero codec
+sudo apt-get update
+sudo apt-get install -y git-lfs curl build-essential clang-18 python3-venv liblz4-1 libswscale7 libavutil58
+git lfs install
+git lfs pull
+
+host_tests=$(mktemp -d)
+python3 -m venv "$host_tests/venv"
+export PYTHON="$host_tests/venv/bin/python"
+"$PYTHON" -m pip install --only-binary=:all: cffi==2.0.0 Pillow==12.2.0
+bash deploy/build-host-lvgl.sh "$host_tests/pylv"
+export KOBRA_HOST_LVGL="$host_tests/pylv"
+bash native/hero_codec/build.sh --host-only
+
+# The thumbnail fixture uses the printer's library filenames with the host FFmpeg pair.
+export KOBRA_HOST_SWSCALE="$host_tests/swscale"
+mkdir -p "$KOBRA_HOST_SWSCALE"
+ln -s /usr/lib/x86_64-linux-gnu/libswscale.so.7 "$KOBRA_HOST_SWSCALE/libswscale.so.6"
+ln -s /usr/lib/x86_64-linux-gnu/libavutil.so.58 "$KOBRA_HOST_SWSCALE/libavutil.so.57"
 ```
+
+| Setting | Host prerequisite |
+|---|---|
+| `KOBRA_HOST_LVGL` | Directory containing the importable `lvgl` package from the pinned build above. |
+| `KOBRA_HOST_SWSCALE` | Directory containing host FFmpeg libraries available under the filenames `libswscale.so.6` and `libavutil.so.57`. Use an ABI-compatible pair for the native thumbnail scaler check. |
+| `KOBRA_HERO_CODEC_LIB` | Optional absolute path to a host `libhero_codec.so`. The suite and its staged App fixtures default to `native/hero_codec/build/libhero_codec.so`. The host codec is required by the shipped LZ4 Home pack since #41. |
+
+Run the standard suite with a local main ref and its LFS assets in the local cache. The same commands
+prepare the baseline in a shallow CI checkout.
+
+```sh
+git fetch --no-tags origin main:refs/remotes/origin/main
+git lfs fetch --include='app/**' origin origin/main
+bash tools/tests/run-host-suite.sh --baseline origin/main
+```
+
+The runner covers verify, UX unit tests, growth deadlines, wake and boot handoff, all three command-feedback modes,
+runout/resume, live status, live type, host print telemetry, native transitions and press, stock watch, surface
+motion, hero scrub, Home and ACE packs, thumbnails, memory-cache shedding, scrolling, press frames and screenshots.
+The Home pack check uses Pillow with Raqm and liblz4. The runner prints elapsed times and a PASS/SKIP/FAIL summary, exits
+nonzero on a failed check, and keeps logs, thumbnail results and screenshots in the printed output directory.
+The UX tests run here because importing `App` needs host LVGL. `scripts/verify.sh` can still run with plain Python.
+With `--baseline`, the screenshot check reports existing layout findings and fails on new or worse ones.
+Omit it for a current-checkout audit that fails on every layout finding.
+To cover native surface snapshots, have `clang-18`, `build/lv_conf.h` and `lvgl/src/` alongside the
+binding directory, or set `KOBRA_HOST_SNAPSHOT` to a compatible host companion library.
+The pinned build above stages the binding only, so the runner reports surface motion as SKIP when the
+cross-fade assertion cannot run. The other surface-motion assertions still run.
+
+Under WSL, prefer an ext4 checkout under the Linux home directory for routine runs and timing comparisons.
+`/mnt/c` works with LF checkout files, but reading fonts and assets across the Windows mount can make render
+and suite timings much slower. Compare timings on the same filesystem and keep app manifests in LF.
+
+Run `python3 -B tools/integ/check-startup-pointer.py` with the host LVGL binding to replay queued input.
+Set `POINTER_MODE=stock` to replay through the stock reader.
 
 ### Host soak
 
@@ -96,13 +140,13 @@ cohesive code into an imported module to leave room for future changes.
 ### Screenshot matrix
 
 From the repository root in Linux or WSL, run the current checkout and compare it with a local ref such as
-`origin/main`. Use the [host LVGL build](design/host/README.md), Python with Pillow 10.1 or newer, `cc`, and
+`origin/main`. Use the [host test setup](#host-tests), Python with Pillow 10.1 or newer, `cc`, and
 Git LFS with the app assets already in the local cache. The baseline checkout uses that cache offline.
 WSL falls back to Windows Git and Git LFS when its own Git or Git LFS cannot serve the checkout. The fallback
 stages the baseline in Windows `%TEMP%`. Baseline runs clean up abandoned screenshot worktrees at startup.
 
 ```sh
-KOBRA_HOST_LVGL=/home/z/design-host/pylv /home/z/venv-design/bin/python -B tools/tests/screens.py --baseline origin/main
+"${PYTHON:-python3}" -B tools/tests/screens.py --baseline origin/main
 ```
 
 The command prints a report directory. Open `contact-sheet.html` for baseline, current and diff panels with
@@ -111,7 +155,8 @@ the changed pixel count and percentage for each case. Magenta marks any RGB diff
 originals, layout audits, renderer logs and app logs. Pass `--output PATH` to choose a new directory.
 
 Omit `--baseline` to audit only the current checkout. The matrix uses a fixed clock, synthetic thumbnails and
-printer telemetry, and the same headless LVGL build for both refs. It uses the Error, Offline and Startup
+printer telemetry, and the same headless LVGL build for both refs. Set `KOBRA_HERO_CODEC_LIB` to the same
+host codec for both refs when comparing LZ4 packs. It uses the Error, Offline and Startup
 views when those states take over from Home. Each Home browse state is captured with both lamp settings.
 
 The audit checks text fit and truncation, 18 px text, 64×64 px touch targets and 16 px top-bar gaps. It records
@@ -150,3 +195,11 @@ new measurements. They aren't maintained: many assume the original workspace lay
 in WSL), an `ssh kobra` alias for the printer, and the panel lease in `/tmp/panel.lock`. Read a script before running
 it, and follow the hardware rules in [docs/RUNBOOK.md](../docs/RUNBOOK.md#testing-on-the-hardware). The notes that go
 with them are indexed in [docs/notes/](../docs/notes/README.md).
+
+The r4.1 and UX-fix2 Home checks depended on sprint paths, pre-#34 Ready captions and outdated hero fixtures.
+Use `tests/screens.py` for current Home and ACE captures and `tests/check-hero-scrub.py` for hero motion.
+Host coverage follow-ups are tint following the active gate colour, retaining the rear hero frame across dim
+and wake, and keeping the hero frozen while printing.
+Use `tests/check-growth-deadline.py` in place of the original reproducer in `integ/bugs/`.
+Run other archived fixtures that patch app internals against their original app revision. Current fonts
+load from `ui_type.HERE`, and `main.HERE` still controls the main module's app asset paths.

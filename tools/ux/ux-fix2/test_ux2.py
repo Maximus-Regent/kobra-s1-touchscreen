@@ -31,6 +31,7 @@ class Runout(TestCase):
         self.moon._command_lock = Lock()
         self.moon.command_version = 0
         self.moon.notify = Mock()
+        self.moon.live_notify = None
 
     def publish(self, **fields):
         self.moon._publish_state(status(**fields))

@@ -110,7 +110,6 @@ def run(base, case, work):
     if case != 'error':
         os.environ['KOBRA_PRINTMODE'] = '0'
     main, moon, lv = host_lvgl(work)
-    main.ICONS = str(work / 'assets/lucide-sub.ttf')
     if case == 'shed-failure':
         import hero_codec
 
@@ -163,23 +162,26 @@ def run(base, case, work):
         service_growth(app, timer)
 
     main.App.service_growth = record_growth
+    fbdev = lv.linux_fbdev_create
+
+    def display():
+        # Install after lv.init(), as the printer's fbdev driver does. A manual
+        # tick in pump() would charge render time to timers already armed by render().
+        lv.tick_set_cb(lambda: (time.monotonic_ns() // 1_000_000) & 0xffffffff)
+        return fbdev()
+
+    lv.linux_fbdev_create = display
     app = main.App()
     home = main.BROWSE_VIEWS['home']
-    last_tick = time.monotonic()
 
     def pump(seconds, until=lambda: False):
-        nonlocal last_tick
         end = time.monotonic() + seconds
         while True:
-            now = time.monotonic()
-            ms = int((now - last_tick) * 1000)
-            lv.tick_inc(ms)
-            last_tick += ms / 1000
             lv.timer_handler()
             app.display_pipeline.service()
             app.display_pipeline.present(wait_all=True)
             app.handle_wake()
-            if until() or now >= end:
+            if until() or time.monotonic() >= end:
                 return
             time.sleep(.005)
 
@@ -305,10 +307,10 @@ def run(base, case, work):
     app.update_timer.pause()
     assert app.view == home and math.isfinite(app.prebuild_at)
     assert app.prebuild_views and app.growth_pending
-    pump(.1)
-    assert not callbacks
+    deadline = app.prebuild_at
     pump(10, until=lambda: not app.growth_pending)
     assert callbacks and not app.prebuild_views, (len(callbacks), app.prebuild_views)
+    assert callbacks[0] >= deadline - .001, (callbacks[0], deadline)  # LVGL ticks in whole milliseconds.
     assert not app.growth_pending and app.growth_files_ready
     assert set(main.BROWSE_TABS) <= app.screens.keys()
     app.update_timer.resume()

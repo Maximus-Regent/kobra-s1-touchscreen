@@ -18,6 +18,7 @@ Every PR updates the `Unreleased` section.
 - Record the [Wave 3 panel results](docs/PERFORMANCE.md#wave-3-panel-results) and document the shared panel
   lock and reboot hold in the [hardware runbook](docs/RUNBOOK.md#testing-on-the-hardware).
 - Open read-only Wi-Fi details from Settings to see the full network name, IP address and signal strength.
+- Add a single host regression suite runner with per-check logs and a host-only hero codec build.
 
 ### Changed
 

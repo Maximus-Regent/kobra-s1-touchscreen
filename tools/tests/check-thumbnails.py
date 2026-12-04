@@ -282,7 +282,6 @@ def run(base, output, repeats, prefetch, native_scaler):
                           KOBRA_THUMB_TRACE=str(output / 'candidate-trace.jsonl'))
         main, moon, lv = host_lvgl(work)
         moon.CACHE = str(work / 'cache')
-        main.ICONS = str(work / 'assets/lucide-sub.ttf')
         import files_thumb_pixels as pixels
         import memory_budget as policy
         import thumb_cache as thumbs
