@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
 # Host-side checks for the repository.
-#   scripts/verify.sh            check manifests, Python syntax, and documentation image metadata
+#   scripts/verify.sh            check app metadata, manifests, Python syntax, and image metadata
 #   scripts/verify.sh --update   regenerate app/SHA256SUMS after an intentional change under app/
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root/app"
+
+py=${PYTHON:-python3}
+echo "== app metadata ASCII"
+"$py" - <<'PY'
+from pathlib import Path
+
+for path in sorted(Path('.').glob('*.json')):
+    if path.is_file() and not path.read_bytes().isascii():
+        raise SystemExit(f'app/{path.name}: app metadata must contain only ASCII bytes')
+print('ok')
+PY
 
 manifest() {
     find . -type f ! -name SHA256SUMS ! -path '*/__pycache__/*' ! -path './cache/*' -print0 |
@@ -33,7 +44,6 @@ echo "ok ($(wc -l < SHA256SUMS) files)"
 echo "== native binaries"
 (cd "$root" && sha256sum -c --quiet native/SHA256SUMS) && echo ok
 
-py=${PYTHON:-python3}
 echo "== main.py parser token budget"
 "$py" - "$root/app/main.py" <<'PY'
 import sys
