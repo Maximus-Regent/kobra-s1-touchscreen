@@ -23,9 +23,41 @@ LINEAR = tuple(round(LINEAR_MAX * (v / 12.92 if v <= .04045 else ((v + .055) / 1
                for v in (i / 255 for i in range(256)))
 SRGB = bytes(round(255 * (12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055))
              for v in (i / LINEAR_MAX for i in range(LINEAR_MAX + 1)))
+NATIVE_LINEAR = (ct.c_uint16 * len(LINEAR))(*LINEAR)
 VENDOR_LIB = '/ac_lib/lib/third_lib'
 FALLBACK_CPU_NS = 2_500_000_000
 log = logging.getLogger('ui.files')
+
+
+@lru_cache(maxsize=1)
+def native_pixels():
+    path = os.environ.get('KOBRA_THUMB_PIXELS_LIB') or os.path.join(
+        os.path.dirname(__file__), 'libthumb_pixels.so')
+    pointer, uint = ct.c_void_p, ct.c_uint
+    try:
+        lib = ct.CDLL(path)
+        bind_symbol(lib, 'thumb_alpha', (pointer, pointer, uint), None)
+        bind_symbol(lib, 'thumb_histogram', (pointer, uint, uint, uint, uint, uint,
+                                             pointer, pointer, pointer), None)
+        bind_symbol(lib, 'thumb_flatten', (pointer, pointer, uint, uint, uint, uint,
+                                           pointer, ct.c_int), None)
+        bind_symbol(lib, 'thumb_lift', (pointer, uint, pointer, pointer, pointer,
+                                        pointer, uint, uint), None)
+        bind_symbol(lib, 'thumb_area', (pointer, pointer) + (uint,) * 8, None)
+    except (OSError, AttributeError):
+        return None
+    return lib
+
+
+def _address(backing):
+    # The caller holds the backing while C is using its address. Immutable
+    # bytes are only accepted for source buffers.
+    if isinstance(backing, bytes):
+        return ct.cast(backing, ct.c_void_p).value
+    try:
+        return ct.addressof(ct.c_ubyte.from_buffer(backing))
+    except (TypeError, ValueError):
+        return None
 
 
 class LanczosScaler:
@@ -109,11 +141,26 @@ class LanczosScaler:
             self.free(context)
 
 
-def _area_axis(channel, width, height, size, *, horizontal, checkpoint):
+def _area_axis(channel, width, height, size, *, horizontal, checkpoint, kernel=None):
     """Average the exact source coverage of each destination pixel along one axis."""
     original = width if horizontal else height
     if original == size:
         return channel
+    count = size * (height if horizontal else width)
+    output = pixel_buffer(count) if count >= 65536 else bytearray(count)
+    pitch = size if horizontal else width
+    if (kernel is not None and 0 < size < original <= 0xffffff and
+            size * original <= 0xffffffff):
+        function, address, step, component = kernel
+        if address:
+            dst = _address(output)
+            rows = height if horizontal else size
+            for start in range(0, rows, 16):
+                if checkpoint is not None:
+                    checkpoint()
+                function(dst, address, width, height, size, step, component, horizontal,
+                         start, min(rows, start + 16))
+            return output
     stride = 1 if horizontal else width
     offsets = range(0, width * height, width) if horizontal else range(width)
     spans = []
@@ -134,9 +181,6 @@ def _area_axis(channel, width, height, size, *, horizontal, checkpoint):
         rows = ((average(offset, span) for span in spans) for offset in offsets)
     else:
         rows = ((average(offset, span) for offset in offsets) for span in spans)
-    count = size * (height if horizontal else width)
-    output = pixel_buffer(count) if count >= 65536 else bytearray(count)
-    pitch = size if horizontal else width
     for index, row in enumerate(rows):
         if checkpoint is not None and index % 16 == 0:
             checkpoint()
@@ -150,14 +194,20 @@ def area_downscale(pixels, sw, sh, w, h, *, checkpoint=None):
     result = pixel_buffer(size) if size >= 65536 else bytearray(size)
     source = memoryview(pixels)
     target = memoryview(result)
+    lib = native_pixels()
+    address = (_address(pixels) if lib is not None and source.format == 'B' and
+               0 < sw * sh * 4 <= min(len(source), 4 * 1024 * 1024) else None)
+    horizontal = w * sh <= sw * h
     for component in range(4):
         channel = source[component:sw * sh * 4:4]
-        if w * sh <= sw * h:
-            channel = _area_axis(channel, sw, sh, w, horizontal=True, checkpoint=checkpoint)
-            channel = _area_axis(channel, w, sh, h, horizontal=False, checkpoint=checkpoint)
-        else:
-            channel = _area_axis(channel, sw, sh, h, horizontal=False, checkpoint=checkpoint)
-            channel = _area_axis(channel, sw, h, w, horizontal=True, checkpoint=checkpoint)
+        kernel = (lib.thumb_area, address, 4, component) if address else None
+        first = _area_axis(channel, sw, sh, w if horizontal else h, horizontal=horizontal,
+                           checkpoint=checkpoint, kernel=kernel)
+        if kernel is not None and first is not channel:
+            kernel = (lib.thumb_area, _address(first), 1, 0)
+        channel = _area_axis(first, w if horizontal else sw, sh if horizontal else h,
+                             h if horizontal else w, horizontal=not horizontal,
+                             checkpoint=checkpoint, kernel=kernel)
         target[component::4] = channel
     if checkpoint is not None:
         checkpoint()
@@ -182,6 +232,9 @@ def convert(raw, sw, sh, *, width=WIDTH, height=HEIGHT, band=BAND, radius=RADIUS
 
     check()
     pixels = memoryview(raw).cast('B')
+    lib = native_pixels()
+    address = (_address(raw) if lib is not None and sw > 0 and sh > 0 and
+               len(pixels) == sw * sh * 4 <= 4 * 1024 * 1024 else None)
     well, outside = _bgrx(background), _bgrx(outside)
     content_height = height - band
     # Scan only alpha for the crop. Compositing onto the final background
@@ -189,15 +242,23 @@ def convert(raw, sw, sh, *, width=WIDTH, height=HEIGHT, band=BAND, radius=RADIUS
     with pixel_buffer(sw * sh) as alpha:
         alpha_view = memoryview(alpha)
         try:
-            copy_alpha(alpha_view, pixels, check)
+            if address:
+                target = _address(alpha)
+                for start in range(0, len(alpha), 4096):
+                    check()
+                    lib.thumb_alpha(target + start, address + start * 4, min(4096, len(alpha) - start))
+            else:
+                copy_alpha(alpha_view, pixels, check)
             bounds = _alpha_box(alpha_view, sw, check)
+            first = VISIBLE.search(alpha).start() if address and bounds is not None else None
         finally:
             alpha_view.release()
     result = pixel_buffer(width * height * 4)
     fill(result, well)
     if bounds is not None:
         crop = _crop_box(bounds, sw, sh, width, content_height)
-        flat, curve = _flatten(pixels, sw, crop, well, check)
+        native = (lib, address, first) if address else None
+        flat, curve = _flatten(pixels, sw, crop, well, check, native=native)
         cw, ch = crop[2] - crop[0], crop[3] - crop[1]
         nw, nh = cw, ch
         if cw > width or ch > content_height:
@@ -211,7 +272,15 @@ def convert(raw, sw, sh, *, width=WIDTH, height=HEIGHT, band=BAND, radius=RADIUS
                 return None
         check()
         if curve is not None:
-            _lift_dark(flat, nw * nh, well, curve, check)
+            flat_address = _address(flat) if lib is not None else None
+            if flat_address:
+                size = nw * nh
+                for start in range(0, size, 1024):
+                    check()
+                    lib.thumb_lift(flat_address + start * 4, min(1024, size - start), well, curve,
+                                   NATIVE_LINEAR, SRGB, TONE_SHOULDER, LINEAR_MAX)
+            else:
+                _lift_dark(flat, nw * nh, well, curve, check)
         _canvas(result, flat, nw, nh, width, content_height)
     _corners(result, width, height, radius, outside)
     check()
@@ -303,11 +372,15 @@ def _dark_curve(pixels, alpha, width, check):
                     opaque[shade] += 1
                 else:
                     covered[shade] += a
-    histogram = opaque if any(opaque) else covered
+    return _tone_curve(opaque if any(opaque) else covered,
+                       lambda: _shade(pixels, VISIBLE.search(alpha).start() * 4))
+
+
+def _tone_curve(histogram, first_shade):
     weight = sum(histogram)
     if not weight:
         # A tiny, sparse silhouette can fall between all sample positions.
-        median = _shade(pixels, VISIBLE.search(alpha).start() * 4)
+        median = first_shade()
     else:
         halfway = (weight + 1) // 2
         for median, count in enumerate(histogram):
@@ -325,12 +398,32 @@ def _dark_curve(pixels, alpha, width, check):
                  for value in range(256))
 
 
-def _flatten(pixels, source_width, box, well, check):
+def _flatten(pixels, source_width, box, well, check, *, native=None):
     x0, y0, x1, y1 = box
     pitch = source_width * 4
     row_bytes = (x1 - x0) * 4
     size = row_bytes * (y1 - y0)
     crop = pixel_buffer(size + 64)  # libswscale requires up to 64 bytes of end padding.
+    if native is not None:
+        lib, source, first = native
+        source += y0 * pitch + x0 * 4
+        width, height = x1 - x0, y1 - y0
+        stride = max(1, min(8, isqrt(width * height // 1024)))
+        samples = (height + stride - 1) // stride
+        histogram = (ct.c_uint32 * 512)()
+        for row in range(0, samples, 16):
+            check()
+            lib.thumb_histogram(source, pitch, width, stride, row, min(samples, row + 16),
+                                histogram, NATIVE_LINEAR, SRGB)
+        opaque = histogram[:256]
+        curve = _tone_curve(opaque if any(opaque) else histogram[256:], lambda: _shade(pixels, first * 4))
+        target = _address(crop)
+        count = width * height
+        for start in range(0, count, 4096):
+            check()
+            lib.thumb_flatten(target, source, pitch, width, start, min(4096, count - start), well,
+                              curve is not None)
+        return crop, curve
     view = memoryview(crop)
     for row, yy in enumerate(range(y0 * pitch, y1 * pitch, pitch)):
         if row % 16 == 0:

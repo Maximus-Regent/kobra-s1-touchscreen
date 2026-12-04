@@ -86,6 +86,10 @@ jobs:
           python3 -B tools/tests/check-home-pack.py
           python3 -B tools/tests/check-native-transitions.py
           python3 -B tools/tests/check-native-press.py
+          python3 -B tools/tests/check-thumbnail-publication.py
+          bash native/thumb_pixels/build.sh --host-only
+          KOBRA_THUMB_PIXELS_LIB="$PWD/native/thumb_pixels/build/libthumb_pixels.so" \
+            python3 -B tools/tests/check-thumbnail-pixels.py --cases 300
 
       - name: Cache host LVGL binding
         id: host-lvgl

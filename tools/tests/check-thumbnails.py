@@ -308,8 +308,8 @@ def run(base, output, repeats, prefetch, native_scaler):
         from ui_priority import Foreground
         from kms_display import Scanout
 
-        pixels.VENDOR_LIB = os.environ['KOBRA_HOST_SWSCALE']
         if native_scaler:
+            pixels.VENDOR_LIB = os.environ['KOBRA_HOST_SWSCALE']
             assert pixels.native_scaler().scale is not None
         else:
             pixels.native_scaler().scale = None
@@ -563,7 +563,7 @@ def run(base, output, repeats, prefetch, native_scaler):
 
         name = files[0]['path']
         start_preview_height = getattr(main, 'PREVIEW_H', 224)
-        if candidate:
+        if candidate and native_scaler:
             pump(lambda: not cache.waiting and cache.pending is None)
             app.last_touch = time.monotonic() - main.IDLE_TOUCH_GAP
             home = app.screens[main.BROWSE_VIEWS['home']]
@@ -576,7 +576,7 @@ def run(base, output, repeats, prefetch, native_scaler):
             warmed = set(cache.entries)
 
         app.open_start(name)
-        if candidate:
+        if candidate and native_scaler:
             assert not cache.waiting and cache.pending is None, 'Opening warmed Start queued a preview decode'
             assert any(key in warmed and key.width == 256 and key.height == start_preview_height
                        and entry.users > 0 for key, entry in cache.entries.items())
