@@ -115,8 +115,9 @@ heaters, and uses completion and readback to update the UI and surface failures.
 Gotchas the client works around:
 
 - Rinkhals `MMU_*` macros swallow the rest of a multi-line G-code script and report success even when they fail.
-  The app sends `M104 S0` and similar commands separately and verifies outcomes through `mmu.gate` and dryer
-  status.
+  The app sends `M104 S0` and similar commands separately. Load and unload read back both `mmu.gate` and
+  `mmu.filament`. If either field is missing, the operation remains unconfirmed and a runout load cannot
+  unlock Resume on the strength of that reply. Dryer commands verify dryer status separately.
 - Moonraker doesn't list `.gcode.3mf`, so the app scans the gcodes directory itself. Files received while the
   clock read 1970 sort by their `MMDD-HHMM-` name prefix.
 

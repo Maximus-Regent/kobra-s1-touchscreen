@@ -113,6 +113,7 @@ class Runout(TestCase):
     def test_app_dispatches_only_the_matching_hold_and_rechecks_motion(self):
         app = App.__new__(App)
         app.moon = self.moon
+        app.print_seq = 1
         app.moon.send = Mock()
         app.st = lambda: self.moon.state
         app.pending, app.render = None, Mock()

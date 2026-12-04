@@ -112,6 +112,8 @@ Every PR updates the `Unreleased` section.
 
 ### Fixed
 
+- Keep the filament warning tied to the current print when Moonraker briefly loses its filename.
+- Discard an older chamber light acknowledgement when a later request may have changed the lamp without replying.
 - Keep valid print and pause status usable when Moonraker supplies an invalid filename. Show unavailable
   metadata immediately for invalid paths and handle deeply nested version replies like other unreadable replies.
 - Keep a 72 px-high Print return button in one place throughout filament runout recovery and show the next step after Load.
