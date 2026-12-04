@@ -278,8 +278,11 @@ def main():
               patch.object(kms, 'NATIVE_RAIL', True)):
             exercise_console()
             exercise_partial_damage()
-            with patch.object(kms, '_damage_functions', return_value=(None, None)):
+            with (patch.object(kms, '_damage_functions', return_value=(None, None)),
+                  patch.object(kms.logging.getLogger(kms.__name__), 'warning') as fallback_warning):
                 exercise_console()
+                exercise_console()
+            fallback_warning.assert_called_once()
             exercise(engine, 'slide', 7)
             exercise(engine, 'slide', 6)
             exercise(engine, 'fade', 17)

@@ -61,6 +61,7 @@ MAX_STALE_RECTS = 16
 DRM_ERRORS = (OSError, RuntimeError)
 NATIVE_RAIL = os.environ.get('KOBRA_NATIVE_RAIL', '1') != '0'
 TRACE_RAIL = os.environ.get('KOBRA_RAIL_SCHED_TRACE') == '1'
+_damage_fallback_logged = False
 
 # Keep the descriptor for the process lifetime. Worker and UI threads read
 # independently at offset zero when they need a fresh admission decision.
@@ -343,6 +344,7 @@ class Scanout:
     snapshot_min_kib = MEMORY_SHED_KIB
 
     def __init__(self, ffi, framebuffer, *, rotate_xrgb180=False):
+        global _damage_fallback_logged
         if available_kib() < 67 * 1024:
             raise RuntimeError('Not enough available memory for KMS scanout')
 
@@ -350,6 +352,9 @@ class Scanout:
         path = Path(__file__).with_name('artifacts') / 'ui_transition.so'
         self._copy_damage, native_rotate = _damage_functions(path)
         self._rotate_damage = native_rotate if rotate_xrgb180 else None
+        if self._copy_damage is None and not _damage_fallback_logged:
+            logging.getLogger(__name__).warning('Native KMS damage copy unavailable; using the Python fallback')
+            _damage_fallback_logged = True
         self._fb0 = self._pixels = None
         self._device = Display()
         self._pages = []
