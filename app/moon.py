@@ -28,6 +28,7 @@ GCODES = '/userdata/app/gk/printer_data/gcodes'
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cache')
 # The old extraction cache could contain a PNG checked only by its header.
 PLATE_PREVIEW_SUFFIX = '_thumb_plate_v2.png'
+PLATE_MEMORY_RETRY_S = 120
 
 # Print/firmware transitions can preempt any screen. Subscribe to progress and
 # duration while active even when browsing, so Done can report the final job.
@@ -314,17 +315,17 @@ def _meta_moonraker(path, wait):
     return out
 
 
-def _meta_3mf(path, wait):
+def _meta_3mf(path, wait, validate_plate=None):
     """Anycubic Slicer Next / Orca '.gcode.3mf' (a zip). Moonraker doesn't index these."""
     import zipfile
 
     full = os.path.join(GCODES, path)
     with zipfile.ZipFile(full) as archive:
         stat = os.fstat(archive.fp.fileno())
-        return _read_3mf(path, archive, stat, wait)
+        return _read_3mf(path, archive, stat, wait, validate_plate)
 
 
-def _read_3mf(path, z, stat, wait):
+def _read_3mf(path, z, stat, wait, validate_plate=None):
     names = set(z.namelist())
     wait()
     si = z.read('Metadata/slice_info.config').decode('utf-8', 'replace')
@@ -358,10 +359,10 @@ def _read_3mf(path, z, stat, wait):
     tag = _tag(path, stat.st_mtime_ns, stat.st_size)
     dst = os.path.join(CACHE, tag + PLATE_PREVIEW_SUFFIX)
     try:
-        preview = extract_plate_preview(z, plate, dst, wait)
+        preview = extract_plate_preview(z, plate, dst, wait, validate_plate)
     except PlatePreviewDeferred:
         # Keep the print plan available while the preview waits for memory.
-        out['_preview_deferred'] = True
+        out['_preview_retry_at'] = time.monotonic() + PLATE_MEMORY_RETRY_S
         return out
     if preview is not None:
         w, h = preview
@@ -466,6 +467,7 @@ class Moon:
         self._files_meta_wanted = ()
         self._meta_ready = threading.Event()
         self._meta_ready.set()
+        self.validate_plate = None
         self._jobs = queue.Queue()
         self._urgent = queue.Queue()
         self._long = queue.Queue()
@@ -1011,6 +1013,13 @@ class Moon:
         elif not touching and not self._meta_ready.is_set():
             self._meta_ready.set()
 
+    def _meta_retry_due(self, revision):
+        path = revision[0]
+        meta = self._meta.get(path)
+        if meta and (retry_at := meta.get('_preview_retry_at')) is not None:
+            return meta.get('_revision') != revision or time.monotonic() >= retry_at
+        return time.time() - self._meta_fail.get(path, 0) > 20
+
     def meta(self, path):
         """Normalized metadata dict, or None while it's still being fetched in the background."""
         if not path:
@@ -1019,8 +1028,8 @@ class Moon:
         revision = file_revision(f) if f else (path, 0, 0)
         m = self._meta.get(path)
         missing = [k for k in ('thumb', 'thumb_small') if m and m.get(k) and not os.path.isfile(m[k])]
-        fresh = m is not None and m.get('_revision') == revision and not missing and not m.get('_preview_deferred')
-        if not fresh and path not in self._queued and time.time() - self._meta_fail.get(path, 0) > 20:
+        fresh = m is not None and m.get('_revision') == revision and not missing and '_preview_retry_at' not in m
+        if not fresh and path not in self._queued and self._meta_retry_due(revision):
             self._queued.add(path)
             self._want.put(path)
         if m is None and path in self._meta_fail:
@@ -1057,7 +1066,7 @@ class Moon:
 
         def needs_metadata(revision):
             meta = self.file_metadata(revision)
-            return meta is None or meta.get('_preview_deferred', False)
+            return meta is None or '_preview_retry_at' in meta
 
         while True:
             try:
@@ -1069,8 +1078,7 @@ class Moon:
                 if self.prefetch_idle is not None and not self.prefetch_idle():
                     wanted = tuple(entry for entry in wanted if self.prefetch_visible(entry[0]))
                 candidate = next((entry for entry in wanted
-                                  if needs_metadata(entry) and
-                                  time.time() - self._meta_fail.get(entry[0], 0) > 20), None)
+                                  if needs_metadata(entry) and self._meta_retry_due(entry)), None)
                 if candidate is None:
                     outstanding = bool(self._files_meta_wanted)
                     if self.prefetch_idle is not None:
@@ -1090,8 +1098,10 @@ class Moon:
             published = False
             try:
                 f = self._by_path.get(path)
-                read_meta = _meta_3mf if path.lower().endswith('.gcode.3mf') else _meta_moonraker
-                m = read_meta(path, wait)
+                if path.lower().endswith('.gcode.3mf'):
+                    m = _meta_3mf(path, wait, self.validate_plate)
+                else:
+                    m = _meta_moonraker(path, wait)
                 wait()
                 revision = file_revision(f) if f else (path, 0, 0)
                 if f and m.get('_revision', revision) != revision:
@@ -1102,10 +1112,7 @@ class Moon:
                     continue
                 remember_metadata(self._meta, path, m)
                 published = True
-                if m.get('_preview_deferred'):
-                    remember_metadata(self._meta_fail, path, time.time())
-                else:
-                    self._meta_fail.pop(path, None)
+                self._meta_fail.pop(path, None)
             except Exception as e:   # not cached: retried after 20 s (e.g. metadata still being extracted)
                 log.warning('meta %s: %s', path, e)
                 remember_metadata(self._meta_fail, path, time.time())

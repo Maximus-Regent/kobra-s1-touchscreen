@@ -55,12 +55,12 @@ def _plate_previews(archive, plate, wait, invalid_entry):
                 continue
             if dimensions is not None:
                 width, height = dimensions
-                yield (width * height, entry.filename.lower() == default), entry
+                yield (width * height, entry.filename.lower() == default), entry, dimensions
 
-    return [entry for _, entry in nlargest(PLATE_PREVIEW_ATTEMPTS, candidates(), key=lambda item: item[0])]
+    return [item[1:] for item in nlargest(PLATE_PREVIEW_ATTEMPTS, candidates(), key=lambda item: item[0])]
 
 
-def extract_plate_preview(archive, plate, path, wait):
+def extract_plate_preview(archive, plate, path, wait, validate_plate=None):
     """Publish the first decodable preview atomically and return its dimensions."""
     try:
         with open(path, 'rb') as cached:
@@ -71,46 +71,58 @@ def extract_plate_preview(archive, plate, path, wait):
         pass
 
     import shutil
-    import tempfile
     import zipfile
     import zlib
 
-    from thumb_cache import MIN_AVAILABLE_KIB, PngDecoder, available_kib
+    from thumb_cache import PngDecoder, admit_tint_safe_png
 
     invalid_entry = (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error)
     entries = _plate_previews(archive, plate, wait, invalid_entry)
     if not entries:
         return None
-    try:
-        decoder = PngDecoder()
-    except (OSError, AttributeError):
-        return None
+    if validate_plate is None:
+        try:
+            decoder = PngDecoder()
+        except (OSError, AttributeError):
+            return None
+        validate_plate = lambda validate: validate(decoder)
 
     directory = os.path.dirname(path)
-    os.makedirs(directory, exist_ok=True)
-    for entry in entries:
-        wait()
-        temp = tempfile.NamedTemporaryFile(dir=directory, suffix='.tmp', delete=False)
+    staging = os.path.join(directory, 'plate-preview.tmp')
+
+    def validate(decoder, entry, width, height):
+        if decoder is None:
+            return None
+        overhead_kib = 512
+        workspace_kib = (width * height * 4 + 1023) // 1024 + overhead_kib
+        if not admit_tint_safe_png(workspace_kib):
+            # Keep the largest eligible image pending on memory pressure so
+            # a smaller image never becomes the persistent primary for this revision.
+            raise PlatePreviewDeferred
+        os.makedirs(directory, exist_ok=True)
         try:
-            with temp, archive.open(entry) as source:
-                shutil.copyfileobj(source, temp, length=64 * 1024)
-            wait()
-            decoded = decoder.decode_path(temp.name, overhead_kib=512,
-                                          admit=lambda kib: available_kib() >= MIN_AVAILABLE_KIB + kib)
+            with archive.open(entry) as source, open(staging, 'wb') as target:
+                shutil.copyfileobj(source, target, length=64 * 1024)
+            decoded = decoder.decode_path(staging, overhead_kib=overhead_kib, admit=admit_tint_safe_png)
             if decoded is None:
                 raise PlatePreviewDeferred
             dimensions = decoded[1:]
             del decoded
-            wait()
-            os.replace(temp.name, path)
+            os.replace(staging, path)
             return dimensions
         except (*invalid_entry, ValueError):
-            continue
+            return None
         finally:
             try:
-                os.unlink(temp.name)
+                os.unlink(staging)
             except FileNotFoundError:
                 pass
+
+    for entry, (width, height) in entries:
+        wait()
+        dimensions = validate_plate(lambda decoder: validate(decoder, entry, width, height))
+        if dimensions is not None:
+            return dimensions
     return None
 
 

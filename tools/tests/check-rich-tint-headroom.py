@@ -11,6 +11,7 @@ from unittest.mock import patch
 APP = Path(__file__).resolve().parents[2] / 'app'
 sys.path[:0] = [os.environ['KOBRA_HOST_LVGL'], str(APP)]
 
+import hero3d
 from hero3d import Hero3D, _Assets, _FrameReader
 import rich_tints
 
@@ -36,6 +37,7 @@ def run():
               patch.object(rich_tints.subprocess, 'Popen') as launch):
             controller.service(100, wanted)
             assert controller.defer_until == 130
+            assert controller.disk_parked
             assert hero.cache_worker is None and not rich_tints.rich_source(hero.cache_dir, signature).exists()
             hero._locate_cache()
             assert hero.cache_path is None
@@ -49,9 +51,23 @@ def run():
             launch.assert_not_called()
 
             controller.service(130, wanted)
+            assert not controller.disk_parked
             assert disk_usage.call_count == 2
             launch.assert_called_once()
             assert hero.cache_worker is launch.return_value
+
+            launch.reset_mock()
+            hero.cache_worker = None
+            hero.worker_retry = 0
+            hero.color = int(signature, 16)
+            hero.is_printing = lambda: False
+            hero._tint_memory = lambda _: True
+            free.free = 64 * mib - 1
+            with (patch.object(hero3d, 'NATIVE_TINT', worker),
+                  patch.object(hero3d.time, 'monotonic', return_value=150)):
+                hero.poll_tint(hero.color)
+                assert hero.worker_retry == 180
+                launch.assert_not_called()
     print('rich tint stays live below 64 MiB, retries after 30 s, and admits at 64 MiB')
 
 

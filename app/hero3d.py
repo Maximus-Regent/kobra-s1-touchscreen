@@ -557,8 +557,14 @@ class Hero3D:
             return
         import subprocess
         from tempfile import TemporaryFile
+        from shutil import disk_usage
+        from rich_tints import MIN_FREE_BYTES
 
         try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            if disk_usage(self.cache_dir).free < MIN_FREE_BYTES:
+                self.worker_retry = time.monotonic() + 30
+                return
             with TemporaryFile() as plan:
                 worker_plan(self.assets, plan)
                 if not self._tint_memory(MIN_AVAILABLE_KIB):

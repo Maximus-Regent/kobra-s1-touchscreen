@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from files_thumb_layout import FallbackPaused, HEIGHT, WIDTH, bind_symbol
 from pixel_memory import buffer as pixel_buffer
 from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, available_kib
+from memory_budget import TINT_CANCEL_KIB, TINT_RESERVE_KIB
 
 
 MIN_AVAILABLE_KIB = 40 * 1024
@@ -22,6 +23,12 @@ RICH_PREVIEW_BYTES = 4 * 1024 * 1024
 PREVIEW_RENDER_KIB = 256
 VISIBLE_WORK_KIB = 10 * 1024
 log = logging.getLogger('ui')
+
+
+def admit_tint_safe_png(workspace_kib):
+    # Leave room for a tint child to grow after this sample, even if one
+    # has not started yet. Keep the remaining headroom above its cancel line.
+    return available_kib() >= TINT_CANCEL_KIB + TINT_RESERVE_KIB + workspace_kib
 
 
 def thumbnail_paths(metadata):
@@ -167,6 +174,9 @@ class ThumbnailCache:
         self._memory_warned = False
         self._publish_warned = False
         self.worker = None
+        self._worker_lock = Lock()
+        self._plate_active = False
+        self.tint_running = lambda: False
         self.timer = lv.timer_create(self._pump, 80, None)
         self.timer.pause()
 
@@ -389,15 +399,25 @@ class ThumbnailCache:
         return self._submit(notify, fn, *args)
 
     def _submit(self, notify, fn, *args):
-        if self.worker is None:
-            from concurrent.futures import ThreadPoolExecutor
+        with self._worker_lock:
+            if self.worker is None:
+                from concurrent.futures import ThreadPoolExecutor
 
-            self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='thumbs',
-                                             initializer=lower_worker_priority)
-        future = self.worker.submit(fn, *args)
+                self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='thumbs',
+                                                 initializer=lower_worker_priority)
+            future = self.worker.submit(fn, *args)
         if notify is not None:
             future.add_done_callback(lambda _: notify())
         return future
+
+    def validate_plate(self, validate):
+        # Called by Moon's metadata thread. Only the shared worker allocates
+        # PNG buffers, and the UI can see this work while it's queued or running.
+        self._plate_active = True
+        try:
+            return self._submit(None, lambda: validate(self.decoder)).result()
+        finally:
+            self._plate_active = False
 
     def enable_files(self, directory, idle, quiet):
         self.flash = FlashThumbnails(directory, self.trace)
@@ -406,7 +426,7 @@ class ThumbnailCache:
     def decode_active(self):
         files = getattr(self, 'files', None)
         pending = files._pending if files is not None else None
-        return self.pending is not None or (pending is not None and not pending.done())
+        return self._plate_active or self.pending is not None or (pending is not None and not pending.done())
 
     def _evict(self, key):
         entry = self.entries[key]
@@ -964,6 +984,8 @@ class FilesThumbnailWindow:
             if not wanted_now():
                 return False
             if foreground:
+                if self.cache.tint_running():
+                    return admit_tint_safe_png(kib)
                 return available_kib() >= FILES_EVICT_KIB + kib
             return self.admit_speculative is None or self.admit_speculative(kib)
 
