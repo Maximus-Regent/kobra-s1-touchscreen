@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from host_app import host_lvgl, stage_app
 
@@ -239,6 +240,14 @@ def check_print(fixture):
         fixture.step()
     assert hero.shown is frozen and hero.timer is None and not fixture.decodes and not fixture.steps
     assert app.current.snapshot_key()[:3] == frozen.key[:3]
+
+    # A released boot frame can still need its live layers. That bypasses the
+    # generic LEAN check, so the Print Menu must independently block hero updates.
+    with (patch.object(hero, '_boot_needs_live_frame', True),
+          patch.object(hero, 'update', wraps=hero.update) as update):
+        assert app.printmode.lean and hero.needs_live_frame and not app.modal_open()
+        app.refresh_labels()
+        update.assert_not_called()
     print(f'PASS Print Menu: frame {rear} preserved, zero decodes and hero timer ticks')
 
     fixture.publish({**READY, 'print_stats': {'state': 'cancelled', 'filename': 'fixture.gcode'}})

@@ -7,9 +7,20 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 
-def run(base, work):
+class Clock:
+    ms = 100_000
+
+    def monotonic(self):
+        return self.ms / 1000
+
+    def monotonic_ns(self):
+        return self.ms * 1_000_000
+
+
+def run(base, work, clock):
     helpers = runpy.run_path(str(Path(__file__).with_name('check-growth-deadline.py')))
     helpers['stage_app'](work, base)
     os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_HERO_TINT_WORKER='0', KOBRA_HERO_INTRO='0',
@@ -23,6 +34,13 @@ def run(base, work):
     Foreground.set_nice = lambda *_: None
     main.clock = lambda *_: '12:00 PM'
     main.App.create_display_pipeline = lambda _: None
+    fbdev = lv.linux_fbdev_create
+
+    def display():
+        lv.tick_set_cb(lambda: clock.ms)
+        return fbdev()
+
+    lv.linux_fbdev_create = display
     headroom = 96 * 1024
     policy.available_kib = lambda: headroom
     policy.rss_kib = lambda: 32 * 1024
@@ -62,22 +80,17 @@ def run(base, work):
     main.Moon = FixtureMoon
     main.App.create_pointer = pointer
     app = main.App()
-    last = time.monotonic()
 
-    def pump(deadline):
-        nonlocal last
+    def pump(ms):
+        deadline = clock.ms + ms
         while True:
-            now = time.monotonic()
-            ms = int((now - last) * 1000)
-            lv.tick_inc(ms)
-            last += ms / 1000
             app.handle_wake()
             lv.timer_handler()
-            if now >= deadline:
+            if clock.ms == deadline:
                 return
-            time.sleep(.004)
+            clock.ms = min(clock.ms + 4, deadline)
 
-    pump(last + .8)
+    pump(800)
     assert app.view == main.VIEWS['print'] and app.printmode.lean
     assert app.memory_budget.level == 0 and not app.glyph_warmup.shed_for_pressure
     budget = app.memory_budget
@@ -107,12 +120,11 @@ def run(base, work):
         painted.append((app.printmode.live_at - LIVE_PERIOD, app.cache['tb_n']))
 
     main.widget_event(app.disp, readout_painted, lv.EVENT_CODE.FLUSH_FINISH)
-    start = time.monotonic()
     for i in range(1, 13):
-        pump(start + (i - 1) * .25)
         state = app.moon.state
         app.moon._publish_state(dict(state, extruder={'temperature': 140 + i * .9, 'target': 260}))
-    pump(start + 3.5)
+        pump(250)
+    pump(500)
     assert 5 <= len(painted) <= 7, painted
     assert all(c[0] - a[0] >= 2 * LIVE_PERIOD - 1e-9 for a, c in zip(painted, painted[2:])), painted
     assert painted[-1][1] == 151, painted  # Latest sample must reach the screen even after the ramp stops.
@@ -128,25 +140,24 @@ def run(base, work):
     LinearFill.set_width = record_width
     state = app.moon.state
     app.moon._publish_state(dict(state, extruder={'temperature': 259, 'target': 260}))
-    pump(time.monotonic() + .8)
+    pump(800)
     assert app.print_phase() == (True, None), 'The fixture must still be leveling after heating ends'
     assert widths == [0], widths  # Snap from the heater ratio to zero print progress.
     assert marker.has_flag(lv.OBJ_FLAG.HIDDEN)
     assert app.cache['layers'] == (0, 80) and app.cache['pct'] == 0
     print('PASS Print warm-up bar: one write when heating ends during leveling')
 
-    # Keep the minute boundary out of this check. No other wake should service the new sample.
-    main.time = SimpleNamespace(monotonic=time.monotonic, time=lambda: 12_000)
     app.request_update()
-    pump(time.monotonic() + .05)
-    deadline = app.update_deadline
-    assert 4.5 < deadline - time.monotonic() <= 5, deadline
+    pump(0)
+    assert app.update_deadline == time.monotonic() + 5, app.update_deadline
     assert app.cur['duration'] == 10
     state = app.moon.state
     app.moon._publish_state(dict(state, print_stats=dict(state['print_stats'], print_duration=11)))
     assert app.ui_wake.drain() == b'', 'The duration is still in the same telemetry bucket'
     assert app.cur['duration'] == 10
-    pump(deadline + .15)
+    pump(4999)
+    assert app.cur['duration'] == 10, 'A suppressed reading must wait for the fallback deadline'
+    pump(1)
     assert app.cur['duration'] == 11, 'The fallback should consume the latest raw duration'
     print('PASS Print fallback: a suppressed reading reaches the UI within the five-second interval')
 
@@ -155,7 +166,7 @@ def run(base, work):
     app.moon._meta[name] = {'_revision': (name, 0, 0), 'time': 1750}
     app.moon.meta_ver += 1
     app.moon.notify()
-    pump(time.monotonic() + .7)
+    pump(700)
     well = wells[-1]
     placeholder = well.get_child(0)
     assert placeholder is not None and not placeholder.has_flag(lv.OBJ_FLAG.HIDDEN)
@@ -169,7 +180,7 @@ def run(base, work):
         state = app.moon.state
         stats = dict(state['print_stats'], state=status, info={'current_layer': layer, 'total_layer': 80})
         app.moon._publish_state(dict(state, print_stats=stats, virtual_sdcard={'progress': progress}))
-        pump(time.monotonic() + .65)
+        pump(650)
 
     publish(.9999, 79)
     assert app.cache['pct'] == 99 and not marker.has_flag(lv.OBJ_FLAG.HIDDEN)
@@ -188,5 +199,9 @@ if __name__ == '__main__':
     if not os.environ.get('KOBRA_HOST_LVGL'):
         sys.exit('Set KOBRA_HOST_LVGL to the host LVGL binding directory')
     base = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / 'app'
-    with tempfile.TemporaryDirectory() as scratch:
-        run(base, Path(scratch))
+    clock = Clock()
+    # Keep the minute boundary out of the fallback check and advance both
+    # Python and LVGL on the same clock, independent of host rendering time.
+    with (tempfile.TemporaryDirectory() as scratch,
+          patch.multiple(time, monotonic=clock.monotonic, monotonic_ns=clock.monotonic_ns, time=lambda: 12_000)):
+        run(base, Path(scratch), clock)

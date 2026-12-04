@@ -9,6 +9,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 import json
 import os
 from pathlib import Path
+from queue import Queue
 import resource
 from statistics import median
 import sys
@@ -16,6 +17,7 @@ import tempfile
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -621,37 +623,58 @@ def check_reconnect(r):
     def fresh():
         return moon.state.get('online') and not moon.state.get('stale') and moon.offline_since is None
 
-    r.wait(lambda: getattr(moon, '_subscription_ready_at', None) is not None)
-    r.configure(ws_down=True)
-    r.wait(lambda: moon.offline_since is not None)
-    r.run_for(5)
-    r.configure(ws_down=False)
-    r.wait(fresh, timeout=9)
-    r.run_for(1)
-    r.configure(ws_down=True)
-    r.wait(lambda: moon.offline_since is not None)
-    r.run_for(.3)
-    r.configure({'extruder': {'target': 220}}, ws_down=False)
-    back = time.monotonic()
-    now = r.wait(lambda: fresh() and (moon.state.get('extruder') or {}).get('target') == 220, timeout=1.1)
-    blip_ms = round(1000 * (now - back))
+    r.wait(lambda: fresh() and getattr(moon, '_subscription_ready_at', None) is not None)
+    now = moon._subscription_ready_at + 4
+    retry = moon._retry_subscription
+    wait = retry.wait
+    delays = Queue()
 
-    fresh_windows = 0
-    for _ in range(6):
+    def wait_retry(delay):
+        # Keep real socket handshakes and status delivery. The test holds each
+        # retry here until the fake server is in the intended state.
+        delays.put(delay)
+        return wait()
+
+    def expect_retry(expected):
+        r.wait(lambda: not delays.empty())
+        assert (delay := delays.get_nowait()) == expected, (delay, expected)
+        assert moon.offline_since is not None and not fresh()
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: now, time=time.time, localtime=time.localtime,
+                            mktime=time.mktime, sleep=time.sleep)
+    with patch.object(r.moon, 'time', clock), patch.object(retry, 'wait', wait_retry):
         r.configure(ws_down=True)
-        r.run_for(.4)
-        assert not fresh()
+        for delay in (.15, .5, 1, 2):
+            expect_retry(delay)
+            advance(delay)
+            retry.set()
+        expect_retry(4)
         r.configure(ws_down=False)
-        deadline = time.monotonic() + .6
-        seen = False
-        while time.monotonic() < deadline:
-            r.pump()
-            seen = seen or fresh()
-            time.sleep(.005)
-        fresh_windows += seen
-    r.wait(fresh, timeout=1.1)
-    assert fresh_windows >= 3, fresh_windows
-    print(f'PASS reconnect: {blip_ms} ms after brief recovery and drop, fresh in {fresh_windows}/6 up-windows')
+        advance(4)
+        retry.set()
+        r.wait(fresh)
+
+        advance(1)
+        r.configure(ws_down=True)
+        expect_retry(.5)
+        advance(.3)
+        r.configure({'extruder': {'target': 220}}, ws_down=False)
+        advance(.2)
+        retry.set()
+        r.wait(lambda: fresh() and (moon.state.get('extruder') or {}).get('target') == 220)
+
+        for _ in range(6):
+            r.configure(ws_down=True)
+            expect_retry(.5)
+            r.configure(ws_down=False)
+            advance(.5)
+            retry.set()
+            r.wait(fresh)
+    print('PASS reconnect: stable and brief-session backoffs verified, fresh status in all 6 up-windows')
 
 
 def benchmark(r):

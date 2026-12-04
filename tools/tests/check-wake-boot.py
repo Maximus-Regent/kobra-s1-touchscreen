@@ -41,10 +41,10 @@ def run(base, case, work, status_delay):
     Foreground.set_nice = lambda *_: None
     FIXTURE['fake_kms'](work, bytes(main.W * main.H * 4))
     fbdev = lv.linux_fbdev_create
-    tick_ms = time.monotonic_ns() // 1_000_000
+    tick_ms = 0
     if case != 'warm':
-        # Drive LVGL and its PWM easing from the same clock. Time spent on
-        # font and asset reads between input steps must not consume the ramp.
+        # Use a fixed epoch as well as fixed steps. Subtracting two uptime
+        # floats can put the exact half-brightness sample on either side of .5.
         ui_motion.time = SimpleNamespace(monotonic=lambda: tick_ms / 1000)
 
     def display():

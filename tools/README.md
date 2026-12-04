@@ -85,8 +85,9 @@ bash tools/tests/run-host-suite.sh --baseline origin/main
 ```
 
 The runner covers verify, UX unit tests, growth deadlines, wake and boot handoff, all three command-feedback modes,
-runout/resume, live status, Moonraker reply fuzzing, live type, host print telemetry, native transitions and press, stock watch, surface
-motion, hero scrub, Home and ACE packs, thumbnails, memory-cache shedding, scrolling, press frames, layout and screenshots.
+Controls layout and lock states, runout/resume, live status, Moonraker reply fuzzing, live type, host print telemetry,
+native transitions and press, stock watch, surface motion, hero scrub and Home hero lifecycle, Home and ACE packs,
+thumbnails, memory-cache shedding, scrolling, press frames, layout and screenshots.
 The Home pack check uses Pillow with Raqm and liblz4. The runner prints elapsed times and a PASS/SKIP/FAIL summary, exits
 nonzero on a failed check, and keeps logs, thumbnail results and screenshots in the printed output directory.
 The Moonraker fuzz check takes about 50 s with a fixed seed. Run `tools/tests/check-moon-fuzz.py` directly with
