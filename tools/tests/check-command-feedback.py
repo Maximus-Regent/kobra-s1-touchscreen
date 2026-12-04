@@ -292,10 +292,14 @@ def check(replay):
     state('printing')
     r.wait(lambda: 'Pause' in r.labels())
 
+    r.configure({'gcode_move': {'speed_factor': 1.25}})
+    r.wait(lambda: app.moon.state.get('gcode_move', {}).get('speed_factor') == 1.25)
     r.tap('Tune')
     r.wait(lambda: app.overlay is not None)
-    ack(r.tap('75%', root=app.overlay), 'Setting…', 'print speed')
-    r.wait(lambda: r.count(gcode, script='M220 S75') == 1 and 'Setting…' not in r.labels())
+    ack(r.tap('75%', root=app.overlay), '75%…', 'print speed')
+    r.wait(lambda: r.count(gcode, script='M220 S75') == 1 and '75% sent' in r.labels())
+    r.configure({'gcode_move': {'speed_factor': .75}})
+    r.wait(lambda: '75%' in r.labels())
 
     pause = '/printer/print/pause'
     ack(r.tap('Pause'), 'Pausing…', 'pause')

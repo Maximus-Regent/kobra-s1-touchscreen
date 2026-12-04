@@ -282,7 +282,7 @@ def telemetry(f, seed, cases):
     assert f.app.heater('extruder') == (0, 350)
     assert f.app.progress() == 1
     assert f.client.state['gcode_move']['speed_factor'] == 5
-    assert any('100%' in s for s in f.labels()), tuple(f.labels())
+    f.wait(lambda: '500%' in f.labels())
     f.publish({'virtual_sdcard': {'progress': -1}, 'display_status': {'progress': -1}})
     assert f.app.progress() == 0
     seq = f.app.print_seq

@@ -974,6 +974,7 @@ class App:
         self.overlay = None
         self.overlay_scroll = None
         self.overlay_update = None
+        self.speed_request = None
         self.startup_since = None
         self.attn = None
         self.targets = {}          # heater -> last requested target and command, for stepping
@@ -2775,6 +2776,8 @@ class App:
             deadline = self.moon.priority_until
         if now < (light_deadline := self.moon.light_deadline) < deadline:
             deadline = light_deadline
+        if self.view == VIEWS['print'] and now < (tune_deadline := print_tune.receipt_deadline(self)) < deadline:
+            deadline = tune_deadline
         for target, command in self.targets.values():
             if (target > 0 or view == BROWSE_VIEWS['controls']) and now < (due := command.started + 4) < deadline:
                 deadline = due
@@ -2953,6 +2956,7 @@ class App:
             elif not self.dimmed and self.printmode.allow_live(
                     now, immediate=self._wake_pending or attention_changed or pk != self.last_live_pending or
                     self.last_live_commands != self.moon.command_version or
+                    (want == VIEWS['print'] and print_tune.receipt_deadline(self) <= now) or
                     (self.cache.get('tb_l', (None, False))[1] and not self.moon.light_status(now)[1])):
                 self.last_live_pending = pk
                 if not finger:
@@ -5017,8 +5021,7 @@ class App:
         primary = Region(self.scr, FX, ACT_Y, 240, ACT_H)
         feed = Region(self.scr, 264, ACT_Y, 176, ACT_H)
         tune = button(self.scr, 448, ACT_Y, 160, ACT_H, 'Tune', 'n', 'tune', sub='100%', cb=self.tune)
-        tune.subtitle.set_size(print_tune.CAPTION_WIDTH, lh('caption'))
-        tune.subtitle.set_long_mode(lv.LABEL_LONG_MODE.DOTS)
+        print_tune.fit_print_caption(tune)
         stop = Region(self.scr, 616, ACT_Y, 168, ACT_H)
         paused, color = False, SILVER
         eta_minute = eta_wall_minute = None
@@ -5157,10 +5160,7 @@ class App:
             if warm:
                 p = max(0, min(1, actual / target)) if target > 0 else 0
             self.set_formatted('pct', pct, heat_percent(p) if warm else print_percent(p), '%d%%')
-            sf = num((st.get('gcode_move') or {}).get('speed_factor'), 1.0) or 1.0
-            percent = round(sf * 100)
-            setting = any(self.moon.command(('speed', v)) for v in SPEED_PRESETS)
-            self.setx('tune_speed', tune.subtitle, print_tune.speed_caption(percent, setting))
+            print_tune.update_print_caption(self, tune.subtitle, st, time.monotonic())
             phase = self.print_seq, starting, name if warm else None, paused, finishing
             # Keep the temperature readout and its bar in the same LEAN refresh during warm-up.
             lean_heating = warm and self.printmode.lean
@@ -5261,20 +5261,18 @@ class App:
     def tune(self):
         pnl, close = self.open_overlay(100, 112, 600, 256, kind='sheet')
         text(pnl, 'Print speed', 24, 20, 'title')
-        current = print_tune.current_speed_label(pnl)
+        current, status = print_tune.speed_labels(pnl)
         ring = 3  # Leave room for the outline outside the button's hit area.
         presets = [(v, Region(pnl, 24 + i * 112 - ring, 72 - ring, 104 + 2 * ring, 72 + 2 * ring))
                    for i, v in enumerate(SPEED_PRESETS)]
 
         def draw(parent, v, selected, waiting):
             button(parent, ring, ring, 104, 72, '%d%%' % v, 'busy' if waiting else 's2',
-                   outline=TX if selected else None, size=20, cb=lambda: (
-                       self.moon.send('gcode', key=('speed', v), script='M220 S%d' % v, what='Speed'), close()))
+                   outline=TX if selected else None, size=20, cb=lambda: print_tune.request_speed(self, v, close))
 
         def refresh():
-            factor = (self.st().get('gcode_move') or EMPTY).get('speed_factor')
-            sf = num(factor, 1.0)
-            changed = print_tune.update_current_speed(current, sf)
+            sf = print_tune.speed_factor(self.st())
+            changed = print_tune.update_speed_labels(self, current, status, sf, time.monotonic())
             for v, region in presets:
                 selected = sf == v / 100
                 waiting = self.moon.command(('speed', v)) is not None
