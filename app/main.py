@@ -88,7 +88,7 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_BODY
                      status_lines, text, text_font, ty, wrap)
 from controls_layout import controls_tabs, move_status
 from touch_gesture import Contact
-from start_layout import CHOICE_PITCH, CHOICE_Y, PREVIEW_H, draw_pending_choices, filename_scroll, start_title
+from start_layout import CHOICE_PITCH, CHOICE_Y, PREVIEW_H, draw_pending_choices, draw_slot_colors, filename_scroll, start_title
 from files_motion import clear_grid_image, fill_preview, finish_preview, make_grid, move_grids, warm_preview
 if PROFILE_STARTUP:
     _startup_profile.append(('imports loaded', time.monotonic()))
@@ -4129,11 +4129,7 @@ class App:
         top = (64 - lh('label') - lh('caption')) // 2
         if match == 'different_color' and row['status'] in ('ok', 'shared'):
             spool(o, 12, (64 - 28) // 2, 28, gate['c'], surface=S, pressed=S2)
-            text(o, 'Slot %d · %s %s' % (row['g'] + 1, color_name(gate['c']), loaded),
-                 48, top, 'label', width=cw - 88)
-            name = color_name(row['color'])
-            caption = 'File: %s · shared spool' % name if bad else 'File color · %s' % name
-            text(o, caption, 48, top + lh('label'), 'caption', WARN, width=cw - 88)
+            draw_slot_colors(o, cw, top, row, gate, loaded)
         else:
             show_loaded = gate and row['status'] != 'mismatch'
             c = gate['c'] if show_loaded else row['color']

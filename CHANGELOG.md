@@ -86,6 +86,7 @@ Every PR updates the `Unreleased` section.
   removed, and skip stale Files rail captures or captures with an unreadable input state.
 - Publish host hero codec rebuilds atomically and report a missing host codec when staging App fixtures.
 - Keep the Home hero frozen while Start is pending, and restore scrubbing after a rejected or cancelled start.
+- Keep the full shared-slot caption visible on the Start print filament tiles.
 
 - Block jog taps during an active jog and show a wait message. Confirm the chamber
   light after a lost reply and keep its latest acknowledged state visible during a slow readback.

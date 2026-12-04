@@ -1,7 +1,7 @@
 """Layout helpers for Start print."""
 
 from ui_motion import ScrollSurface
-from ui_type import (BG, CW, G, R_CARD, S, S2, TX2, balance_lines, box, icon, lv, measure,
+from ui_type import (BG, CW, G, R_CARD, S, S2, TX2, WARN, balance_lines, box, color_name, icon, lh, lv, measure,
                      name_text, scroll_clip, text, text_font, ty)
 
 
@@ -20,6 +20,14 @@ def draw_pending_choices(parent, waiting):
                 bg=BG, r=R_CARD, border=S2, bw=2)
     text(parent, 'Reading filament requirements…', 16, ty(32, 'caption'), 'caption', TX2,
          width=width - 32)
+
+
+def draw_slot_colors(parent, width, top, row, gate, material):
+    loaded = 'Slot %d · %s %s' % (row['g'] + 1, color_name(gate['c']), material)
+    file_color = color_name(row['color'])
+    caption = 'File: %s · shared slot' if row['status'] == 'shared' else 'File color · %s'
+    text(parent, loaded, 48, top, 'label', width=width - 88)
+    text(parent, caption % file_color, 48, top + lh('label'), 'caption', WARN, width=width - 88)
 
 
 def start_title(parent, name, width, tap, reveal):
