@@ -108,6 +108,7 @@ SCRIM_OPA = 204
 SLICER_HINT = 'Slice in OrcaSlicer or Anycubic Slicer Next.\nSend the file to the printer.'
 DIM_AFTER, DIM_LEVEL = int(os.environ.get('KOBRA_DIM_AFTER', '180')), 70
 ACTIVE = ('printing', 'paused')
+BED_REMOVAL_TEMP = 35
 OFFLINE_GRACE_S = 3.0
 _thumb_cache = None
 _stop_requested = False
@@ -5038,7 +5039,6 @@ class App:
         thumb = Region(self.scr, 528, BODY_Y, 256, 136)
         text(self.scr, 'FILAMENT', 528, 216, 'label', TX3, ls=1)
         filament = Region(self.scr, 528, 216 + lh('label') + 8, 256, 56)
-        filament_warning = text(self.scr, '', 528, 184, 'caption', WARN, width=256)
         lay = text(self.scr, '', FX, 304, 'body', TX2, width=400)
         fan = text(self.scr, '', FX + 400, 304, 'body', TX2, width=140, align='right')
         pct = text(self.scr, '', W - M - 200, 304, 'body_s', TX, width=200, align='right')
@@ -5096,7 +5096,9 @@ class App:
             needs_spool = runout and (moving or not recovered)
             replacement = needs_spool and not moving and gate_has_spool(state.get('mmu') or EMPTY, runout_slot)
             phase = 'Heating' if warming else 'Preparing' if starting else ''
-            args = g, slot, fc, now_paused, needs_spool, runout_slot, phase, replacement, runout and moving
+            warning = self.resume_warning
+            args = (g, slot, fc, now_paused, needs_spool, runout_slot, phase, replacement,
+                    runout and moving, warning[0] if warning else None)
             changed = filament.update(args, self.print_filament, *args, motion=swap) or changed
             lock = ('load a spool first' if runout_slot is not None else 'check the ACE slot') if needs_spool else None
             if moving:
@@ -5160,9 +5162,6 @@ class App:
                     self.cache['print_heating'] = warm
                     run_sub.set_style_text_color(lv_color(HEAT if warm else TX2), 0)
                 self.setx('run_sub', run_sub, sub)
-            warning = self.resume_warning
-            files_hidden(thumb.obj, warning is not None)
-            self.setx('filament_warning', filament_warning, 'Slot %d still empty' % (warning[0] + 1) if warning else '')
             if tl_:
                 pair = self.cache.get('layers')
                 if not isinstance(pair, tuple) or pair[0] != cl or pair[1] != tl_:
@@ -5207,8 +5206,9 @@ class App:
         x = 132 - FX
         name_text(parent, short_name(fn), x, 0, 'label', 480 - x, 1, TX2)
 
-    def print_filament(self, parent, gate, slot, color, paused, runout, empty_slot, phase, replacement, moving):
-        if runout:
+    def print_filament(self, parent, gate, slot, color, paused, runout, empty_slot, phase, replacement, moving,
+                       warning_slot):
+        if runout or warning_slot is not None:
             box(parent, 0, 0, 56, 56, r=CIRCLE, border=WARN, bw=3)
             caption = 'Slot %d · ran out' % (empty_slot + 1) if empty_slot is not None else 'Load a new spool'
             title = 'Out of filament'
@@ -5218,6 +5218,8 @@ class App:
             elif replacement:
                 title = 'Spool present'
                 caption = 'Slot %d · not loaded' % (empty_slot + 1)
+            if warning_slot is not None:
+                caption = 'Slot %d · still empty' % (warning_slot + 1)
             text(parent, title, 72, 2, 'body_s', width=184)
             text(parent, caption, 72, 2 + lh('title'), 'caption', WARN)
         elif slot:
@@ -5321,15 +5323,38 @@ class App:
         detail = text(self.scr, '', FX, 236, 'body', TX2, width=496)
         icon(self.scr, 'bed', FX, 294 - IC_S // 2, IC_S, TX3)
         bed = text(self.scr, '', FX + IC_S + 8, ty(294, 'body_s'), 'body_s', TX, width=480)
-        again = Region(self.scr, FX, ACT_Y, 376, ACT_H)
-        button(self.scr, FX + 384, ACT_Y, 188, ACT_H, 'Files', 'n', 'folder',
-               cb=lambda: (self._dismiss_done(), self.nav('files')))
+        actions = Region(self.scr, FX, ACT_Y, 572, ACT_H)
         button(self.scr, FX + 580, ACT_Y, 188, ACT_H, 'Home', 'n', 'home',
                cb=lambda: (self._dismiss_done(), self.nav('home')))
+        known, present = None, False
 
-        def draw_again(parent, fn):
-            button(parent, 0, 0, 376, ACT_H, 'Print again', 'pri', 'again',
-                   cb=lambda: (self._dismiss_done(), self.open_start(fn)))
+        def missing(fn):
+            nonlocal known, present
+            files = self.moon.files
+            if known is None or known[0] != fn or known[1] is not files:
+                present = any(f['path'] == fn for f in files)
+                known = fn, files
+            return self.moon.files_loaded and not present
+
+        def open_files():
+            self._dismiss_done()
+            self.nav('files')
+
+        def draw_actions(parent, fn, unavailable):
+            def print_again():
+                if missing(fn):
+                    open_files()
+                else:
+                    self._dismiss_done()
+                    self.open_start(fn)
+
+            if unavailable:
+                button(parent, 0, 0, 376, ACT_H, 'Files', 'pri', 'folder', cb=open_files)
+                text(parent, 'Original file\nunavailable', 400, ACT_H // 2 - lh('caption'), 'caption', TX2,
+                     width=156, lines=2)
+            else:
+                button(parent, 0, 0, 376, ACT_H, 'Print again', 'pri', 'again', cb=print_again)
+                button(parent, 384, 0, 188, ACT_H, 'Files', 'n', 'folder', cb=open_files)
 
         def draw_title(parent, fn, ok):
             heading = 'DONE' if ok else 'STOPPED'
@@ -5348,7 +5373,8 @@ class App:
             metadata = self.meta(fn)
             changed = thumb.update((metadata, thumbnail_key(metadata)), draw_thumb, metadata)
             changed = title.update((fn, ok), draw_title, fn, ok) or changed
-            changed = again.update(fn, draw_again, fn) or changed
+            unavailable = missing(fn)
+            changed = actions.update((fn, unavailable), draw_actions, fn, unavailable) or changed
             elapsed(dur(lp.get('duration') or 0))
             if ok:
                 value = 'Finished at %s' % clock(lp.get('end'))
@@ -5360,10 +5386,12 @@ class App:
             return changed
 
         def live():
-            temp = num((self.st().get('heater_bed') or {}).get('temperature'))
-            cool = temp < 36
-            line = 'Bed %d° · Ready to remove' if cool else 'Bed %d° · Cooling to 35° for removal'
-            self.setx('bed', bed, line % temp)
+            temp = num((self.st().get('heater_bed') or {}).get('temperature'), None)
+            cool = temp is not None and temp <= BED_REMOVAL_TEMP
+            line = 'Bed temperature unavailable' if temp is None else (
+                'Bed %d° · Ready to remove' % round(temp) if cool else
+                'Bed %d° · Cooling to %d° for removal' % (round(temp), BED_REMOVAL_TEMP))
+            self.setx('bed', bed, line)
             if self.cache.get('bed_cool') != cool:
                 self.cache['bed_cool'] = cool
                 bed.set_style_text_color(lv.color_hex(OK if cool else TX), 0)

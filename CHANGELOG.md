@@ -60,8 +60,7 @@ Every PR updates the `Unreleased` section.
 - Reduce startup memory on the host by moving cache wiring and shared drawing helpers out of the main module.
   Check the main module's parser token budget during repository verification.
 - Use the largest supported plate preview in Files, Start and Print, with a larger crop in Home's
-  Newest file card. Cache final-size pixels and read ahead while Files is idle. On Print, the runout
-  resume warning takes the thumbnail's place when it is active.
+  Newest file card. Cache final-size pixels and read ahead while Files is idle.
 
 ### Fixed
 
@@ -71,6 +70,8 @@ Every PR updates the `Unreleased` section.
 - Fit Home print progress and time remaining on two fixed lines with 16 px of card padding.
 - Skip five-second telemetry refreshes on idle browse tabs. Keep the fallback during an active print or on Done.
 - Show the no-preview icon on Print when the file's metadata arrives without a preview.
+- Open Files from Done when the original file has been removed, match bed temperature rounding
+  between Done and the header, and keep the Print preview visible during a runout warning.
 
 - Release temporary LVGL text measurement points so Files paging and other screen updates keep memory bounded.
 
