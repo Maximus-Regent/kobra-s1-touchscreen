@@ -760,8 +760,8 @@ class Git:
                 held = (lease.fileno(),)
                 self.run('worktree', 'add', '--quiet', '--detach', '--no-checkout', git_path, commit, pass_fds=held)
                 try:
-                    # This is a disposable index. Check out renderer inputs only, including the app's LFS files.
-                    self.run('checkout', 'HEAD', '--', 'app', cwd=tree, pass_fds=held)
+                    # LFS needs the baseline's attributes even in this app-only checkout.
+                    self.run('checkout', 'HEAD', '--', '.gitattributes', 'app', cwd=tree, pass_fds=held)
                     hero = 'native/hero_display/hero_display.c'
                     if self.run('ls-tree', 'HEAD', hero, cwd=tree, pass_fds=held):
                         self.run('checkout', 'HEAD', '--', hero, cwd=tree, pass_fds=held)
