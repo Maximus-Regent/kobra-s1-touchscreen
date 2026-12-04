@@ -438,6 +438,7 @@ class Moon:
         self.history = []          # newest first
         self.net = {}              # {'ip','ssid','signal'}
         self.versions = '', ''
+        self.versions_checked = False
         self._next_version_query = 0.0
         self.meta_ver = 0          # bumps whenever a metadata fetch finishes
         self.files_ver = 0
@@ -868,8 +869,9 @@ class Moon:
                         break
             except (OSError, ValueError, KeyError, TypeError, AttributeError, MoonError):
                 pass
-        if self.versions != (firmware, rinkhals):
+        if not self.versions_checked or self.versions != (firmware, rinkhals):
             self.versions = firmware, rinkhals
+            self.versions_checked = True
             self.notify()
 
     def refresh_files_on_open(self):

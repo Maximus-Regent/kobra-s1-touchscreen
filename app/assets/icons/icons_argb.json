@@ -521,20 +521,26 @@
     "h": 16,
     "stride": 64
   },
-  "chip-separator_16": {
+  "log_24": {
     "off": 270528,
+    "w": 24,
+    "h": 24,
+    "stride": 96
+  },
+  "chip-separator_16": {
+    "off": 272832,
     "w": 16,
     "h": 16,
     "stride": 64
   },
   "chip-dark-rim_12": {
-    "off": 271552,
+    "off": 273856,
     "w": 12,
     "h": 12,
     "stride": 48
   },
   "chip-dark-fill_12": {
-    "off": 272128,
+    "off": 274432,
     "w": 12,
     "h": 12,
     "stride": 48

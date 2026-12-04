@@ -16,6 +16,7 @@ Every PR updates the `Unreleased` section.
 - Add a deterministic host screenshot matrix with layout checks, peak RSS and visual comparison against a Git ref.
 - Record the [Wave 3 panel results](docs/PERFORMANCE.md#wave-3-panel-results) and document the shared panel
   lock and reboot hold in the [hardware runbook](docs/RUNBOOK.md#testing-on-the-hardware).
+- Open read-only Wi-Fi details from Settings to see the full network name, IP address and signal strength.
 
 ### Changed
 
@@ -23,6 +24,8 @@ Every PR updates the `Unreleased` section.
   damage in native code to reduce touch-to-screen delay.
 - Bake boot status icons from the touchscreen's shipped icon pack and a fixed loader mask. Rebuild the SSID
   atlas from the shipped Inter font and check the entire boot bundle for drift in the host suite.
+- Keep Settings version cards visible while checking firmware and Rinkhals versions, and reserve the firmware
+  error's diagnostics column when the technical log is unavailable.
 - Defer thumbnail conversion imports until a PNG is needed. Show cached Files tiles while misses decode and
   keep a visible decode running when another tile's metadata arrives. Release warmed glyphs on the Print screen
   and reuse or decode only the Home frame pixels needed for boot handoff.
