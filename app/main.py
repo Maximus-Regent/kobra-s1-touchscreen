@@ -2568,6 +2568,12 @@ class App:
         if self.tint_child_running():
             self.schedule_growth(.25)
             return
+        from ace_widget import warm_ace
+
+        if warm_ace(self, BROWSE_VIEWS['filament'], now):
+            self.idle_work_again = now + IDLE_WORK_GAP
+            self.schedule_growth()
+            return
         self._state = self.st()
         try:
             if self.prebuild_views and self.refresh_hidden(now):
@@ -4363,10 +4369,9 @@ class App:
             target.set_style_radius(R_CTL, 0)
             tap(target, cb, TX, press_opa=46)
 
-        ace_dir = os.environ.get('KOBRA_ACE_DIR') or os.path.join(HERE, 'assets', 'ace')
-        ace = AceWidget(root, RAIL_W, TOP_Y + TOP_H, ace_dir, safe(lambda slot: select_slot(slot - 1)),
+        ace = AceWidget(root, RAIL_W, TOP_Y + TOP_H, None, safe(lambda slot: select_slot(slot - 1)),
                         widget_event=widget_event, delete_widgets=delete_widgets, on_present=presented,
-                        bind_target=bind_bay)
+                        bind_target=bind_bay, warm=getattr(self, 'ace_warm_pack', None))
         view.snapshot_busy = lambda: ace.pending
         rows = []
         for i in range(4):
