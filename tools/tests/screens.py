@@ -570,7 +570,7 @@ class Renderer:
 
     def filename_cases(self):
         app = self.app
-        arabic = 'حامل البكرة الطويل للطابعة فوق طاولة العمل حامل البكرة للطابعة 2.gcode.3mf'
+        arabic = 'حامل البكرة الطويل للطابعة فوق طاولة العمل حامل البكرة للطابعة (PLA 12.5).gcode.3mf'
         hebrew = 'מחזיק סליל למדפסת ליד שולחן העבודה וסליל נוסף ליד החלון 15.gcode.3mf'
         cjk = '測試スプールホルダー線軸支架印刷テスト長い名前の試作品線軸支架.gcode.3mf'
         emoji = ['Bracket 🧵.gcode.3mf', 'Bracket 😀.gcode.3mf', 'Bracket 👩‍🔧.gcode.3mf']
@@ -591,7 +591,8 @@ class Renderer:
             app.open_start(path)
             self.shot(f'start-long-{suffix}', 'start', check_glyphs=True)
             app.show_start_filename(path)
-            self.shot(f'filename-long-{suffix}', 'start', overlay=True, labels=('Full filename',), check_glyphs=True)
+            labels = ('Full filename', 'PLA 12.5') if updated and suffix == 'arabic' else ('Full filename',)
+            self.shot(f'filename-long-{suffix}', 'start', overlay=True, labels=labels, check_glyphs=True)
             app.close_overlay()
 
         state = printer_state('printing')

@@ -111,36 +111,36 @@ def visual(parts, base):
         if before == after and ((kind == 'CS' and before in ('EN', 'AN')) or (kind == 'ES' and before == 'EN')):
             kinds[i] = before
 
-    # Numbers remain internally LTR, with level 2 inside an RTL run.
-    levels = []
+    # European numbers inherit the preceding strong direction, so a Latin
+    # run such as "PLA 12.5" stays intact even in an RTL paragraph.
+    directions = []
     strong_level = base
     for kind in kinds:
         if kind in _STRONG:
             strong_level = _STRONG[kind]
-            levels.append((base + 1) if strong_level != base else base)
-        elif kind == 'AN' or (kind == 'EN' and strong_level):
-            levels.append(2)
+            directions.append(strong_level)
+        elif kind == 'AN':
+            directions.append(1)
         elif kind == 'EN':
-            levels.append(2 if base else 0)
+            directions.append(strong_level)
         else:
-            levels.append(None)
+            directions.append(None)
 
     i = 0
-    while i < len(levels):
-        if levels[i] is not None:
+    while i < len(directions):
+        if directions[i] is not None:
             i += 1
             continue
         end = i + 1
-        while end < len(levels) and levels[end] is None:
+        while end < len(directions) and directions[end] is None:
             end += 1
-        before = levels[i - 1] if i else base
-        after = levels[end] if end != len(levels) else base
-        left = 1 if before == 2 and kinds[i - 1] in ('EN', 'AN') else before % 2
-        right = 1 if after == 2 and kinds[end] in ('EN', 'AN') else after % 2
-        direction = left if left == right else base
-        levels[i:end] = [base + (direction != base)] * (end - i)
+        left = directions[i - 1] if i else base
+        right = directions[end] if end != len(directions) else base
+        directions[i:end] = [left if left == right else base] * (end - i)
         i = end
 
+    levels = [2 if kind in ('EN', 'AN') and (base or direction)
+              else base + (direction != base) for kind, direction in zip(kinds, directions)]
     values = [value.translate(_MIRROR) if level % 2 and len(value) == 1 else value
               for (value, _), level in zip(parts, levels)]
     for level in (2, 1):
