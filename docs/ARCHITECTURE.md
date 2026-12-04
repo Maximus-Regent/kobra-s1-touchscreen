@@ -153,9 +153,10 @@ start/stop/abort at 68/66/63 MiB).
 ## Home hero and Filament
 
 - **Home** reads the dimensions, frame count and angle step from the turntable manifest
-  (`hero/kobra_printer/`, light-on and light-off XRGB8888 frames in raw, zlib or LZ4 block format). A background thread decodes the
-  latest requested frame and predicts neighbours during a drag or animation. Only the UI thread
-  switches the image and its filament and display layers. The decoded cache holds up to four frames
+  (`hero/kobra_printer/`, light-on and light-off XRGB8888 frames in raw, zlib or LZ4 block format).
+  During a drag, the UI thread decodes the latest requested pose on the render tick. A background
+  reader handles other requests and prefetches during animation. The two paths share one decoder,
+  and the UI thread switches the image and its layers. The decoded cache holds up to four frames
   and 3 MiB. PrintMode and the memory policy shed it while the displayed frame stays pinned.
   `hero_tint_worker` builds the separate on-flash tint cache. Live filament layers cover missing frames.
 - **Filament** shows the ACE Pro as one 384×296 still (`assets/ace/`). `ace_widget.py` composites per-slot spool

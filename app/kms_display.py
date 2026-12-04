@@ -70,6 +70,22 @@ except OSError:
     _MEMINFO_FD = None
 
 
+def _damage_functions(path):
+    try:
+        library = ct.CDLL(str(path))
+    except OSError:
+        return None, None
+    copy = getattr(library, 'fx_copy_damage', None)
+    rotate = getattr(library, 'fx_rotate_damage', None)
+    if copy is not None:
+        copy.argtypes = [ct.c_void_p, ct.c_void_p, ct.c_uint, ct.c_uint]
+        copy.restype = None
+    if rotate is not None:
+        rotate.argtypes = [ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_uint, ct.c_uint, ct.c_uint]
+        rotate.restype = None
+    return copy, rotate
+
+
 def memory_fields():
     with open('/proc/meminfo') as info:
         return {name: int(value.split()[0]) for name, value in (line.split(':', 1) for line in info)
@@ -326,11 +342,14 @@ class Scanout:
 
     snapshot_min_kib = MEMORY_SHED_KIB
 
-    def __init__(self, ffi, framebuffer):
+    def __init__(self, ffi, framebuffer, *, rotate_xrgb180=False):
         if available_kib() < 67 * 1024:
             raise RuntimeError('Not enough available memory for KMS scanout')
 
         self._ffi = ffi
+        path = Path(__file__).with_name('artifacts') / 'ui_transition.so'
+        self._copy_damage, native_rotate = _damage_functions(path)
+        self._rotate_damage = native_rotate if rotate_xrgb180 else None
         self._fb0 = self._pixels = None
         self._device = Display()
         self._pages = []
@@ -935,6 +954,10 @@ class Scanout:
     def _copy(self, page, offset, width, height):
         if width == 800:
             self._ffi.memmove(page + offset, self._pixels + offset, STRIDE * height)
+        elif self._copy_damage is not None:
+            address = self._ffi.cast
+            self._copy_damage(int(address('uintptr_t', page + offset)),
+                              int(address('uintptr_t', self._pixels + offset)), width, height)
         else:
             for row in range(offset, offset + height * STRIDE, STRIDE):
                 self._ffi.memmove(page + row, self._pixels + row, width * 4)
@@ -949,8 +972,14 @@ class Scanout:
                 for rectangle in self._stale[page]:
                     if rectangle != current:
                         self._copy(page.pixels, *rectangle)
-        rotate(pixels, self._pixels + offset, width, height, source_stride, STRIDE)
-        self._copy(page.pixels, *current)
+        if self._rotate_damage is None:
+            rotate(pixels, self._pixels + offset, width, height, source_stride, STRIDE)
+            self._copy(page.pixels, *current)
+        else:
+            address = self._ffi.cast
+            self._rotate_damage(int(address('uintptr_t', page.pixels + offset)),
+                                int(address('uintptr_t', self._pixels + offset)),
+                                int(address('uintptr_t', pixels)), width, height, source_stride)
         self._damage.append(current)
         if last:
             self._record_damage(page, self._damage)

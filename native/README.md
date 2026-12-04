@@ -6,7 +6,7 @@ their digests in [`SHA256SUMS`](SHA256SUMS).
 
 | Component | Output | Purpose | Toolchain |
 |---|---|---|---|
-| [`ui_transition/`](ui_transition/) | `app/artifacts/ui_transition.so` | NEON row compositor for slide and fade transitions, loaded with CFFI. Also runs the native rail flip loop for slides and fades with the GIL released | clang 18 + lld, uClibc ARM sysroot matching the printer |
+| [`ui_transition/`](ui_transition/) | `app/artifacts/ui_transition.so` | NEON row compositor for slide and fade transitions and rotation and copies of partial KMS damage. Also runs the native rail flip loop for slides and fades with the GIL released | clang 18 + lld, uClibc ARM sysroot matching the printer |
 | [`fx_snapshot/`](fx_snapshot/) | `app/fx_snapshot.so` | `lv_snapshot_take_to_draw_buf` for the stock LVGL, which doesn't export it. Required for cached rail slides, snapshot fades and clipped repair; the deploy packager rejects a build without the pinned binary | clang 18 + LLD 18, uClibc ARM sysroot, LVGL at the pinned commit, stock ARM LVGL for the import check |
 | [`hero_codec/`](hero_codec/) | `app/libhero_codec.so` | Decodes raw LZ4 blocks and prepares filament masks without the Python GIL | clang 18 + lld, uClibc ARM sysroot, LZ4 1.10.0 (checksum-verified) |
 | [`hero_display/`](hero_display/) | `app/libhero_display.so` | Composites the live status face onto the printer's own screen in the Home hero, using the pack's per-frame gain and uv layers | clang 18 + lld, uClibc ARM sysroot (plus host `cc` for tests) |

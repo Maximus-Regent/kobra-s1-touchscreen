@@ -62,6 +62,40 @@ static void copy_span(uint8_t *dst, const uint8_t *src, size_t size)
 #endif
 }
 
+/* Copy packed damage rows from the shadow to a scanout page. */
+void fx_copy_damage(uint8_t *dst, const uint8_t *src, unsigned width, unsigned height)
+{
+    for (unsigned y = 0; y < height; ++y)
+        copy_span(dst + y * STRIDE, src + y * STRIDE, width * 4);
+}
+
+/* Rotate XRGB8888 damage into the cached shadow and its writable page. */
+void fx_rotate_damage(uint32_t *page, uint32_t *shadow, const uint32_t *src,
+                      unsigned width, unsigned height, unsigned src_stride)
+{
+    const unsigned dst_stride = STRIDE / sizeof(uint32_t);
+    src_stride /= sizeof(uint32_t);
+    for (unsigned y = 0; y < height; ++y) {
+        const uint32_t *in = src + (height - y - 1) * src_stride;
+        uint32_t *out = page + y * dst_stride;
+        uint32_t *cache = shadow + y * dst_stride;
+        unsigned x = 0;
+#ifdef __ARM_NEON
+        unsigned lead = ((-(uintptr_t)out) & 15) / sizeof(uint32_t);
+        for (; x < width && x < lead; ++x)
+            out[x] = cache[x] = in[width - x - 1];
+        for (; x + 4 <= width; x += 4) {
+            uint32x4_t pairs = vrev64q_u32(vld1q_u32(in + width - x - 4));
+            uint32x4_t pixels = vcombine_u32(vget_high_u32(pairs), vget_low_u32(pairs));
+            vst1q_u32(cache + x, pixels);
+            vst1q_u32(out + x, pixels);
+        }
+#endif
+        for (; x < width; ++x)
+            out[x] = cache[x] = in[width - x - 1];
+    }
+}
+
 static void slide_row(uint8_t *out, const uint8_t *old, const uint8_t *next,
                       unsigned bytes, unsigned shift, unsigned reverse)
 {

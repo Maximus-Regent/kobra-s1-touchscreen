@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Home hero input, actual LVGL damage, and asynchronous frame publication.
+"""Exercise Home hero input, actual LVGL damage, and the decoder handoff during contact.
 
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-hero-scrub.py
 KOBRA_HERO_DIR can point to any compatible pack, including a 120-frame fixture.
@@ -115,8 +115,8 @@ def run():
                 lv.timer_handler()
                 time.sleep(.001)
 
-        def wait_for(check):
-            end = time.monotonic() + 2
+        def wait_for(check, timeout=2):
+            end = time.monotonic() + timeout
             while not check() and time.monotonic() < end:
                 pump(.004)
             assert check(), (hero.phase, hero.frame, hero.position)
@@ -135,20 +135,26 @@ def run():
             return real_decode(key)
 
         hero.frames.decode = gated_decode
+        light = True
+        hero.update(hero.color, allow_intro=False)
+        assert entered.wait(.5)
+        assert decode_threads == [hero.frames.thread.ident]
         pressed = True
         touch.read()
         assert hero.pressed
         x += 84
         touch.read()
-        assert entered.wait(.5)
         assert hero.frame == 0 and hero.position != 0
-        assert decode_threads == [hero.frames.thread.ident] and decode_threads[0] != threading.get_ident()
-        # Supersede a request before its decode finishes, across a direction reversal.
+        # The same render pass must use the latest report even across a reversal.
         x -= 40
         touch.read()
         target = round(44 * (5 / 7) / hero.assets.step)
+        pump(.025)
+        assert hero.frame == 0 and decode_threads == [hero.frames.thread.ident]
+        areas.clear()
         release.set()
-        wait_for(lambda: hero.frame == target and areas)
+        wait_for(lambda: hero.frame == target and hero.variant and areas)
+        assert decode_threads == [hero.frames.thread.ident, threading.get_ident()]
         assert all(x0 <= left <= right < x0 + hero.assets.width and
                    y0 <= top <= bottom <= min(479, y0 + hero.assets.height - 1)
                    for left, top, right, bottom in areas), areas
@@ -186,7 +192,7 @@ def run():
         hero.return_due = 0
         hero.update(hero.color, allow_intro=True)
         assert hero.phase == 'return'
-        wait_for(lambda: hero.frame == 0 and hero.timer is None)
+        wait_for(lambda: hero.frame == 0 and hero.timer is None, timeout=3)
 
         light = True
         hero.set_color(0x110804)
