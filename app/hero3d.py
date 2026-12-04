@@ -16,7 +16,7 @@ from pixel_memory import buffer as pixel_buffer, fill, inflate
 
 import lvgl as lv
 import hero_codec
-from hero_layers import OverlayPack, PACK_NAME
+from hero_layers import OverlayReader
 from hero_layout import BOOT_FRAME_PERIOD, HOME_HERO_RECT
 from filament_color import dark_tube
 from turntable import FrameQueue, pack_geometry
@@ -406,27 +406,8 @@ class _FrameReader:
         self.assets = assets
         self.can_cache = can_cache
         self.storage = _FrameStorage()
+        self.overlays = OverlayReader(assets)
         self.inflater = None
-
-    @cached_property
-    def overlay_pack(self):
-        a = self.assets
-        if a.pack_id is None:
-            return None
-        try:
-            source = (a.root / PACK_NAME).open('rb', buffering=0)
-            try:
-                return OverlayPack(source, a.pack_id, a.count)
-            except BaseException:
-                source.close()
-                raise
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError) as exc:
-            if isinstance(exc, OSError) and exc.errno == ENOMEM:
-                raise
-            log.warning('Home overlay pack unavailable: %s', exc)
-            return None
 
     def boot_base(self, index):
         a = self.assets
@@ -443,8 +424,9 @@ class _FrameReader:
     def __call__(self, key):
         a = self.assets
         epoch = self.storage.epoch
+        overlay_epoch = self.overlays.epoch
         if not self.can_cache():
-            epoch = None
+            epoch = overlay_epoch = None
         try:
             record = a.frame(key[0])
             baked_size = (hero_codec.encoded_limit(a.size, a.codec) + (4 if a.codec == 'lz4' else 0)
@@ -452,18 +434,19 @@ class _FrameReader:
             capacity = max(record[-1], baked_size)
             if capacity and (self.inflater is None or len(self.inflater.encoded) < capacity):
                 self.inflater = _Inflater(capacity)
-            return self._read(key, a, self.inflater, epoch, record)
+            return self._read(key, a, self.inflater, epoch, overlay_epoch, record)
         except (MemoryError, OSError) as exc:
             if isinstance(exc, MemoryError) or exc.errno == ENOMEM:
                 self.inflater = None
                 self.storage.shed()
+                self.overlays.shed()
                 raise MemoryError('hero pixel allocation failed') from None
             return _Frame(key, error=exc.with_traceback(None))
         except (ValueError, TypeError, KeyError, AttributeError, zlib.error) as exc:
             # Do not retain pixel allocations through an exception traceback.
             return _Frame(key, error=exc.with_traceback(None))
 
-    def _read(self, key, a, inflater, epoch, record):
+    def _read(self, key, a, inflater, epoch, overlay_epoch, record):
         index, light, color, cache = key
         base = self.storage.borrow(a.size, epoch)
         bases, filament, checksums, display_layers, _ = record
@@ -493,16 +476,12 @@ class _FrameReader:
         payloads = (None, None, None, None)
         live_filament = not baked and (patch is not None or (mask is not None and color is not None))
         if display_entry is not None or live_filament:
-            if (pack := self.overlay_pack) is not None:
-                gain_size, uv_size = (file[1] for file in display_entry[1]) if display_entry else (0, 0)
-                sizes = (patch[-1] if patch is not None else 0,
-                         mask[-1] if mask is not None else 0, gain_size, uv_size)
-                try:
-                    payloads = pack.read(index, light, sizes)
-                except (OSError, ValueError) as exc:
-                    if isinstance(exc, OSError) and exc.errno == ENOMEM:
-                        raise
-                    log.warning('Home overlay record %d unavailable: %s', index, exc)
+            gain_size, uv_size = (file[1] for file in display_entry[1]) if display_entry else (0, 0)
+            sizes = (patch[-1] if patch is not None else 0,
+                     mask[-1] if mask is not None else 0, gain_size, uv_size)
+            packed = self.overlays.read(index, light, sizes, overlay_epoch)
+            if packed is not None:
+                payloads = packed
         if not baked:
             for i, entry in enumerate((patch, mask if color is not None else None)):
                 if entry is None:
@@ -909,6 +888,7 @@ class Hero3D:
             self.frames.cancel(close=True)
             self.frames = None
             self._reader.storage.shed()
+            self._reader.overlays.shed(close=True)
             self._reader = None
         if self._display_buffers is not None:
             self._display_buffers[0].close()
@@ -922,13 +902,14 @@ class Hero3D:
     def frame_cache_bytes(self):
         if self.frames is None:
             return 0
-        return self.frames.cache_bytes + self._reader.storage.bytes
+        return self.frames.cache_bytes + self._reader.storage.bytes + self._reader.overlays.cached_bytes
 
     def shed_frames(self):
         """Release optional frame storage. The source bound to LVGL stays pinned."""
         if self.frames is not None:
             self.frames.shed()
             self._reader.storage.shed()
+            self._reader.overlays.shed()
 
     def release_frames(self):
         """Drop storage once the retired Home root has detached its images."""

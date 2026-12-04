@@ -69,6 +69,37 @@ def check_uv_bounds(directory):
     subprocess.run([str(executable), *(f'{w}x{h}' for w, h in [*sizes, (2, 2), (128, 128)])], check=True)
 
 
+
+def check_overlay_shed(app, hero):
+    from memory_budget import HERO_SHED_ORDER, MemoryBudget, SOFT_SHED, register_asset_caches
+
+    # The screenshot renderer disables the budget watcher. Install just the
+    # real registrations so the level-30 path can be called deterministically.
+    app.memory_budget = budget = MemoryBudget(lambda: False)
+    register_asset_caches(app, None, home=app.view, files=None)
+    order, cost, shed = budget._caches['hero frames']
+    assert order == HERO_SHED_ORDER == 30
+    overlays = hero._reader.overlays
+    assert overlays.cached_bytes == 1728
+    source = overlays.pack.source
+    shown = hero.shown
+    assert cost() >= 1
+    shed(SOFT_SHED)
+    assert cost() == overlays.cached_bytes == 0 and source.closed
+    assert hero.shown is shown and hero.shows_display_status
+
+    can_cache = hero._reader.can_cache
+    hero._reader.can_cache = lambda: False
+    decoded = hero.frames.read_contact(shown.key)
+    assert decoded.error is None and decoded.display is not None
+    assert overlays.cached_bytes == 0
+    hero._reader.can_cache = can_cache
+    decoded = hero.frames.read_contact(shown.key)
+    assert decoded.error is None and decoded.display is not None
+    assert overlays.cached_bytes == 1728
+    app.memory_budget = None
+    return overlays.pack.source
+
 def run(directory):
     check_uv_bounds(directory)
     renderer = Renderer(directory)
@@ -83,6 +114,7 @@ def run(directory):
     hero.suspend()
     assert hero.shows_display_status
     origin_x, origin_y = HOME_HERO_RECT[:2]
+    overlay_source = check_overlay_shed(app, hero)
 
     def capture(rect):
         lv._lvgl.lv_refr_now(lv.ffi.NULL)
@@ -123,7 +155,7 @@ def run(directory):
     assert app.moon.command_version == command_version and not renderer.network_attempts
     archive = hero._display_buffers[0].archive
     hero.image.delete()
-    assert archive.closed
+    assert archive.closed and overlay_source.closed
     print(f'PASS {exact} exact native projections and LVGL blends across {visible} visible poses')
 
 

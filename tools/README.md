@@ -42,6 +42,17 @@ See [`icons/README.md`](icons/README.md). `bash tools/icons/build.sh` regenerate
 Pillow, Cairo and librsvg, and it uses `app/fonts/Inter-SemiBold.ttf` for the preview sheets. Copy the resulting
 `icons*.json`, `icons*.pack` and `spools.pack` into `app/assets/icons/`.
 
+## Home hero overlay pack
+
+After re-rendering any Home filament or display overlay, regenerate the grouped pack from the final
+layer files and sized manifest. Run from the repository root.
+
+```sh
+python3 tools/assets/pack_hero_overlays.py app/hero/kobra_printer
+python3 -B tools/tests/check-home-pack.py
+bash scripts/verify.sh --update
+```
+
 ## Host tests
 
 App tests in `tests/` drive the real `App` with in-process fixtures for Moonraker, KMS and memory on Linux

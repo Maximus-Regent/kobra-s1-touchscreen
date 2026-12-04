@@ -11,7 +11,7 @@ from print_eta import heat_percent, print_percent
 HOME = Path(__file__).resolve().parent
 FRONT_SIZE = (200, 120)
 # The atlas and optional track are released with the existing Home face buffers.
-MAX_FACE_TEXELS = 33_100
+MAX_FACE_TEXELS = 56_000
 
 
 def _number(value):

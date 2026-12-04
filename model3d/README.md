@@ -63,6 +63,14 @@ python3 tools/assets/pack_turntable.py model3d/device/kobra_printer model3d/devi
 
 Copy the LZ4 pack to `app/hero/kobra_printer/` and the ACE pack to `app/assets/ace/`, rebake the boot assets
 ([native/README.md](../native/README.md#boot-assets)), and regenerate the app manifest (`scripts/verify.sh --update`).
+After re-rendering any filament or display overlay, always regenerate the grouped overlay pack from
+the final sized manifest and layer files before rebaking the boot assets or updating the app manifest.
+
+```sh
+python3 tools/assets/pack_hero_overlays.py app/hero/kobra_printer
+python3 -B tools/tests/check-home-pack.py
+```
+
 The LZ4 conversion changes only the base frame encoding. Each base frame has a CRC32 of its stored block
 in `frames[*].crc32`. The filament and display layers keep their existing zlib payloads and frame-relative
 coordinates.

@@ -127,6 +127,7 @@ instead of `BAD`, matching the app's amber for paused and runout states. The fac
 
 The face builder measures the projected width and height of each screen quad and bakes a set of coverage
 masks for those footprints. Front-facing poses retain the original 200×120 Lanczos mask and sampler.
+Two 128×104 banks taper stroke coverage between the front face and the narrower fitted grids.
 The runtime prepares all sizes when status changes. Each pose bilinearly samples
 its selected size and the existing gain layer. To rebuild the masks and preview PNGs, run
 `python3 tools/design3d/integ3d/home/build-status-faces.py --out /tmp/kobra-status-faces` with Pillow
