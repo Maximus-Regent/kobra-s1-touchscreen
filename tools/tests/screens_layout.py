@@ -296,6 +296,12 @@ class Layout:
         if parent.has_flag(lv.OBJ_FLAG.HIDDEN):
             return None
         top, bottom = self.main.TOP_Y, self.main.TOP_Y + self.main.TOP_H
+        if app.overlay is not None and app.overlay.get_child_count():
+            # A full-width sheet can cover the status ink while leaving part of
+            # the top-bar widget rectangles visible in the retained screen.
+            left, y, right, _ = self.rect(app.overlay.get_child(0))
+            if left <= self.main.X0 and right >= self.main.W - self.main.M and y < bottom:
+                return None
         threshold = 12 if app.modal_open() else 60
         luminous = image.convert('L').point(lambda value: 255 if value > threshold else 0)
         banner = None
