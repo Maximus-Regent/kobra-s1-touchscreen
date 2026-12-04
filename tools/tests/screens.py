@@ -847,11 +847,21 @@ class Renderer:
         hero = app.current.hero3d
         hero.suspend()
         hero.position = 15
-        decoded = hero.frames.read_contact(hero._frame_key())
+        key = hero._frame_key()
+        # Suspending cancels queued work. An already-running decode can still
+        # own the workspace, so wait on wall time for the contact read.
+        deadline = time.perf_counter() + 3
+        while (decoded := hero.frames.read_contact(key)) is None:
+            if hero.frames.failure is not None:
+                raise RuntimeError('Could not decode the oblique Home pose') from hero.frames.failure
+            if time.perf_counter() >= deadline:
+                raise RuntimeError('Home decoder did not release its workspace')
+            time.sleep(.002)
         assert decoded.error is None
         hero._publish(decoded)
         assert hero.frame == 15 and hero.shows_display_status
-        self.shot('home-ready-oblique', 'home', labels=('Kobra S1',))
+        # Capture the pinned pose before a synthetic tick can start idle return.
+        self.shot('home-ready-oblique', 'home', labels=('Kobra S1',), frames=0)
 
         self.state(printer_state(mmu={**MMU, 'gate_status': [1, 0, 0, 1]}))
         app.nav('filament')
