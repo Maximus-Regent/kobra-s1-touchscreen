@@ -85,6 +85,7 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_BODY
                      status_lines, text, text_font, ty, wrap)
 from controls_layout import controls_tabs, move_status
 from touch_gesture import Contact
+from start_layout import CHOICE_PITCH, CHOICE_Y, PREVIEW_H, draw_pending_choices, filename_scroll, start_title
 if PROFILE_STARTUP:
     _startup_profile.append(('imports loaded', time.monotonic()))
 
@@ -3708,7 +3709,7 @@ class App:
                 return
             self.growth_previews = iter(revisions)
         for revision in self.growth_previews:
-            if _thumb_cache.preview_full(256, 224):
+            if _thumb_cache.preview_full(256, PREVIEW_H):
                 break
             if self.idle_input_pending():
                 self.growth_previews = None
@@ -3716,7 +3717,7 @@ class App:
                 return
             meta = self.moon.file_metadata(revision)
             source = thumbnail_source(meta) if meta else None
-            if source is not None and _thumb_cache.prewarm(source, 256, 224, radius=R_CARD, background=WELL, outside=BG):
+            if source is not None and _thumb_cache.prewarm(source, 256, PREVIEW_H, radius=R_CARD, background=WELL, outside=BG):
                 return
             if self.memory_budget.growth_blocked_at is not None:
                 break
@@ -3734,13 +3735,16 @@ class App:
             self.files_page = 0
             self.render()
 
-        sort, _ = pill(self.scr, 120, 72, 148, '', IC['sort'], cb=change_sort)
+        sort, newest = pill(self.scr, 120, 72, 148, '', IC['sort'], cb=change_sort)
+        alphabetical = icon(sort, 'sort_az', 12, (TOP_H - IC_S) // 2, IC_S)
         sort_label = text(sort, '', 46, 13, 18, 's', width=96)
-        pager = box(self.scr, 544, 72, 240, 48)
-        number = text(pager, '', 0, 12, 18, 'm', TX2, width=88, align='right')
+        pager = box(self.scr, 544, 64, 240, 64)
+        number = text(pager, '', 0, 20, 18, 'm', TX2, width=88, align='right')
         arrows = {}
         for x, glyph, delta in ((104, 'back', -1), (176, 'fwd', 1)):
-            arrow = box(pager, x, 0, 64, 48, bg=S, r=R_CTL)
+            # Clip the expanded hit area to this arrow's own 64 px square.
+            hit = box(pager, x, 0, 64, 64)
+            arrow = box(hit, 0, 8, 64, 48, bg=S, r=R_CTL)
             mark = icon(arrow, IC[glyph], 0, 0, 28)
             mark.center()
             tap(arrow, lambda delta=delta: self.files_turn(delta), S2, ext=8)
@@ -3783,7 +3787,10 @@ class App:
             changed = toolbar != previous
             if changed:
                 self.setx('files_count', count, '%d file%s' % (total, '' if total == 1 else 's'))
-                self.setx('files_sort', sort_label, 'Newest' if self.sort == 'new' else 'A to Z')
+                by_name = self.sort == 'name'
+                self.setx('files_sort', sort_label, 'A to Z' if by_name else 'Newest')
+                files_hidden(newest, by_name)
+                files_hidden(alphabetical, not by_name)
                 self.setx('files_number', number, '%d / %d' % (self.files_page + 1, pages))
                 if not total:
                     self.setx('files_empty_heading', heading, 'Loading files…' if loading else 'No print files yet')
@@ -3982,11 +3989,11 @@ class App:
         self.rail()
         self.topbar(X0, left=lambda x, y: pill(self.scr, x, y, 120, 'Files', 'back', cb=lambda: self.nav('files')))
         missing = Region(self.scr, X0, BODY_Y, CW, H - BODY_Y - M)
-        thumb = Region(self.scr, X0, BODY_Y, 256, 224)
+        thumb = Region(self.scr, X0, BODY_Y, 256, PREVIEW_H)
         details = Region(self.scr, X0 + 272, BODY_Y - 5, CW - 272, 164)
-        skeleton = Region(self.scr, X0, 312, CW, 64)
+        pending = Region(self.scr, X0, CHOICE_Y, CW, CHOICE_PITCH + 64)
         hint = Region(self.scr, X0 + 272, 120, CW - 272, 54)
-        slots = [Region(self.scr, X0 - 3, 309, CW + 6, 70) for _ in range(4)]
+        slots = [Region(self.scr, X0 - 3, CHOICE_Y - 3, CW + 6, 70) for _ in range(4)]
         delete = Region(self.scr, X0 + 440 + G, ACT_Y, 216, ACT_H)
         submit = Region(self.scr, X0, ACT_Y, 440, ACT_H)
         prior_plan = None
@@ -4003,14 +4010,9 @@ class App:
                 button(parent, 0, ACT_Y - BODY_Y, CW, ACT_H, 'Back to files', 'pri', 'back',
                        cb=lambda: self.nav('files'))
 
-        def draw_thumb(parent, path, m, compact):
+        def draw_thumb(parent, path, m):
             if path:
-                thumb_box(parent, 0, 0, 256, 152 if compact else 224, m, r=R_CARD, outside=BG)
-
-        def draw_skeleton(parent, visible):
-            if visible:
-                for i in range(2):
-                    box(parent, i * 336, 0, 328, 64, bg=S, r=R_CARD)
+                thumb_box(parent, 0, 0, 256, PREVIEW_H, m, r=R_CARD, outside=BG)
 
         def draw_delete(parent, path, in_use, deleting):
             if path:
@@ -4036,19 +4038,19 @@ class App:
                 rows = self.plan(path, m) if m is not None else []
                 prior_plan = plan
             n = min(4, len(rows))
-            compact = n > 2
             cw = CW if n == 1 else (CW - G) // 2
             changed = missing.update(not present, draw_missing, not present)
-            changed = thumb.update((path, thumbnail_key(m), m is not None, compact), draw_thumb, path, m, compact) or changed
-            changed = details.update((path, m, compact), self.start_header, path, m, compact) or changed
-            changed = skeleton.update(path is not None and m is None, draw_skeleton, path is not None and m is None) or changed
+            changed = thumb.update((path, thumbnail_key(m), m is not None), draw_thumb, path, m) or changed
+            changed = details.update((path, m), self.start_header, path, m) or changed
+            waiting = path is not None and m is None
+            changed = pending.update(waiting, draw_pending_choices, waiting) or changed
             for i, region in enumerate(slots):
                 row = rows[i] if i < n else None
                 gate = gates[row['g']] if row and row['g'] is not None else None
                 key = (path, row, gate, cw)
                 if region.update(key, self.start_slot_tile, cw, path, row, gate):
                     region.obj.set_size(cw + 6, 70)
-                    region.obj.set_pos(X0 - 3 + (i % 2) * (cw + G), (240 if compact else 312) - 3 + (i // 2) * 72)
+                    region.obj.set_pos(X0 - 3 + (i % 2) * (cw + G), CHOICE_Y - 3 + (i // 2) * CHOICE_PITCH)
                     changed = True
             problem = self.first_slot_problem(rows)
             meta_failed = (m or {}).get('failed')
@@ -4069,24 +4071,29 @@ class App:
 
         self.current.parts.append(refresh)
 
-    def start_header(self, parent, path, m, compact):
+    def start_header(self, parent, path, m):
         if not path:
             return
         w = CW - 272
-        name_text(parent, short_name(path), 0, 0, 'title', w, 2)
+        start_title(parent, short_name(path), w, tap, lambda: self.show_start_filename(path))
+        label_y = baseline(220, 'caption') - BODY_Y
         if m is None:
             for i in range(3):
-                box(parent, i * 132, 109, 64, 20, bg=S, r=4)
+                box(parent, i * 132, label_y - lh('body_s'), 64, 20, bg=S, r=4)
             return
         if m.get('failed'):
             return
         values = (dur(m['time']) if m.get('time') else '', '%d g' % round(num(m['weight'])) if m.get('weight') else '',
                   str(m['layers']) if m.get('layers') else '')
-        label_y = baseline(220, 'caption') - BODY_Y if compact else 109 + lh('body_s')
         for i, (label, value) in enumerate(zip(('Time', 'Filament', 'Layers'), values)):
             x = i * 132
             text(parent, value or '\u2014', x, label_y - lh('body_s'), 'body_s', width=120)
             text(parent, label, x, label_y, 'caption', TX3, width=120)
+
+    def show_start_filename(self, path):
+        panel, close = self.open_overlay(80, 84, 640, 312)
+        self.overlay_scroll = filename_scroll(panel, os.path.basename(path), MOTION)
+        button(panel, 24, 224, 592, 64, 'Close', 's2', cb=close)
 
     def start_slot_tile(self, parent, cw, path, row, gate):
         if row is None:
