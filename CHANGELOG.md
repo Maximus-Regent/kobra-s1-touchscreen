@@ -67,6 +67,7 @@ Every PR updates the `Unreleased` section.
 
 ### Fixed
 
+- Preserve the Home hero frame when reopening Home during a print, without scheduling hero decodes.
 - Keep the current print speed visible in Tune, including speeds between presets, and give the Print
   action a short caption that stays in place while a setting is pending.
 - Clarify live Print progress with a finishing state, a day on overnight estimates, and separate heat-up labels.

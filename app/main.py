@@ -3378,6 +3378,9 @@ class App:
         def front():
             return self.frame_pending == 'start' or self.printing()
 
+        def frozen():
+            return self.printmode.enabled and self.printing()
+
         def can_animate():
             active = lv.screen_active()
             return (not self.printmode.lean and not front() and active is not None and active._pointer == view.root._pointer
@@ -3404,8 +3407,13 @@ class App:
         widget_event(view.root, lambda _: hero.suspend(), lv.EVENT_CODE.SCREEN_UNLOADED)
         view.wake_deadline = hero.wake_deadline
         view.snapshot_busy = lambda: hero.boot_frozen or hero.phase != 'idle' or hero.timer is not None
-        view.snapshot_key = lambda: (0 if front() else hero.frame, bool(self.moon.light), colour(),
-                                     hero.ok and hero.image is not None, face_status())
+
+        def snapshot_key():
+            pose = ((hero.frame, hero.variant, hero.color) if frozen() else
+                    (0 if front() else hero.frame, bool(self.moon.light), colour()))
+            return (*pose, hero.ok and hero.image is not None, face_status())
+
+        view.snapshot_key = snapshot_key
         face = None
         face_job = None
 
@@ -3431,7 +3439,8 @@ class App:
             active = lv.screen_active()
             if self.modal_open() and active is not None and active._pointer == view.root._pointer:
                 return False
-            changed = hero.update(colour(), allow_intro=False, front=front())
+            # Keep the decoded pose pinned when Print's Menu reopens Home.
+            changed = not frozen() and hero.update(colour(), allow_intro=False, front=front())
             return (self.first_frame_rendered and update_face()) or changed
 
         view.parts.append(retain_hero)
@@ -3440,7 +3449,7 @@ class App:
         def update_hero():
             nonlocal next_tint
             safe = self.printmode.speculative and not self.touching() and not self.memory_pressure
-            if hero.boot_frozen or self.modal_open():
+            if hero.boot_frozen or self.modal_open() or frozen():
                 return
             if self.printmode.lean and not hero.needs_live_frame:
                 return
