@@ -77,6 +77,55 @@ def check_dark_pixels(pixels):
         assert .115 < relative_luma < .126, (original, rendered)
 
 
+def check_3mf_fallback(work, moon, thumbs):
+    path = work / 'damaged-preview.gcode.3mf'
+    large = work / 'preview-0.png'
+    small = work / 'preview-0-small.png'
+    # Keep a valid IHDR so the corruption is only found during full decode.
+    corrupt = large.read_bytes()[:33]
+
+    def pack(large_png, extra_bad=0):
+        with ZipFile(path, 'w') as archive:
+            archive.writestr('Metadata/slice_info.config', '<config/>')
+            archive.writestr('Metadata/plate_1.gcode', '; total layer number: 240')
+            archive.writestr('Metadata/plate_1_512x512.png', large_png)
+            for index in range(extra_bad):
+                archive.writestr(f'Metadata/plate_1_bad{index}.png', corrupt)
+            archive.write(small, 'Metadata/plate_1.png')
+
+    pack(corrupt, extra_bad=2)
+    exhausted = moon._meta_3mf(path.name, lambda: None)
+    assert exhausted['layers'] == 240 and 'thumb' not in exhausted
+    pack(corrupt)
+    stat = path.stat()
+    revision = (path.name, stat.st_mtime_ns, stat.st_size)
+    legacy = Path(moon.CACHE) / f'{moon._tag(*revision)}_thumb_plate.png'
+    legacy.parent.mkdir(exist_ok=True)
+    legacy.write_bytes(corrupt)
+    with patch.object(thumbs, 'available_kib', return_value=0):
+        deferred = moon._meta_3mf(path.name, lambda: None)
+    assert deferred['layers'] == 240 and deferred['_preview_deferred']
+    assert 'thumb' not in deferred
+    selected = moon._meta_3mf(path.name, lambda: None)
+    assert selected['_revision'] == revision and selected['layers'] == 240
+    assert selected['thumb_w'] == selected['thumb_h'] == 288
+    cached = Path(selected['thumb'])
+    assert cached.read_bytes() == small.read_bytes()
+    identity = cached.stat().st_ino
+    assert moon._meta_3mf(path.name, lambda: None) == selected
+    assert cached.stat().st_ino == identity
+    assert not list(cached.parent.glob('*.tmp'))
+
+    pack(large.read_bytes())
+    fixed = moon._meta_3mf(path.name, lambda: None)
+    assert fixed['_revision'] != revision and fixed['thumb'] != selected['thumb']
+    assert fixed['thumb_w'] == fixed['thumb_h'] == 512
+    assert Path(fixed['thumb']).read_bytes() == large.read_bytes()
+    moon._prune_cache({moon._tag(*fixed['_revision'])})
+    assert not cached.exists() and not legacy.exists() and Path(fixed['thumb']).exists()
+    print('3MF preview fallback, memory deferral, attempt cap and cache identity passed')
+
+
 def run(base, output, repeats, prefetch, native_scaler):
     checks_path = Path(__file__).with_name('check-growth-deadline.py')
     spec = importlib.util.spec_from_file_location('growth_checks', checks_path)
@@ -140,6 +189,7 @@ def run(base, output, repeats, prefetch, native_scaler):
             selected = moon._meta_3mf('plate.gcode.3mf', lambda: None)
             assert selected['thumb_w'] == 512 and selected['layers'] == 240
             assert Path(selected['thumb']).read_bytes() == (work / 'preview-0.png').read_bytes()
+            check_3mf_fallback(work, moon, thumbs)
             # Alpha-zero RGB is irrelevant. Smaller sources retain their exact footprint.
             red = bytes((20, 30, 180, 255))
             transparent_a = bytes((1, 2, 3, 0))

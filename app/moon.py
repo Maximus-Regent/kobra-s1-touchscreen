@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from thumbs import plate_preview
+from thumbs import PlatePreviewDeferred, extract_plate_preview
 from moonwire import PING, PONG, TEXT, WebSocket
 from print_tune import PRESET_FACTORS
 from ui_priority import CORE_HEATERS, heaters
@@ -26,6 +26,8 @@ from ui_priority import CORE_HEATERS, heaters
 BASE = os.environ.get('KOBRA_MOONRAKER', 'http://127.0.0.1:7125')
 GCODES = '/userdata/app/gk/printer_data/gcodes'
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cache')
+# The old extraction cache could contain a PNG checked only by its header.
+PLATE_PREVIEW_SUFFIX = '_thumb_plate_v2.png'
 
 # Print/firmware transitions can preempt any screen. Subscribe to progress and
 # duration while active even when browsing, so Done can report the final job.
@@ -353,19 +355,16 @@ def _read_3mf(path, z, stat, wait):
         mm = re.search(r'filament change(?:s| times)?:\s*(\d+)', head, re.I)
         if mm:
             out['swaps'] = int(mm.group(1))
-    preview = plate_preview(z, plate, z.infolist(), wait)
+    tag = _tag(path, stat.st_mtime_ns, stat.st_size)
+    dst = os.path.join(CACHE, tag + PLATE_PREVIEW_SUFFIX)
+    try:
+        preview = extract_plate_preview(z, plate, dst, wait)
+    except PlatePreviewDeferred:
+        # Keep the print plan available while the preview waits for memory.
+        out['_preview_deferred'] = True
+        return out
     if preview is not None:
-        entry, w, h = preview
-        os.makedirs(CACHE, exist_ok=True)
-        tag = _tag(path, stat.st_mtime_ns, stat.st_size)
-        dst = os.path.join(CACHE, f'{tag}_thumb_plate.png')
-        if not os.path.exists(dst):
-            wait()
-            data = z.read(entry)
-            wait()
-            with open(dst + '.tmp', 'wb') as f:
-                f.write(data)
-            os.replace(dst + '.tmp', dst)
+        w, h = preview
         out.update(thumb=dst, thumb_w=w, thumb_h=h, thumbnail_variants=[(dst, w, h)])
     return out
 
@@ -399,7 +398,9 @@ def _tag(path, mtime, size):
 def _prune_cache(keep):
     try:
         for n in os.listdir(CACHE):
-            if n.endswith(('_thumb.png', '_thumb_small.png', '_thumb_plate.png')) and n.rsplit('_thumb', 1)[0] not in keep:
+            if n.endswith('_thumb_plate.png') or (
+                    n.endswith(('_thumb.png', '_thumb_small.png', PLATE_PREVIEW_SUFFIX))
+                    and n.rsplit('_thumb', 1)[0] not in keep):
                 os.remove(os.path.join(CACHE, n))
     except Exception:
         pass
@@ -1018,7 +1019,7 @@ class Moon:
         revision = file_revision(f) if f else (path, 0, 0)
         m = self._meta.get(path)
         missing = [k for k in ('thumb', 'thumb_small') if m and m.get(k) and not os.path.isfile(m[k])]
-        fresh = m is not None and m.get('_revision') == revision and not missing
+        fresh = m is not None and m.get('_revision') == revision and not missing and not m.get('_preview_deferred')
         if not fresh and path not in self._queued and time.time() - self._meta_fail.get(path, 0) > 20:
             self._queued.add(path)
             self._want.put(path)
@@ -1053,6 +1054,11 @@ class Moon:
     def _meta_loop(self):
         _lower_worker_priority()
         wait = self._meta_ready.wait
+
+        def needs_metadata(revision):
+            meta = self.file_metadata(revision)
+            return meta is None or meta.get('_preview_deferred', False)
+
         while True:
             try:
                 path = self._want.get_nowait()
@@ -1063,12 +1069,12 @@ class Moon:
                 if self.prefetch_idle is not None and not self.prefetch_idle():
                     wanted = tuple(entry for entry in wanted if self.prefetch_visible(entry[0]))
                 candidate = next((entry for entry in wanted
-                                  if self.file_metadata(entry) is None and
+                                  if needs_metadata(entry) and
                                   time.time() - self._meta_fail.get(entry[0], 0) > 20), None)
                 if candidate is None:
                     outstanding = bool(self._files_meta_wanted)
                     if self.prefetch_idle is not None:
-                        outstanding = any(self.file_metadata(entry) is None for entry in self._files_meta_wanted)
+                        outstanding = any(needs_metadata(entry) for entry in self._files_meta_wanted)
                     try:
                         path = self._want.get(timeout=1 if outstanding else None)
                     except queue.Empty:
@@ -1096,7 +1102,10 @@ class Moon:
                     continue
                 remember_metadata(self._meta, path, m)
                 published = True
-                self._meta_fail.pop(path, None)
+                if m.get('_preview_deferred'):
+                    remember_metadata(self._meta_fail, path, time.time())
+                else:
+                    self._meta_fail.pop(path, None)
             except Exception as e:   # not cached: retried after 20 s (e.g. metadata still being extracted)
                 log.warning('meta %s: %s', path, e)
                 remember_metadata(self._meta_fail, path, time.time())

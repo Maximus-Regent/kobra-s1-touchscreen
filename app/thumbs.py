@@ -21,26 +21,97 @@ PARTIAL = re.compile(rb"[\x01-\xfe]+")
 CACHE_FILE = re.compile(r"[A-Za-z0-9.-]+-[0-9a-f]{16}_-?\d+_\d+x\d+_r\d+_[0-9a-f]{6}_[0-9a-f]{6}(?:_b\d+)?_v[123]\.bin")
 
 
-def plate_preview(archive, plate, entries, wait):
-    """Choose the highest-resolution PNG render of the selected slicer plate."""
-    pattern = re.compile(rf'Metadata/{re.escape(plate)}(?:_[A-Za-z0-9-]+)*\.png$', re.I)
-    best = None
-    for entry in entries:
-        if not pattern.fullmatch(entry.filename) or entry.file_size > 4 * MAX_PIXELS:
-            continue
-        wait()
-        with archive.open(entry) as source:
-            head = source.read(24)
-        if len(head) != 24 or head[:16] != PNG_SIGNATURE + b'\0\0\0\rIHDR':
-            continue
+PLATE_PREVIEW_ATTEMPTS = 3
+
+
+class PlatePreviewDeferred(Exception):
+    """The selected preview can be retried when there is room to decode it."""
+
+
+def _png_dimensions(head):
+    if len(head) == 24 and head[:16] == PNG_SIGNATURE + b'\0\0\0\rIHDR':
         width, height = struct.unpack_from('>II', head, 16)
-        area = width * height
-        if not (0 < area <= MAX_PIXELS and width <= 0x3FFF and height <= 0xFFFF):
+        if 0 < width * height <= MAX_PIXELS and width <= 0x3FFF and height <= 0xFFFF:
+            return width, height
+    return None
+
+
+def _plate_previews(archive, plate, wait, invalid_entry):
+    """Rank a bounded set of size-eligible PNGs for the selected slicer plate."""
+    from heapq import nlargest
+
+    pattern = re.compile(rf'Metadata/{re.escape(plate)}(?:_[A-Za-z0-9-]+)*\.png$', re.I)
+    default = f'Metadata/{plate}.png'.lower()
+
+    def candidates():
+        for entry in archive.infolist():
+            if not pattern.fullmatch(entry.filename) or entry.file_size > 4 * MAX_PIXELS:
+                continue
+            wait()
+            try:
+                with archive.open(entry) as source:
+                    dimensions = _png_dimensions(source.read(24))
+            except invalid_entry:
+                continue
+            if dimensions is not None:
+                width, height = dimensions
+                yield (width * height, entry.filename.lower() == default), entry
+
+    return [entry for _, entry in nlargest(PLATE_PREVIEW_ATTEMPTS, candidates(), key=lambda item: item[0])]
+
+
+def extract_plate_preview(archive, plate, path, wait):
+    """Publish the first decodable preview atomically and return its dimensions."""
+    try:
+        with open(path, 'rb') as cached:
+            dimensions = _png_dimensions(cached.read(24))
+        if dimensions is not None:
+            return dimensions
+    except FileNotFoundError:
+        pass
+
+    import shutil
+    import tempfile
+    import zipfile
+    import zlib
+
+    from thumb_cache import MIN_AVAILABLE_KIB, PngDecoder, available_kib
+
+    invalid_entry = (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error)
+    entries = _plate_previews(archive, plate, wait, invalid_entry)
+    if not entries:
+        return None
+    try:
+        decoder = PngDecoder()
+    except (OSError, AttributeError):
+        return None
+
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    for entry in entries:
+        wait()
+        temp = tempfile.NamedTemporaryFile(dir=directory, suffix='.tmp', delete=False)
+        try:
+            with temp, archive.open(entry) as source:
+                shutil.copyfileobj(source, temp, length=64 * 1024)
+            wait()
+            decoded = decoder.decode_path(temp.name, overhead_kib=512,
+                                          admit=lambda kib: available_kib() >= MIN_AVAILABLE_KIB + kib)
+            if decoded is None:
+                raise PlatePreviewDeferred
+            dimensions = decoded[1:]
+            del decoded
+            wait()
+            os.replace(temp.name, path)
+            return dimensions
+        except (*invalid_entry, ValueError):
             continue
-        rank = (area, entry.filename.lower() == f'Metadata/{plate}.png'.lower())
-        if best is None or rank > best[0]:
-            best = rank, entry, width, height
-    return best[1:] if best else None
+        finally:
+            try:
+                os.unlink(temp.name)
+            except FileNotFoundError:
+                pass
+    return None
 
 
 def _read_png(path):

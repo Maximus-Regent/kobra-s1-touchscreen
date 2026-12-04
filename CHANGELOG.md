@@ -83,6 +83,8 @@ Every PR updates the `Unreleased` section.
   Keep the progress marker inside the bar and use the same percentages on Home and Print.
 - Keep rapid Files rail returns animated after the first visible thumbnail batch by refreshing the cached frame from scanout.
 
+- Require 64 MiB of free flash before warming a rich tint pack to leave room for print files and logs.
+- Fall back to a smaller embedded 3MF plate preview when the largest image is corrupt.
 - Fit Home print progress and time remaining on two fixed lines with 16 px of card padding.
 - Skip five-second telemetry refreshes on idle browse tabs. Keep the fallback during an active print or on Done.
 - Show the no-preview icon on Print when the file's metadata arrives without a preview.
