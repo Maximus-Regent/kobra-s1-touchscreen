@@ -115,15 +115,16 @@ def run(work):
                 return
             time.sleep(.005)
 
-    def visible_labels(obj):
-        if not obj.has_flag(lv.OBJ_FLAG.HIDDEN):
-            if isinstance(obj, lv.label):
-                yield obj.get_text()
-            for i in range(obj.get_child_count()):
-                yield from visible_labels(obj.get_child(i))
+    def text_objects(obj):
+        if obj.has_flag(lv.OBJ_FLAG.HIDDEN):
+            return
+        if isinstance(obj, lv.label):
+            yield obj
+        for i in range(obj.get_child_count()):
+            yield from text_objects(obj.get_child(i))
 
     def expect(label, shown=True):
-        labels = tuple(' '.join(value.split()) for value in visible_labels(app.scr))
+        labels = tuple(' '.join(label.get_text().split()) for label in text_objects(app.scr))
         assert any(label in value for value in labels) == shown, (label, labels)
 
     def contact(seconds, x=136, y=428):
@@ -145,9 +146,48 @@ def run(work):
         for text in ('Tap Filament, then Load.', 'Spool present', 'not loaded', 'load spool', 'Slot 2 loaded.'):
             expect(text, shown=False)
 
+    def return_target():
+        app.scr.update_layout()
+        control = next(label for label in text_objects(app.scr) if label.get_text() == 'Print')
+        control = control.get_parent()
+        assert control.has_flag(lv.OBJ_FLAG.CLICKABLE)
+        area = lv.area()
+        control.get_click_area(area)
+        bounds = area._pointer[0]
+        return bounds.x1, bounds.y1, bounds.x2 + 1, bounds.y2 + 1
+
+    def check_return():
+        nonlocal touch
+        version = app.moon.command_version
+        contact(.12, x=352, y=428)
+        assert app.view == ('browse', 'filament')
+        target = return_target()
+        left, top, right, bottom = target
+        assert right - left >= 64 and bottom - top >= 64
+        assert right <= main.RAIL_W and bottom <= main.ACT_Y  # Clear of slot rows and Print's Resume hold.
+        touch = ((left + right) // 2, top + 1, True)
+        pump(.12)
+        touch = (136, 428, True)  # Slide across to the Print screen's Resume position.
+        pump(1.1)
+        touch = (136, 428, False)
+        pump(.6)
+        assert app.view == ('browse', 'filament')
+        assert app.moon.command_version == version
+
+        for y in (top, bottom - 1):
+            contact(.12, x=(left + right) // 2, y=y)
+            assert app.view == ('print', 'print')
+            assert app.moon.command_version == version
+            if y == top:
+                contact(.12, x=352, y=428)
+                assert app.view == ('browse', 'filament')
+        return target
+
     pump(.6)
     expect('Slot 2 ran out of filament.')
     expect('Resume anyway')
+    empty_return = check_return()
+    print(f'Print return control {empty_return}: top and bottom edges navigate, slide to Resume sends nothing')
     contact(.12)
     expect_posts('Tap with an empty slot', 0)
     contact(.6)
@@ -199,6 +239,7 @@ def run(work):
         expect('Slot 2 loaded. Tap Resume.', shown=load_succeeds)
         expect('ACE busy', shown=False)
 
+    assert check_return() == empty_return, 'Recovery moved the return control after Load'
     contact(.12)
     expect_posts('Tap after a confirmed app Load', 1)
     app.moon._publish_state(runout)
