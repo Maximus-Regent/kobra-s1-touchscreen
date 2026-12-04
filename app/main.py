@@ -90,6 +90,7 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_RIM,
                      status_lines, text, ty, wrap)
 from controls_layout import controls_tabs, move_status
 from spool_pixels import SPOOL_SIZES, colored_spool
+from catalogue_ui import catalogue_state, done_actions, files_status_panel, rerun_state
 from touch_gesture import Contact
 from start_review import draw_unverified_hint, metadata_unverified, printer_ready, reject_start, review_button, start_allowed
 from start_layout import CHOICE_PITCH, CHOICE_Y, PREVIEW_H, draw_pending_choices, draw_slot_colors, filename_scroll, start_title
@@ -3714,11 +3715,6 @@ class App:
             mark.center()
             tap(arrow, lambda delta=delta: self.files_turn(delta), S2, ext=8)
             arrows[delta] = arrow, mark
-        empty = box(self.scr, 120, 184, 664, 170)
-        mark = icon(empty, IC['folder'], 0, 0, 48, TX3)
-        mark.align(lv.ALIGN.TOP_MID, 0, 0)
-        heading = text(empty, '', 0, 64, 'title', width=CW, align='center')
-        hint = text(empty, SLICER_HINT, 0, 100, 'caption', TX2, width=CW, align='center', lines=2)
         width = 664
         pitch = width + G
         viewport = scroll_clip(self.scr, 120, 128, width, 336)
@@ -3734,6 +3730,7 @@ class App:
         view.files_arrows = {delta: item[0] for delta, item in arrows.items()}
         view.files_ready = None
         previous = None
+        refresh_status = files_status_panel(self, Region, button, count, SLICER_HINT)
 
         def refresh():
             nonlocal previous
@@ -3744,22 +3741,17 @@ class App:
             rows, visible = self.request_files_window(shown=self.view == view.key)
             total = len(self.moon.files)
             pages = max(1, (total + FILES_PAGE_SIZE - 1) // FILES_PAGE_SIZE)
-            loading = not total and not self.moon.files_ready
-            ip = self.moon.net.get('ip') if not total and not loading else None
-            toolbar = total, self.sort, self.files_page, pages, loading, ip
+            state = catalogue_state(self.moon)
+            ip = self.moon.net.get('ip') if not total and state == 'ready' else None
+            toolbar = total, self.sort, self.files_page, pages, state, ip
             changed = toolbar != previous
             if changed:
-                self.setx('files_count', count, '%d file%s' % (total, '' if total == 1 else 's'))
+                refresh_status(total, state, ip)
                 by_name = self.sort == 'name'
                 self.setx('files_sort', sort_label, 'A to Z' if by_name else 'Newest')
                 files_hidden(newest, by_name)
                 files_hidden(alphabetical, not by_name)
                 self.setx('files_number', number, '%d / %d' % (self.files_page + 1, pages))
-                if not total:
-                    self.setx('files_empty_heading', heading, 'Loading files…' if loading else 'No print files yet')
-                    self.setx('files_empty_hint', hint, SLICER_HINT.replace('the printer', ip) if ip else SLICER_HINT)
-                    files_hidden(hint, loading)
-                files_hidden(empty, total != 0)
                 files_hidden(count, not total)
                 files_hidden(sort, not total)
                 files_hidden(pager, pages == 1)
@@ -5307,38 +5299,27 @@ class App:
         detail = text(self.scr, '', FX, 236, 'body', TX2, width=496)
         icon(self.scr, 'bed', FX, 294 - IC_S // 2, IC_S, TX3)
         bed = text(self.scr, '', FX + IC_S + 8, ty(294, 'body_s'), 'body_s', TX, width=480)
-        actions = Region(self.scr, FX, ACT_Y, 572, ACT_H)
+        actions = Region(self.scr, FX, ACT_Y - 40, 572, ACT_H + 40)
         button(self.scr, FX + 580, ACT_Y, 188, ACT_H, 'Home', 'n', 'home',
                cb=lambda: (self._dismiss_done(), self.nav('home')))
         known, present = None, False
 
-        def missing(fn):
+        def availability(fn):
             nonlocal known, present
             files = self.moon.files
             if known is None or known[0] != fn or known[1] is not files:
                 present = any(f['path'] == fn for f in files)
                 known = fn, files
-            return self.moon.files_loaded and not present
+            return rerun_state(self.moon, present)
 
         def open_files():
             self._dismiss_done()
             self.nav('files')
 
-        def draw_actions(parent, fn, unavailable):
-            def print_again():
-                if missing(fn):
-                    open_files()
-                else:
-                    self._dismiss_done()
-                    self.open_start(fn)
-
-            if unavailable:
-                button(parent, 0, 0, 376, ACT_H, 'Files', 'pri', 'folder', cb=open_files)
-                text(parent, 'Original file\nunavailable', 400, ACT_H // 2 - lh('caption'), 'caption', TX2,
-                     width=156, lines=2)
-            else:
-                button(parent, 0, 0, 376, ACT_H, 'Print again', 'pri', 'again', cb=print_again)
-                button(parent, 384, 0, 188, ACT_H, 'Files', 'n', 'folder', cb=open_files)
+        def print_again(fn):
+            if availability(fn) == 'present':
+                self._dismiss_done()
+                self.open_start(fn)
 
         def draw_title(parent, fn, ok):
             heading = 'DONE' if ok else 'STOPPED'
@@ -5357,8 +5338,9 @@ class App:
             metadata = self.meta(fn)
             changed = thumb.update((metadata, thumbnail_key(metadata)), draw_thumb, metadata)
             changed = title.update((fn, ok), draw_title, fn, ok) or changed
-            unavailable = missing(fn)
-            changed = actions.update((fn, unavailable), draw_actions, fn, unavailable) or changed
+            state = availability(fn)
+            changed = actions.update((fn, state), done_actions, button, state,
+                                     lambda: print_again(fn), open_files) or changed
             elapsed(dur(lp.get('duration') or 0))
             if ok:
                 value = 'Finished at %s' % clock(lp.get('end'))

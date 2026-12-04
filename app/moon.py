@@ -500,6 +500,9 @@ class Moon:
         self.files = []            # [{'path','modified','size'}], newest first
         self.files_ready = False
         self.files_loaded = False  # At least one successful Moonraker file-list read.
+        self.files_failed = False
+        self.files_retrying = False
+        self._files_listing = False
         self.cache_dir = CACHE
         self._by_path = {}
         self._files_lock = threading.Lock()
@@ -670,6 +673,9 @@ class Moon:
                 self.refresh_files()
                 self._last_local = time.monotonic()
             else:
+                if 'files_retry' in work:
+                    self.refresh_files(include_history=False)
+                    self._last_local = time.monotonic()
                 if 'history' in work:
                     self.refresh_history()
                 if self._view in FILE_VIEWS and time.monotonic() - self._last_local >= LOCAL_REFRESH:
@@ -1016,11 +1022,28 @@ class Moon:
             self._last_files_request = now
             self._schedule_refresh('files')
 
-    def refresh_files(self):
+    def retry_files(self):
+        """Join a scheduled or active file-list read, or queue one on the refresh worker."""
+        with self._refresh:
+            state = self.state
+            if (not self.files_failed or self.files_retrying
+                    or not state.get('online') or state.get('stale')):
+                return
+            self.files_retrying = True
+            self.files_ver += 1
+            if not self._files_listing and 'files' not in self._refresh_work:
+                self._refresh_work.add('files_retry')
+                self._refresh.notify()
+        self.notify()
+
+    def refresh_files(self, *, include_history=True):
         """Blocking - call from a worker thread (or use send('refresh'))."""
         self._last_files = time.monotonic()
         with self._files_lock:
-            loaded = self.files_loaded
+            with self._refresh:
+                self._files_listing = True
+                self._refresh_work.discard('files_retry')
+            failed = False
             try:
                 rows = _req('/server/files/list', params={'root': 'gcodes'})['result']
                 if not isinstance(rows, list):
@@ -1035,18 +1058,26 @@ class Moon:
                             out[name] = record
                 if rows and not out:
                     raise MoonError('File list contained no valid records')
-                loaded = True
             except Exception as e:
+                failed = True
                 log.warning('files: %s', e)
                 out = dict(self._by_path)  # Keep the last good catalog on a failed read.
-            self._scan_local_files(out)
-            self._publish_files(out)
-            if not self.files_ready or loaded != self.files_loaded:
-                self.files_ready = True
-                self.files_loaded = loaded
-                self.files_ver += 1
-                self.notify()
-        self.refresh_history()
+            try:
+                self._scan_local_files(out)
+                self._publish_files(out)
+            finally:
+                with self._refresh:
+                    changed = not self.files_ready or failed != self.files_failed or self.files_retrying
+                    self.files_loaded = self.files_loaded or not failed
+                    self.files_failed = failed
+                    self.files_ready = True
+                    self.files_retrying = self._files_listing = False
+                    if changed:
+                        self.files_ver += 1
+                if changed:
+                    self.notify()
+        if include_history:
+            self.refresh_history()
 
     def refresh_local_files(self):
         """Reconcile files the local slicer writes without Moonraker notifications."""
