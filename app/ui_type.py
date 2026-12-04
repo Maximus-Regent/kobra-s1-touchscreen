@@ -77,13 +77,14 @@ _FONT_NAME = {'stop': 'square', 'tune': 'gauge', 'home': 'house', 'filament': 'd
 
 # ---------------------------------------------------------------- fonts
 _fonts = {}
+_fallback_views = {}
 WEIGHTS = {'m': 'Medium', 's': 'SemiBold', 'b': 'Bold', 'x': 'ExtraBold'}
 CJK = os.environ.get('KOBRA_CJK_FONT', '/ac_lib/lib/qt/fonts/NotoSansHans-Medium.otf')
 FILENAME_FACES = {'arabic': 'Filename-Arabic.ttf', 'hebrew': 'Filename-Hebrew.ttf'}
 LUCIDE = os.path.join(HERE, 'assets', 'lucide-sub.ttf')
 
 
-def font(size, w='m'):
+def native_font(size, w):
     k = (size, w)
     if k not in _fonts:
         if PROFILE_STARTUP:
@@ -95,6 +96,16 @@ def font(size, w='m'):
         if PROFILE_STARTUP:
             startup_event('font %s %d px loaded (%.1fms)' % (w, size, (time.monotonic() - begin) * 1000))
     return _fonts[k]
+
+
+def is_fallback(weight):
+    return weight in FILENAME_FACES or weight == 'cjk'
+
+
+def font(size, w='m'):
+    if is_fallback(w):
+        return fallback_view(size, w)
+    return native_font(size, w)
 
 
 # ---------------------------------------------------------------- icons (pixel-fitted alpha bitmaps)
@@ -373,13 +384,58 @@ def middle_ellipsis(s, width, ink_width):
 _filename_faces = {}
 
 
-def filename_face_for_script(size, weight, script_name):
-    """Route only plausible glyphs to each TinyTTF face.
+def font_view(native, get_glyph):
+    view = lv.font.__new__(lv.font)
+    view._pointer = lv.ffi.new('lv_font_t *')
+    view._pointer[0] = native[0]
+    view._pointer.get_glyph_dsc = get_glyph
+    return view, get_glyph  # Keep the callback alive while LVGL holds the view.
 
-    TinyTTF probes a missing glyph as a failed cache allocation. Filter by
-    script before entering its caches, including when LVGL measures the label.
-    The font views borrow the original descriptors and their bounded caches.
-    """
+
+def fallback_view(size, weight, *, filename=False):
+    """Keep metrics and LVGL pointers stable while the native face can be shed."""
+    key = size, weight, filename
+    if key not in _fallback_views:
+        original = native_font(size, weight)
+        if original is None:
+            return None
+        native = original._pointer
+        from filename_text import script
+
+        @lv.ffi.callback(lv.ffi.typeof(native.get_glyph_dsc))
+        def glyph(view, out, code, next_code):
+            if filename:
+                if script(chr(code)) != weight:
+                    return False
+                if next_code and script(chr(next_code)) != weight:
+                    next_code = 0
+            if view.dsc == lv.ffi.NULL:
+                face = native_font(size, weight)
+                if face is None:
+                    return False
+                # Bitmap and release callbacks also read the resolved font's descriptor.
+                view.dsc = face._pointer.dsc
+            return native_glyph(view, out, code, next_code)
+
+        native_glyph = native.get_glyph_dsc
+        _fallback_views[key] = font_view(native, glyph)
+    return _fallback_views[key][0]
+
+
+def shed_fallback_fonts(fonts):
+    # Draw tasks are idle here. Clear every borrower before closing its
+    # TinyTTF streams and caches. A later glyph lookup reloads just that face.
+    for view, _ in _fallback_views.values():
+        view._pointer.dsc = lv.ffi.NULL
+    for key in tuple(fonts):
+        if is_fallback(key[1]):
+            face = fonts.pop(key)
+            if face:
+                lv.tiny_ttf_destroy(face)
+
+
+def filename_primary(size, weight):
+    """Route only plausible glyphs to TinyTTF, including during LVGL layout."""
     key = size, weight
     if key not in _filename_faces:
         from filename_text import script
@@ -392,17 +448,13 @@ def filename_face_for_script(size, weight, script_name):
 
         @lv.ffi.callback(lv.ffi.typeof(get_glyph))
         def glyph(face, out, code, next_code):
-            if script(chr(code)) != script_name:
+            if script(chr(code)) is not None:
                 return False
-            if next_code and script(chr(next_code)) != script_name:
+            if next_code and script(chr(next_code)) is not None:
                 next_code = 0  # kerning is meaningful within a face only
             return get_glyph(face, out, code, next_code)
 
-        view = lv.font.__new__(lv.font)
-        view._pointer = lv.ffi.new('lv_font_t *')
-        view._pointer[0] = native[0]
-        view._pointer.get_glyph_dsc = glyph
-        _filename_faces[key] = view, glyph
+        _filename_faces[key] = font_view(native, glyph)
     return _filename_faces[key][0]
 
 
@@ -415,13 +467,13 @@ def filename_face(value, token):
         return font(size, weight)
     # Use Inter's ascent and baseline for mixed text. The vendor CJK face's
     # own baseline offset can place the first glyph row outside a CLIP label.
-    primary = filename_face_for_script(size, weight, None)
+    primary = filename_primary(size, weight)
     fallback = lv.ffi.NULL
     for name in ('cjk', 'hebrew', 'arabic'):
-        face = _filename_faces.get((size, name))
+        face = _fallback_views.get((size, name, True))
         face = face[0] if face else None
         if face is None and name in needed and (name != 'cjk' or os.path.isfile(CJK)):
-            face = filename_face_for_script(size, name, name)
+            face = fallback_view(size, name, filename=True)
         if face:
             face._pointer.fallback = fallback
             fallback = face._pointer
@@ -439,6 +491,13 @@ def plain_name_rows(value, width, lines, ink):
     return rows, False
 
 
+def filename_rtl(s):
+    if s.isascii():
+        return False
+    from filename_text import is_rtl
+    return is_rtl(s)
+
+
 def name_layout(s, token, width, lines=None, *, identify=False):
     """Return fitted visual lines, their font and whether content was elided."""
     if s.isascii() and (s.isprintable() or not s) and not identify:
@@ -446,22 +505,23 @@ def name_layout(s, token, width, lines=None, *, identify=False):
         rows, elided = plain_name_rows(s, width, lines, lambda value: measure(value, token, face))
         return rows, face, elided
 
-    from filename_text import fit, identifier, prepare, script
+    from filename_text import JOINERS, fit, identifier, prepare, script
 
     face = filename_face(s, token)
     dsc = lv.ffi.new('lv_font_glyph_dsc_t *')
     ink = lambda value: measure(value, token, face)
 
     def has_glyph(ch):
-        return ord(ch) < 128 or (not 0x1f000 <= ord(ch) <= 0x1faff and lv._lvgl.lv_font_get_glyph_dsc(face._pointer, dsc, ord(ch), 0)
+        return ord(ch) < 128 or (lv._lvgl.lv_font_get_glyph_dsc(face._pointer, dsc, ord(ch), 0)
                                 and not dsc.is_placeholder)
 
-    parts, replaced = prepare(s, has_glyph)
-    if not replaced and not identify and not any(script(ch) for ch in s):
+    rtl = filename_rtl(s)
+    parts, replaced = prepare(s, has_glyph, rtl=rtl)
+    if not replaced and not identify and not any(ch in JOINERS or script(ch) for ch in s):
         rows, elided = plain_name_rows(s, width, lines, ink)
     else:
         identity = '[#' + identifier(s) + ']' if identify or replaced else ''
-        rows, elided = fit(parts, ink, width, lines, identity)
+        rows, elided = fit(parts, ink, width, lines, identity, rtl=rtl)
     if all(row.isascii() for row in rows):
         face = font(*T[token][:2])
     return rows, face, elided
@@ -470,7 +530,8 @@ def name_layout(s, token, width, lines=None, *, identify=False):
 def name_text(p, s, x, y, token, width, lines, color=TX, *, layout=None):
     """Draw the same visual lines and font that were used to fit the name."""
     rows, face, _ = layout or name_layout(s, token, width, lines)
-    l = token_text(p, '\n'.join(rows), x, y, token, color, width=width, lines=len(rows), face=face)
+    l = token_text(p, '\n'.join(rows), x, y, token, color, width=width, lines=len(rows), face=face,
+                   align='right' if filename_rtl(s) else None)
     l.set_long_mode(lv.LABEL_LONG_MODE.CLIP)
     if face == _filename_faces.get(T[token][:2], (None,))[0]:
         l.set_height(lh(token) * len(rows) + 2)
@@ -626,7 +687,7 @@ WARM_TEXT = {
 
 
 def create_font(path, size, weight):
-    limit = 64 if weight in FILENAME_FACES or weight == 'cjk' else CACHE_GLYPHS.get((size, weight))
+    limit = 64 if is_fallback(weight) else CACHE_GLYPHS.get((size, weight))
     if limit is None:
         return lv.tiny_ttf_create_file(path, size)
     return lv.tiny_ttf_create_file_ex(path, size, lv.FONT_KERNING.NORMAL, limit)
@@ -682,8 +743,9 @@ class GlyphWarmup:
             return False
         self.shed_for_pressure = True
         self.jobs = None
+        shed_fallback_fonts(self.fonts)
         for key, face in self.fonts.items():
-            if face and (key in CACHE_GLYPHS or key[1] in FILENAME_FACES or key[1] == 'cjk'):
+            if face and key in CACHE_GLYPHS:
                 # tiny_ttf resets both LRUs without changing the label's font pointer or metrics.
                 lv.tiny_ttf_set_size(face, key[0])
         return True

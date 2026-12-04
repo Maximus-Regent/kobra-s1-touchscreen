@@ -188,8 +188,10 @@ bundled faces.
 ```
 
 Set the optional KOBRA_HOST_CJK_FONT environment variable to the path of the vendor Noto Sans Hans
-font for the CJK filename arm. Without it, the matrix checks that CJK characters display legible
-Unicode hints. Both arms check the bundled Arabic and Hebrew fallback fonts.
+font for the CJK filename arm. Without it, the matrix checks the diamond placeholder for unsupported
+characters. Both arms check the bundled Arabic and Hebrew fallback fonts. Arabic vowel marks are
+not positioned by TinyTTF, and letters without Unicode presentation forms (including some Pashto
+and Sindhi letters) render unjoined.
 
 ## Documentation media
 

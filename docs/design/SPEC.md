@@ -241,7 +241,7 @@ in `LABEL TX3` with +1 tracking at x 16 and baseline y 40, and leaves the clock 
 - Card / tile: `S` r16, padding 16 (tiles 8 around a thumbnail, 12 for text).
 - Info card (not tappable): no fill, 2-px `S2` border, r16.
 - Problem: 3-px outline with matching detail and guidance. `BAD` denotes a blocking issue. `WARN` denotes a
-  mismatch or shared spool that can be overridden.
+  mismatch or shared slot that can be overridden.
 
 ### 3.7 Spool and slot
 - `spool(s, color)` uses a shaded native-size bitmap. The flange is 1.5–2 px, with top-left highlights

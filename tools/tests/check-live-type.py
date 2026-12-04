@@ -18,8 +18,13 @@ DIGITS = '0123456789'
 SPACE = '\u2007'
 
 
+def fallback_fds():
+    targets = (entry.resolve().name for entry in Path('/proc/self/fd').iterdir())
+    return {name for name in targets if name.startswith('Filename-')}
+
+
 def check(main, lv, app):
-    from ui_type import CACHE_GLYPHS, GlyphWarmup, WARM_TEXT
+    from ui_type import CACHE_GLYPHS, GlyphWarmup, WARM_TEXT, name_layout
 
     display = app.disp
     root = lv.obj(None)
@@ -60,6 +65,12 @@ def check(main, lv, app):
     assert '\u2026' in fitted.get_text() and fitted.get_text().endswith('.3mf'), repr(fitted.get_text())
     assert main.measure(fitted.get_text(), 'label') <= fitted.get_width()
 
+    # Warm another script without adding a visible label. Redrawing the Arabic
+    # label after shedding must reload only the face it actually uses.
+    main.name_text(root, 'می\u200cسازد.gcode', 16, 280, 'label', 175, 1)
+    name_layout('מחזיק', 'label', 175, 1)
+    assert fallback_fds() == {'Filename-Arabic.ttf', 'Filename-Hebrew.ttf'}
+
     warmup = GlyphWarmup(main._fonts, main.font)
     for _ in range(sum(len(value) for value in WARM_TEXT.values()) + 1):
         if warmup.jobs is None:
@@ -71,9 +82,13 @@ def check(main, lv, app):
     buffer = lv.ffi.buffer(HOST['host_lvgl'].keep[0])
     pixels = bytes(buffer)
     assert warmup.shed() and not warmup.shed()
+    assert not fallback_fds()
     root.invalidate()
     lv.refr_now(display)
     assert bytes(buffer) == pixels
+    assert fallback_fds() == {'Filename-Arabic.ttf'}
+    assert warmup.recover() and warmup.shed()
+    assert not fallback_fds()
 
 
 def check_home(main, moon, lv):

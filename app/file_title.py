@@ -3,7 +3,7 @@
 from collections import OrderedDict
 from sys import getsizeof
 
-from ui_type import T, filename_face, font, lh, name_layout
+from ui_type import T, filename_face, filename_rtl, font, lh, lv, name_layout
 
 
 TITLE_CACHE_BYTES = 32 * 1024
@@ -135,5 +135,9 @@ def refresh_file_title(tile, path, app, short_name):
         tile.name.set_style_text_font(face, 0)
         tile.name.set_height(2 * lh('label') + (2 if face != font(18, 's') else 0))
         tile.title_face = face
+    rtl = filename_rtl(name)
+    if rtl != getattr(tile, 'title_rtl', False):
+        tile.name.set_style_text_align(lv.TEXT_ALIGN.RIGHT if rtl else lv.TEXT_ALIGN.AUTO, 0)
+        tile.title_rtl = rtl
     tile.name.set_text(title)
     return True
