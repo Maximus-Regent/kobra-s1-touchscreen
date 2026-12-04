@@ -481,6 +481,11 @@ def remember_metadata(cache, path, value):
         del cache[next(iter(cache))]
 
 
+def _unavailable_metadata():
+    return {'failed': True, 'time': None, 'weight': None, 'layers': None, 'swaps': None,
+            'tools': [{'t': 0, 'type': '', 'color': None}]}
+
+
 class Moon:
     def __init__(self, notify=lambda: None, defer_background=False):
         self.notify = notify
@@ -1000,7 +1005,7 @@ class Moon:
                 info = _req('/printer/info', timeout=2)['result']
                 firmware = version(info.get('firmware_version')) or version(info.get('software_version'))
                 rinkhals = rinkhals or version(info.get('rinkhals_version'))
-            except (OSError, ValueError, KeyError, TypeError, AttributeError, MoonError):
+            except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError, MoonError):
                 pass
         if not rinkhals:
             try:
@@ -1009,7 +1014,7 @@ class Moon:
                     if name.lower() == 'rinkhals':
                         rinkhals = version(entry.get('version'))
                         break
-            except (OSError, ValueError, KeyError, TypeError, AttributeError, MoonError):
+            except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError, MoonError):
                 pass
         if not self.versions_checked or self.versions != (firmware, rinkhals):
             self.versions = firmware, rinkhals
@@ -1196,7 +1201,7 @@ class Moon:
         if not path:
             return {}
         if not payload.path(path):
-            return None
+            return _unavailable_metadata()
         f = self._by_path.get(path)
         revision = file_revision(f) if f else (path, 0, 0)
         m = self._meta.get(path)
@@ -1207,8 +1212,7 @@ class Moon:
             self._want.put(path)
         if m is None and path in self._meta_fail:
             # couldn't read it: still printable, the owner just picks the slot
-            return {'failed': True, 'time': None, 'weight': None, 'layers': None, 'swaps': None,
-                    'tools': [{'t': 0, 'type': '', 'color': None}]}
+            return _unavailable_metadata()
         # Keep the plan and text available while the images are recreated. Returning
         # different image sources also invalidates the retained thumbnail regions.
         if missing:
