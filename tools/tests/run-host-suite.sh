@@ -107,6 +107,7 @@ run home-hero-print "$PYTHON" -B tools/tests/check-home-hero.py print
 run home-hero-start "$PYTHON" -B tools/tests/check-home-hero.py start
 run home-hero-start-cancel "$PYTHON" -B tools/tests/check-home-hero.py start-cancel
 check ace-pack
+check spool-pixels
 if ((!smoke)); then
     run thumbnails env LD_LIBRARY_PATH="$KOBRA_HOST_SWSCALE${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
         "$PYTHON" -B tools/tests/check-thumbnails.py app "$out/thumbnails" --repeats 4

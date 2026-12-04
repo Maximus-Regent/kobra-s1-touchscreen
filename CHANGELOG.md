@@ -37,6 +37,8 @@ Every PR updates the `Unreleased` section.
 - Keep Delete, Stop, Reboot and Stock screen labels readable while their hold buttons are pressed.
 - Read Home hero overlays for each pose together through one open pack, with per-read integrity checks.
 - Refresh Wi-Fi detail values in place and schedule idle glyph warm-up and heap trim independently.
+- Recolour spool icons in a native pixel kernel and bound their decoded cache by bytes to reduce first-paint
+  work on Start and Print.
 - Fail pull request checks on new or worse screen layout findings and verify CI dependency downloads by SHA-256.
 - Reuse a spare Home hero pixel buffer and stop the render timer when a held pose is settled.
 - Reverse #42’s glyph reset on entering Print. Keep warmed glyphs across Print and LEAN to improve
