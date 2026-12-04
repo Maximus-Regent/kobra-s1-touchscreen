@@ -471,8 +471,11 @@ def malformed_filename(f):
     f.change(print_stats={'state': 'complete'})
     f.wait(lambda: f.app.view[0] == 'done')
     assert f.app.last_print['file'] == ''
-    assert 'Original file\nunavailable' in f.labels()
-    assert 'Print again' not in f.labels()
+    assert f.main.rerun_state(f.client, False) == 'missing'
+    labels = tuple(f.labels())
+    assert 'Original file unavailable' in labels and 'Print again' in labels, labels
+    f.touch(204, 428, .12)
+    assert f.app.view[0] == 'done'
     assert f.posts == sent
 
 
