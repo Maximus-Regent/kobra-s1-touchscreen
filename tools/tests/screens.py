@@ -1096,6 +1096,32 @@ class Renderer:
         self.state(printer_state('printing'))
         self.shot('offline-retry-succeeded', 'print', labels=('PRINTING', 'Pause'))
 
+    def disabled_tile_cases(self):
+        app, moon = self.app, self.app.moon
+        self.state(printer_state('complete'))
+        app._dismiss_done()
+        self.state(printer_state())
+        app.ctl_tab = 'move'
+        app.nav('controls')
+        moon.busy['move'] = True
+        app.request_update()
+        self.shot('controls-move-homing-all-axes', 'controls', labels=('Homing…', 'Home all', 'Motors off'))
+        moon.busy.pop('move')
+
+    def last_print_filename_cases(self):
+        app = self.app
+        self.files(['Newer model.gcode.3mf', JOB])
+        state = printer_state('printing')
+        self.state(state)
+        state = dict(state, print_stats=dict(state['print_stats'], filename=''))
+        self.state(state)
+        self.state(dict(state, print_stats=dict(state['print_stats'], state='complete')))
+        self.shot('print-done-last-active-no-name', 'done', labels=('Lift handle', 'Print again'))
+
+        app.moon.history = [{'filename': JOB, 'exists': True}]
+        self.tap(688, 428)  # Home, without rerunning the print.
+        self.shot('home-after-last-active-no-name', 'home', labels=('LAST PRINT', 'Lift handle'))
+
     def material_cases(self):
         app, moon = self.app, self.app.moon
         materials = [
@@ -1196,6 +1222,8 @@ def render_worker(source, output):
             renderer.home_retry_cases()
             renderer.filename_followup_cases()
             renderer.reprint_catalogue_cases()
+            renderer.disabled_tile_cases()
+            renderer.last_print_filename_cases()
             renderer.check_threads('after final capture')
         finally:
             for path in work.glob('app.log*'):
