@@ -474,6 +474,8 @@ class Renderer:
         app.request_update()
         self.shot('start-four-tools-ready', 'start', labels=('Storage compartment', 'Slot 4'))
 
+        self.start_unverified_cases()
+
         app.nav('controls')
         self.shot('controls-temperature', 'controls', labels=('Nozzle', 'Bed'))
         app.ctl_tab = 'move'
@@ -712,6 +714,36 @@ class Renderer:
         self.state(printer_state('printing', mmu=mmu))
         app.back_to_print()
         self.shot('print-long-material', 'print', labels=('PC Blend',))
+
+    def start_unverified_cases(self):
+        app, moon = self.app, self.app.moon
+        supported = (Path(self.main.__file__).parent / 'start_review.py').is_file()
+        metadata = moon._meta.pop(JOB)
+        moon._meta_fail[JOB] = time.time()
+        app.open_start(JOB)
+        labels = ('Filament and slots unverified.', 'Review & start', 'Slot 1') if supported else ('Start print',)
+        self.shot('start-unreadable-details', 'start', labels=labels)
+        if supported:
+            self.tap(340, 428)
+        self.shot('start-unreadable-review', 'start', overlay=supported,
+                  labels=('Start without verified details?', 'Planned slot 1', 'Hold 1 s') if supported else ())
+
+        moon._meta[JOB] = metadata
+        moon._meta_fail.pop(JOB)
+        moon.meta_ver += 1
+        moon.notify()
+        self.shot('start-details-arrived', 'start', overlay=supported,
+                  labels=('File details or slot plan changed.', 'Close to review') if supported else ())
+        app.close_overlay()
+
+        moon._meta[JOB] = {**metadata, 'tools': [metadata['tools'][0], {**metadata['tools'][1], 'type': ''}]}
+        moon.meta_ver += 1
+        moon.notify()
+        app.render()
+        self.shot('start-partial-details', 'start', labels=labels)
+        moon._meta[JOB] = metadata
+        moon.meta_ver += 1
+        moon.notify()
 
     def thumbnail_cases(self):
         app, moon = self.app, self.app.moon

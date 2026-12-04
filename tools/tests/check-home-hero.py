@@ -278,7 +278,10 @@ def check_start(fixture, *, cancelled=False):
         state['print_stats'] = {'state': 'cancelled', 'filename': filename, 'print_duration': 12}
     fixture.publish(state)
     app.moon.files = [{'path': filename}]
-    app.moon._meta[filename] = {'_revision': (filename, 0, 0), 'time': 120}
+    app.moon._meta[filename] = {
+        '_revision': (filename, 0, 0), 'time': 120,
+        'tools': [{'t': 0, 'type': 'PLA', 'color': 0xff0000}],
+    }
     rear = hero.assets.count // 2
     fixture.drag(rear)
     frozen = hero.shown

@@ -91,6 +91,7 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_RIM,
 from controls_layout import controls_tabs, move_status
 from spool_pixels import SPOOL_SIZES, colored_spool
 from touch_gesture import Contact
+from start_review import draw_unverified_hint, metadata_unverified, printer_ready, reject_start, review_button, start_allowed
 from start_layout import CHOICE_PITCH, CHOICE_Y, PREVIEW_H, draw_pending_choices, draw_slot_colors, filename_scroll, start_title
 from file_title import directory_context, refresh_file_title
 from files_motion import clear_grid_image, fill_preview, finish_preview, make_grid, move_grids, warm_preview
@@ -3980,7 +3981,7 @@ class App:
             nonlocal prior_plan, rows, labels, known, present, directory
             path, files = self.start_file, self.moon.files
             if known is None or known[0] != path or known[1] is not files:
-                present = bool(path and any(f['path'] == path for f in files))
+                present = next((f for f in files if f['path'] == path), None)
                 directory = directory_context(path, files, short_name) if present else ''
                 known = path, files
             path = path if present else None
@@ -4010,20 +4011,20 @@ class App:
                     region.obj.set_pos(X0 - 3 + (i % 2) * (cw + G), CHOICE_Y - 3 + (i // 2) * CHOICE_PITCH)
                     changed = True
             problem = self.first_slot_problem(rows)
-            meta_failed = (m or {}).get('failed')
+            unverified = metadata_unverified(m, present)
             heading = details.obj.get_child(0) if path else None
             wrapped = heading is not None and '\n' in heading.get_text()
             if heading is not None:
                 hint.obj.set_y(max(120, BODY_Y - 5 + heading.get_height() + 4))
-            changed = hint.update((problem, gates, labels, m is not None, meta_failed, wrapped), self.start_hint,
-                                  m is not None, meta_failed, problem, gates, labels, wrapped) or changed
+            changed = hint.update((problem, gates, labels, m is not None, unverified, wrapped), self.start_hint,
+                                  m is not None, unverified, problem, gates, labels, wrapped) or changed
             printing = self.printing()
             in_use = printing and self.cur_file() == path
             args = path, in_use, self.moon.command(('delete', path)) is not None
             changed = delete.update(args, draw_delete, *args) or changed
             starting = self.frame_pending == 'start'
-            changed = submit.update((path, rows, printing, starting, m is not None), self.start_submit,
-                                    path, rows, printing, starting, m is not None) or changed
+            args = path, rows, printing, starting, m is not None, unverified, printer_ready(self)
+            changed = submit.update(args, self.start_submit, *args) or changed
             return changed
 
         self.current.parts.append(refresh)
@@ -4076,7 +4077,7 @@ class App:
             detail, fg = {'shared': ('Shared slot', WARN), 'mismatch': (loaded + ' loaded', WARN),
                           'empty': ('pick one', BAD)}.get(row['status'],
                           ('Matches', OK) if match == 'match' else ('Color unknown', TX2) if match == 'unknown_color'
-                          else ('Check material', TX2))
+                          else ('Unverified' if not row['want'] else 'Check material', TX2))
             if row['status'] == 'mismatch' and measure(detail, 'caption') > 124:
                 detail = loaded
             text(o, detail, tx, top + lh('label'), 'caption', fg, width=124)
@@ -4086,10 +4087,12 @@ class App:
         icon(o, 'down', cw - 12 - IC_S, (64 - IC_S) // 2, IC_S, TX2)
         tap(o, lambda: self.pick_slot(path, row), S2)
 
-    def start_hint(self, parent, received, meta_failed, problem, gates, labels, wrapped):
+    def start_hint(self, parent, received, unverified, problem, gates, labels, wrapped):
         if not received:
             return
-        if problem:
+        if unverified:
+            draw_unverified_hint(parent)
+        elif problem:
             status = problem['status']
             want = labels[problem['want']]
             if status == 'empty':
@@ -4100,12 +4103,10 @@ class App:
                 why = 'Slot %d has %s.\nFile needs %s.' % (
                     problem['g'] + 1, labels[gates[problem['g']]['mat']], want)
             wrap(parent, status_lines(why), 0, 0, 'label', BAD if status == 'empty' else WARN, CW - 272, 2)
-        elif meta_failed:
-            wrap(parent, status_lines('Couldn’t read this file’s details. Check the slot below.'), 0, 0, 'label', WARN, CW - 272, 2)
         elif not wrapped:
             text(parent, 'Tap a row to use another slot.', 0, 0, 'caption', TX3, width=CW - 272)
 
-    def start_submit(self, parent, path, rows, printing, starting, received):
+    def start_submit(self, parent, path, rows, printing, starting, received, unverified, ready):
         if not path:
             return
         problem = self.first_slot_problem(rows)
@@ -4113,10 +4114,14 @@ class App:
             button(parent, 0, 0, 440, ACT_H, 'Start print', 'dim', 'play', sub='after the current print')
         elif starting:
             button(parent, 0, 0, 440, ACT_H, 'Starting…', 'busy', sub='Waiting for the printer')
+        elif not ready:
+            button(parent, 0, 0, 440, ACT_H, 'Start print', 'dim', 'play', sub='Printer not ready')
         elif not received:
             button(parent, 0, 0, 440, ACT_H, 'Start print', 'busy', sub='reading the file')
         elif problem and problem['status'] == 'empty':
             button(parent, 0, 0, 440, ACT_H, 'Start print', 'dim', 'play', sub='pick a slot above')
+        elif unverified:
+            review_button(self, parent, path, rows, button, Region)
         elif problem:
             button(parent, 0, 0, 440, ACT_H, 'Start anyway', 'n', 'play',
                    sub='Hold · material differs' if problem['status'] == 'mismatch' else 'Hold · colors share a slot',
@@ -4247,20 +4252,21 @@ class App:
         close()
         self.render()
 
-    def start_print(self, p, rows):
+    def start_print(self, p, rows, review=None):
         if self.printing() or self.pending_kind():
             return
-        m = self.meta(p)
-        if not any(f['path'] == p for f in self.moon.files) or m is None or self.plan(p, m) != rows:
-            self.render()
+        if not start_allowed(self, p, rows, review):
+            reject_start(self, review)
             return
-        ttg = self.ttg()
-        n = len(self.gates())
+        ttg = self.ttg() if review is None else review.ttg
+        n = len(self.gates() if review is None else review.gates)
         ttg = (ttg + list(range(len(ttg), n)))[:max(n, len(ttg))]
         for r in rows:
             if r['g'] is not None and r['t'] < len(ttg):
                 ttg[r['t']] = r['g']
         self.act('start', filename=p, ttg=ttg, what='Starting the print')
+        if review is not None:
+            self.close_overlay()
 
     def delete_file(self, p):
         if self.printing() and self.cur_file() == p:
