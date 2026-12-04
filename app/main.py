@@ -50,6 +50,7 @@ else:
     tuned_error = None
 from moon import Moon, filament_allowed, file_revision, gate_has_spool, loaded_gate, parse_hex, paused_runout  # noqa: E402
 from filament_color import colors_match
+from settings_ui import mount_wifi, refresh_versions
 from boot_handoff import BOOT_VIEW, BootFrame, BootOwnershipError, BootReveal, waiting_for_printer  # noqa: E402
 from boot_handoff import native_image, wait_hero, wait_status
 from hero_layout import HOME_HERO_RECT
@@ -2206,14 +2207,14 @@ class App:
                 last[2] != moon.files_ver or last[3] != moon.meta_ver or last[4] is not moon.net or
                 last[5] != moon.busy.get('filament') or last[6] != moon.busy.get('move') or
                 last[7] != moon.busy.get('dryer') or
-                (screen.key == BROWSE_VIEWS['settings'] and last[8] != moon.versions) or
+                (screen.key == BROWSE_VIEWS['settings'] and last[8] != (moon.versions, moon.versions_checked)) or
                 (screen.key in COMMAND_PARTS and last[9] != moon.command_version))
 
     def refresh_parts(self):
         moon = self.moon
         self.current.last_parts = (self._state, self.frame_pending, moon.files_ver, moon.meta_ver, moon.net,
                                    moon.busy.get('filament'), moon.busy.get('move'), moon.busy.get('dryer'),
-                                   moon.versions, moon.command_version)
+                                   (moon.versions, moon.versions_checked), moon.command_version)
         changed = False
         for update in self.current.parts:
             changed = update() or changed
@@ -4817,39 +4818,26 @@ class App:
         viewport = scroll_clip(self.scr, X0, BODY_Y, CW, height)
         content = box(viewport, 0, 0, CW, height)
         self.current.list_scroll = ScrollSurface(viewport, content, 'y', height)
-        wifi = Region(content, 0, 0, cw, 76)
+        wifi = mount_wifi(self, content, cw, Region, tap, button)
         ace = Region(content, cw + G, 0, cw, 76)
         self.settings_row(content, 0, 84, cw, 'storage', 'Storage', storage)
         self.settings_row(content, cw + G, 84, cw, 'stock', 'Screen', 'Dims after ' + dim_after)
-        about = Region(content, 0, 168, CW, 76)
+        fw = self.settings_row(content, 0, 168, cw, 'info', 'Kobra S1 Combo', '')
+        rk = self.settings_row(content, cw + G, 168, cw, 'layers', 'Rinkhals', '')
         text(self.scr, 'Stock screen opens the Anycubic interface for Wi-Fi setup.',
              X0, 352, 'caption', TX3, width=CW)
         bw = (CW - 2 * G) // 3
         button(self.scr, X0, ACT_Y, bw, ACT_H, 'Restart screen', 'n', 'restart', cb=lambda: self.hard_exit(3))
         system = Region(self.scr, X0 + bw + G, ACT_Y, 2 * bw + G, ACT_H)
 
-        def draw_about(parent, versions):
-            fw, rk = versions
-            rows = [(ic, title, detail) for ic, title, detail in
-                    (('info', 'Kobra S1 Combo', 'Firmware ' + fw if fw else ''),
-                     ('layers', 'Rinkhals', rk)) if detail]
-            for i, (ic, title, detail) in enumerate(rows):
-                label = fit_lines(detail, cw - 68, lambda value: measure(value, 'caption'), 1)[0]
-                self.settings_row(parent, i * (cw + G), 0, cw, ic, title, label)
-
         def refresh():
-            net = self.moon.net
-            ssid, ip = net.get('ssid'), net.get('ip')
-            signal = net.get('signal')
-            network_changed = wifi.drawn and wifi.key[:2] != (ssid, ip)
-            changed = wifi.update((ssid, ip, signal), self.settings_wifi, cw, ssid, ip, signal,
-                                  motion=self.surfaces if network_changed else None)
+            changed = wifi()
             gates = self.gates()
             n, loaded = len(gates), sum(g['ok'] for g in gates)
             changed = ace.update((n, loaded), self.settings_row, 0, 0, cw, 'spool', 'ACE Pro',
                                  '%d slots · %d loaded' % (n, loaded)) or changed
             printing = self.printing()
-            changed = about.update(self.moon.versions, draw_about, self.moon.versions) or changed
+            changed = refresh_versions(self, fw, rk, cw - 68) or changed
             return system.update(printing, self.settings_actions, bw, printing) or changed
 
         self.current.parts.append(refresh)
@@ -4859,28 +4847,7 @@ class App:
         icon(o, ic, 16, (76 - IC_S) // 2, IC_S, TX3)
         top = (76 - lh('body_s') - lh('caption')) // 2
         text(o, title, 16 + IC_S + 12, top, 'body_s', width=w - 68)
-        text(o, detail, 16 + IC_S + 12, top + lh('body_s'), 'caption', TX2, width=w - 68)
-
-    def settings_wifi(self, parent, width, ssid, ip, signal):
-        if not (ssid or ip):
-            self.settings_row(parent, 0, 0, width, 'wifi', 'Wi-Fi', 'Not connected')
-            return
-        o = box(parent, 0, 0, width, 76, r=R_CARD, border=S2, bw=HAIR)
-        icon(o, 'wifi', 16, (76 - IC_S) // 2, IC_S, TX3)
-        x, w = 52, width - 68
-        text(o, 'Wi-Fi', x, 2, 'body_s', width=w)
-        if signal is not None and ssid:
-            strength = 'Strong' if signal > -60 else 'Fair' if signal > -72 else 'Weak'
-            text(o, strength, x + 80, 3, 'caption', TX3, width=w - 80, align='right')
-        title = ssid or 'Connected'
-        face = text_font(title, 'caption')
-        if measure(title, 'caption', face) > w:
-            while measure(title + '…', 'caption', face) > w:
-                title = title[:-1]
-            title += '…'
-        text(o, title, x, 26, 'caption', TX2, width=w, face=face)
-        text(o, ip or 'Getting an IP address…', x, 48,
-             'caption', TX2 if ip else TX3, width=w)
+        return text(o, detail, 16 + IC_S + 12, top + lh('body_s'), 'caption', TX2, width=w - 68)
 
     def settings_actions(self, parent, bw, printing):
         stock_width = bw + 48
@@ -5505,14 +5472,15 @@ class App:
         heading = wrap(parent, title, 0, 0, 'headline', TX, FW, 2)
         y = heading.get_height() + M
         card = box(parent, 0, y, FW, ACT_Y - BODY_Y - y - M, r=R_CARD, border=S2, bw=HAIR)
-        width = 576 if ip else FW - 2 * PAD
+        diagnostics = firmware or ip
+        width = 576 if diagnostics else FW - 2 * PAD
         inset = PAD - HAIR
         plain = wrap(card, body, inset, inset, 'body', TX2, width, 2)
-        qr_content = 96 + G + 2 * lh('caption') if ip else 0
-        card.set_height(inset + max(plain.get_height(), qr_content) + PAD + HAIR)
+        diagnostics_height = 96 + G + 2 * lh('caption') if diagnostics else 0
+        card.set_height(inset + max(plain.get_height(), diagnostics_height) + PAD + HAIR)
+        label_width = 128
+        label_x = FW - PAD - HAIR - label_width
         if ip:
-            label_width = 128
-            label_x = FW - PAD - HAIR - label_width
             white = box(card, label_x + (label_width - 96) // 2, inset, 96, 96, bg=QR_LIGHT)
             qr = lv.qrcode(white)
             qr.set_size(80)
@@ -5521,6 +5489,10 @@ class App:
             qr.remove_flag(lv.OBJ_FLAG.CLICKABLE)
             qr.update('http://%s:7125/server/files/klippy.log' % ip)
             text(card, 'Scan for the\ntechnical log', label_x, inset + 96 + G, 'caption', TX2,
+                 width=label_width, align='center', lines=2)
+        elif firmware:
+            icon(card, 'log', label_x + (label_width - IC_S) // 2, inset + 34, IC_S, TX2)
+            text(card, 'Log unavailable', label_x, inset + 34 + IC_S + G, 'caption', TX2,
                  width=label_width, align='center', lines=2)
 
     def error_actions(self, parent, firmware, restarting):

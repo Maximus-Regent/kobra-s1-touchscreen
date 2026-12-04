@@ -1,6 +1,6 @@
 # Pixel-fitted touchscreen icons
 
-The A8 and ARGB packs contain 90 native-size bitmaps each. They contain 24 and 28 px glyphs for the rail, bars and actions, 48 px empty-state marks, 16 px inline marks and 12/16 px chip masks. The tables include the review-sheet candidates as well. Use the name and canvas size together, such as `warn_28` or `files_48`.
+The A8 and ARGB packs contain 91 native-size bitmaps each. They contain 24 and 28 px glyphs for the rail, bars and actions, 48 px empty-state marks, 16 px inline marks and 12/16 px chip masks. The tables include the review-sheet candidates as well. Use the name and canvas size together, such as `warn_28` or `files_48`.
 
 - `sheet_1x.png` shows the semantic and empty-state icons against the three requested backgrounds. The adjacent “Label” is Inter SemiBold at 18 px.
 - `sheet_4x.png` is the same sheet at 4× nearest-neighbour.
@@ -44,7 +44,7 @@ Cairo renders coverage at 16× per axis. A 16×16 box average produces each outp
 | Canvas | Bitmaps | Mean naive | Mean fitted | Reduction |
 | ---: | ---: | ---: | ---: | ---: |
 | 16 | 3 | 0.1705 | 0.1558 | 8.6% |
-| 24 | 53 | 0.0911 | 0.0865 | 5.1% |
+| 24 | 54 | 0.0902 | 0.0856 | 5.0% |
 | 28 | 53 | 0.1668 | 0.1011 | 39.4% |
 | 48 | 6 | 0.1665 | 0.0707 | 57.6% |
 
@@ -137,6 +137,7 @@ Cairo renders coverage at 16× per axis. A 16×16 box average produces each outp
 | `check` | `check` | 16 | 0.1361 | 0.1289 | 1.500 | +0.000, +0.125 |
 | `circle-alert` | `circle-alert` | 16 | 0.1768 | 0.1758 | 1.500 | -0.375, -0.125 |
 | `triangle-alert` | `triangle-alert` | 16 | 0.1986 | 0.1627 | 1.500 | -0.500, +0.375 |
+| `log` | `log` | 24 | 0.0387 | 0.0387 | 2.000 | +0.000, +0.000 |
 | `circle-dot` | `circle-dot` | 24 | 0.1270 | 0.1270 | 2.000 | +0.000, +0.000 |
 | `circle-dot` | `circle-dot` | 28 | 0.1729 | 0.1169 | 2.000 | +0.000, +0.000 |
 | `disc` | `disc` | 24 | 0.1286 | 0.1286 | 2.000 | +0.000, +0.000 |
@@ -177,4 +178,4 @@ Cairo renders coverage at 16× per axis. A 16×16 box average produces each outp
 
 ## License
 
-The source SVGs are from Lucide v0.460.0 and are distributed under ISC. See `LICENSE` for the copyright and permission notice. `nozzle.svg` and `bed.svg` are project-authored.
+The source SVGs are from Lucide v0.460.0 and are distributed under ISC. See `LICENSE` for the copyright and permission notice. `nozzle.svg`, `bed.svg` and `log.svg` are project-authored.

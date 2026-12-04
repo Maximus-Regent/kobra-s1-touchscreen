@@ -112,6 +112,7 @@ class Renderer:
         self.cases = {}
         self.clock = Clock()
         self.network_attempts = []
+        self.contact = (0, 0, 0)
 
     def block_network(self, event, _args):
         if event in ('socket.connect', 'socket.getaddrinfo', 'socket.sendto', 'socket.gethostbyname'):
@@ -141,14 +142,19 @@ class Renderer:
         time.monotonic = self.clock.monotonic
         time.monotonic_ns = lambda: 100_000_000_000 + self.clock.ms * 1_000_000
         sys.addaudithook(self.block_network)
-        main, moon, lv = fixtures.host_lvgl(work)
+        main, moon, lv = fixtures.host_lvgl(work, touch=lambda: self.contact)
         self.main, self.moon, self.lv = main, moon, lv
         self.framebuffer = fixtures.host_lvgl.keep[0]
         self.layout = Layout(lv, main)
         main.ICONS = str(work / 'assets/lucide-sub.ttf')
         main.App.create_display_pipeline = quiet  # FULL buffer as in design/host/sim.py
-        main.App.create_pointer = lambda app: SimpleNamespace(
-            indev=lv.evdev_create(lv.INDEV_TYPE.POINTER, None), reports=SimpleNamespace(queue=()))
+
+        def pointer(app):
+            device = lv.evdev_create(lv.INDEV_TYPE.POINTER, None)
+            device.set_display(app.disp)
+            return SimpleNamespace(indev=device, reports=SimpleNamespace(queue=()))
+
+        main.App.create_pointer = pointer
         main.Foreground.set_nice = quiet
         main.available_kib = lambda: 100_000
         main.shutil.disk_usage = lambda _: SimpleNamespace(free=64_200_000_000)
@@ -246,6 +252,107 @@ class Renderer:
         print(f'{name}: {len(findings)} findings', flush=True)
         return image
 
+    def tap(self, x, y):
+        for pressed in (1, 0):
+            self.contact = x, y, pressed
+            self.app.touch.read()
+            self.pump(3)
+
+    def label(self, value, root=None):
+        root = self.app.scr if root is None else root
+        return next(obj for obj, _, _ in self.layout.visible(root, (0, 0, *SIZE))
+                    if isinstance(obj, self.lv.label) and obj.get_text() == value)
+
+    def settings_cases(self):
+        app, moon = self.app, self.app.moon
+        # The same worker also runs on the baseline, where pending versions had no cards.
+        supported = hasattr(moon, 'versions_checked')
+        ready, net = moon.versions, moon.net
+        moon.versions = '', ''
+        moon.versions_checked = False
+        app.render()
+        pending = ('Checking version…',) if supported else ()
+        self.shot('settings-versions-pending', 'settings', labels=pending)
+
+        def cards():
+            return tuple((obj._pointer, self.layout.rect(obj), obj.get_child(2)._pointer) for obj in
+                         (self.label(title).get_parent() for title in ('Kobra S1 Combo', 'Rinkhals')))
+
+        before = cards() if supported else None
+        if supported:
+            assert tuple(card[1] for card in before) == ((120, 240, 448, 316), (456, 240, 784, 316))
+        # An empty response must still wake the retained view.
+        request = self.moon._req
+        self.moon._req = lambda *_args, **_kwargs: {'result': {}}
+        try:
+            moon._read_versions()
+        finally:
+            self.moon._req = request
+        self.shot('settings-versions-unavailable', 'settings', labels=('Unavailable',) if supported else ())
+        if supported:
+            for title in ('Kobra S1 Combo', 'Rinkhals'):
+                assert self.label(title).get_parent().get_child(2).get_text() == 'Unavailable'
+        moon.versions = '', ready[1]
+        moon.notify()
+        self.shot('settings-versions-partial', 'settings', labels=(ready[1],))
+        if supported:
+            assert cards() == before, 'A partial response moved or rebuilt the version cards'
+            assert self.layout.rect(self.label(ready[1]).get_parent()) == (456, 240, 784, 316)
+            assert self.label('Unavailable').get_parent()._pointer == before[0][0]
+        moon.versions = ready
+        moon.notify()
+        self.shot('settings-versions-ready', 'settings', labels=('Firmware ' + ready[0], ready[1]))
+        if supported:
+            assert cards() == before, 'A successful response rebuilt the version cards'
+
+        ssid = 'W' * 31 + '7'
+        moon.net = {'ssid': ssid, 'signal': -75}
+        moon.notify()
+        self.shot('settings-wifi-long-name', 'settings', labels=('Getting an IP address…',))
+        commands = moon.command_version
+        if supported:
+            target = self.label('Wi-Fi').get_parent()
+            assert self.layout.rect(target) == (120, 72, 448, 148)
+            assert target.has_flag(self.lv.OBJ_FLAG.CLICKABLE)
+        self.tap(284, 110)
+        self.shot('settings-wifi-details', 'settings', overlay=supported,
+                  labels=(ssid, '-75 dBm · Weak', 'Close') if supported else ())
+        if supported:
+            close = self.label('Close', app.overlay).get_parent().get_parent()
+            target = self.layout.rect(close)
+            assert target[2] - target[0] == 552 and target[3] - target[1] == 64, target
+            name = self.label(ssid, app.overlay)
+            x0, y0, x1, y1 = self.layout.rect(name)
+            assert x1 - x0 == 552 and y1 - y0 > self.main.lh('caption'), 'Full SSID must wrap'
+        moon.net = {**moon.net, 'ip': net['ip']}
+        moon.notify()
+        self.shot('settings-wifi-details-with-address', 'settings', overlay=supported, labels=(net['ip'],))
+        if supported:
+            assert self.label(net['ip'], app.overlay)
+            assert self.layout.rect(close) == target, 'Network refresh moved Close'
+            self.tap((target[0] + target[2]) // 2, (target[1] + target[3]) // 2)
+            assert not app.modal_open(), 'Close did not dismiss Wi-Fi details'
+        assert moon.command_version == commands, 'Wi-Fi details queued a printer command'
+        moon.net = net
+        moon.notify()
+
+    def firmware_error_cases(self):
+        app, moon = self.app, self.app.moon
+        self.state(printer_state(webhooks={'state': 'shutdown',
+                                          'state_message': 'Heater extruder not heating at expected rate'}))
+        self.shot('firmware-error-with-lan', 'error', labels=('Scan for the', 'Restart firmware'))
+        copy = 'Check the heater cable and the nozzle sock.'
+        body = self.layout.rect(self.label(copy).get_parent())
+        net = moon.net
+        moon.net = {}
+        moon.notify()
+        self.shot('firmware-error-no-lan', 'error', labels=('Restart firmware',))
+        if hasattr(moon, 'versions_checked'):
+            assert self.layout.rect(self.label(copy).get_parent()) == body == (16, 127, 784, 307)
+            assert self.label('Log unavailable').get_parent()._pointer == self.label(copy).get_parent()._pointer
+        moon.net = net
+        moon.notify()
+
     def matrix(self):
         app, moon = self.app, self.app.moon
         for name, state in (
@@ -270,6 +377,7 @@ class Renderer:
             app.render()
             self.shot(f'home-error-light-{lamp}', 'error', labels=(f'Light {lamp}',))
         moon.light = False
+        self.firmware_error_cases()
         self.state(printer_state(webhooks={'state': 'startup'}))
         self.shot('home-startup', 'offline', labels=('Almost ready',))
         self.state({'online': False})
@@ -326,6 +434,7 @@ class Renderer:
         app.dismiss_toast()
         app.nav('settings')
         self.shot('settings', 'settings', labels=('Workshop',))
+        self.settings_cases()
 
         self.state(printer_state('printing'))
         self.shot('print-printing', 'print', labels=('Lift handle',))

@@ -391,6 +391,7 @@ def main():
     sources["controls", 28] = "sliders-horizontal-28"
     sources.update({(name, 48): source for name, source in EMPTY_STATES.items()})
     sources.update({(name, 16): name for name in ('check', 'circle-alert', 'triangle-alert')})
+    sources['log', 24] = 'log'
     shipped = tuple(sources)
     sources.update({
         (name, size): name for group in ALTERNATIVES.values() for name in group for size in (24, 28)
