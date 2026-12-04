@@ -160,6 +160,32 @@ def run(base, work, baseline, shots):
     clicks = []
     app.open_start = clicks.append
     page = app.current
+    if not baseline:
+        app.clear_files_preview(page)
+        app.files_turn(1)
+        app.tick()
+        assert app.files_page == 1 and page.files_preview is None
+        assert [tile.file_path for tile in page.files_tiles] == [f'{i}.gcode' for i in range(6, 12)]
+        advance(50)
+        incoming = page.files_preview
+        assert incoming is not None and not page.files_preview_dirty
+        pixels = incoming.file_pixels
+        assert app.files_title_layouts.bytes > 0
+        app.files_turn(-1)
+        assert app.files_page == 0 and page.files_grid is incoming and incoming.file_pixels is pixels
+        advance(50)
+        tile = page.files_tiles[0]
+        original_title = tile.name.get_text()
+        files = app.moon.files
+        app.moon.files = [*files, {'path': 'duplicate/0.gcode', 'modified': 0}]
+        app.moon.files_ver += 1
+        app.render()
+        assert page.files_tiles[0] is tile and tile.name.get_text() != original_title
+        app.moon.files = files
+        app.moon.files_ver += 1
+        app.render()
+        assert tile.name.get_text() == original_title
+        advance(50)
     frames = []
     damage = []
 
@@ -286,6 +312,7 @@ def run(base, work, baseline, shots):
         original_files = app.moon.files
         for during_settle in (False, True):
             app.tick()
+            advance(40)
             assert [tile.file_path for tile in page.files_preview_tiles] == [
                 f'{i}.gcode' for i in range(6, 12)]
             report(550, 196)
@@ -344,6 +371,7 @@ def run(base, work, baseline, shots):
                     register_asset_caches(app, ui._thumb_cache, home=('browse', 'home'), files=page.key)
                     assert budget.shed_caches(LEAN_SHED)[0] is False
                     assert page.files_preview is outgoing
+                    assert app.files_title_layouts.bytes > 0
                 finally:
                     app.memory_budget = None
             advance(240)
@@ -351,6 +379,8 @@ def run(base, work, baseline, shots):
             if direction == 1:
                 assert budget.shed_caches(LEAN_SHED)[0] is True
                 assert page.files_preview is None
+                assert not hasattr(app, 'files_title_layouts')
+                assert not hasattr(app, 'files_directory_index')
             shot(f'files-{direction}-settled')
         assert not clicks
 
