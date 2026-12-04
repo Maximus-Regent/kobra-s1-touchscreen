@@ -343,7 +343,7 @@ class Scanout:
 
     snapshot_min_kib = MEMORY_SHED_KIB
 
-    def __init__(self, ffi, framebuffer, *, rotate_xrgb180=False):
+    def __init__(self, ffi, framebuffer, *, rotate_xrgb180=False, touching=None):
         global _damage_fallback_logged
         if available_kib() < 67 * 1024:
             raise RuntimeError('Not enough available memory for KMS scanout')
@@ -355,6 +355,7 @@ class Scanout:
         if self._copy_damage is None and not _damage_fallback_logged:
             logging.getLogger(__name__).warning('Native KMS damage copy unavailable; using the Python fallback')
             _damage_fallback_logged = True
+        self._touching = touching
         self._fb0 = self._pixels = None
         self._device = Display()
         self._pages = []
@@ -716,7 +717,7 @@ class Scanout:
 
     @property
     def service_deadline(self):
-        normal = self.flip_deadline if self._pending is not None else self._mirror_at
+        normal = self.flip_deadline if self._pending is not None else self._mirror_deadline
         watchdog = self._transition.first_deadline if self._transition is not None else None
         if watchdog is None:
             return normal
@@ -726,7 +727,7 @@ class Scanout:
         if self._painting_transition:
             return
         now = time.monotonic()
-        deadline = self.flip_deadline if self._pending is not None else self._mirror_at
+        deadline = self.flip_deadline if self._pending is not None else self._mirror_deadline
         if deadline is not None and now >= deadline:
             if self._pending is not None:
                 self.wait_idle()
@@ -941,6 +942,14 @@ class Scanout:
         if idle:
             self._mirror_at = min(now + MIRROR_IDLE, self._mirror_since + MIRROR_MAX_AGE)
 
+    @property
+    def _mirror_deadline(self):
+        # Leave overdue work armed for release without spinning the event loop
+        # on an expired deadline while a contact is active.
+        if self._mirror_at is not None and (self._touching is None or not self._touching()):
+            return self._mirror_at
+        return None
+
     def _mirror_front(self, *, shutdown=False):
         self._mirror_at = None
         if not self._mirror_dirty:
@@ -960,12 +969,12 @@ class Scanout:
         self._mirror_since = None
 
     def _copy(self, page, offset, width, height):
-        if width == 800:
-            self._ffi.memmove(page + offset, self._pixels + offset, STRIDE * height)
-        elif self._copy_damage is not None:
+        if self._copy_damage is not None:
             address = self._ffi.cast
             self._copy_damage(int(address('uintptr_t', page + offset)),
                               int(address('uintptr_t', self._pixels + offset)), width, height)
+        elif width == 800:
+            self._ffi.memmove(page + offset, self._pixels + offset, STRIDE * height)
         else:
             for row in range(offset, offset + height * STRIDE, STRIDE):
                 self._ffi.memmove(page + row, self._pixels + row, width * 4)

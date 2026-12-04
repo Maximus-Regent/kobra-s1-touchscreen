@@ -139,7 +139,8 @@ def exercise(engine, effect, slots, *, deadline=False, delay=False, wake=False):
 def exercise_console():
     ffi = FFI()
     console = bytearray(kms.SIZE)
-    scanout = kms.Scanout(ffi, console)
+    touching = False
+    scanout = kms.Scanout(ffi, console, touching=lambda: touching)
     def write(offset, width, height, value):
         page = scanout.begin_frame()
         pixels = ffi.new('uint8_t[]', bytes([value]) * (width * height * 4))
@@ -204,6 +205,22 @@ def exercise_console():
                     forced_mirrors += 1
                 assert ticks_since_mirror * .25 <= 2.5, 'Continuous updates starved the console mirror'
         assert forced_mirrors >= 5
+
+        touching = True
+        with patch.object(kms.time, 'monotonic', side_effect=lambda: now):
+            for row in range(1, 13):
+                now += .25
+                write(row * kms.STRIDE, 16, 1, 100 + row)
+                assert scanout.service_deadline is None
+                scanout.service()
+                assert console == expected, 'Mirrored into fb0 during a long touch'
+            assert scanout._mirror_at < now
+            touching = False
+            assert scanout.service_deadline < now
+            scanout.service()
+            expected = bytes(console)
+            assert expected == ffi.buffer(scanout._front.pixels, kms.SIZE)[:]
+            assert scanout.service_deadline is None
 
         other = next(page for page, _ in scanout._pages if page is not scanout._front)
         scanout._pending = other

@@ -30,6 +30,7 @@ offered = []
 scanout = SimpleNamespace(completed_flips=0, submitted_flips=0)
 scanned = []
 actions = []
+drag_context = {}
 
 
 @lv.ffi.callback('void(lv_display_t *, lv_area_t *, uint8_t *)')
@@ -90,7 +91,7 @@ def observe(report):
     x, y, down, us = report
     x, y = ui.W - 1 - x, ui.H - 1 - y
     if down and app.contact is None:
-        app.contact = ui.Contact(x, y, us)
+        app.contact = ui.Contact(x, y, us, **drag_context)
     else:
         app.move_contact(x, y, us)
         if not down:
@@ -191,6 +192,46 @@ try:
     read_touch()
     assert actions == [('tap', ui.S2), ('tap', ui.S2)]
     print('PASS KMS fallback re-paints feedback and holds it for an fbdev sweep')
+
+    scanout = SimpleNamespace(completed_flips=0, submitted_flips=0)
+    app.display_pipeline.scanout = scanout
+    tile.file_path = 'tile.gcode'
+    drag_context['files_view'] = object()
+    root.invalidate()
+    render()
+    flip()
+    replay(down(40, 40))
+    assert len(offered) == 1 and pixel(offered[-1], 40, 40) == ui.S2
+    assert not app.press_frame_pending(), 'Tiles still defer input until KMS completes'
+    flip()
+    assert pixel(scanned[-1], 40, 40) == ui.S2, 'Stationary tile press missed its first flip'
+    replay(up())
+    assert actions[-1] == ('tap', ui.S2)
+    count = len(actions)
+    replay(down(40, 40), report(point(75, 40)), up())
+    assert len(offered) == 1
+    read_touch()
+    assert app.contact.dragged and not app.pointer.reports.queue and len(actions) == count
+    flip()
+    print('PASS Files tile press shows on the first flip and buffered drag reads before it completes')
+
+    app.contact = None
+    drag_context.clear()
+    scroll = SimpleNamespace(content=root, minimum=-10, drag_origin=lambda: 0)
+    drag_context['scroll'] = scroll
+    replay(down(40, 40), up())
+    assert len(offered) == 1 and pixel(offered[-1], 40, 40) == ui.S2
+    assert not app.press_frame_pending(), 'Scrollable controls still defer input'
+    flip()
+    read_touch()
+    assert len(actions) == count + 1
+    scroll.minimum = 0
+    replay(down(40, 40), up())
+    assert app.press_frame_pending(), 'Non-scrollable controls lost their press fence'
+    flip()
+    read_touch()
+    assert len(actions) == count + 2
+    print('PASS scrollable controls skip the fence and non-scrollable controls keep it')
 finally:
     app.pointer.close()
     os.close(read_fd)

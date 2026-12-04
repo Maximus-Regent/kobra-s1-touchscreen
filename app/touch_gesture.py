@@ -20,6 +20,19 @@ class Contact:
         self.samples = (deque([(us, x, y)], maxlen=FLICK_SAMPLES)
                         if files_view is not None or (scroll is not None and scroll.minimum < 0) else None)
 
+    def drag_target(self, pressed):
+        """Identify a pressed tile or a control inside the captured scroll content."""
+        if pressed is None or self.samples is None:
+            return False
+        if self.files_view is not None:
+            return getattr(pressed, 'file_path', None) is not None
+        content = self.scroll.content._pointer
+        while pressed is not None:
+            if pressed._pointer == content:
+                return True
+            pressed = pressed.get_parent()
+        return False
+
     def move(self, x, y, us):
         if (x, y) == (self.x, self.y):
             return

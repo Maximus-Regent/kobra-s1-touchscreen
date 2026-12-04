@@ -1153,7 +1153,7 @@ class App:
 
     def create_display_pipeline(self):
         try:
-            return DisplayPipeline(lv, self.disp, W, H, widget_event=widget_event)
+            return DisplayPipeline(lv, self.disp, W, H, widget_event=widget_event, touching=self.touching)
         except (AttributeError, OSError, ValueError) as error:
             log.info('Using the Rinkhals fbdev flush: %s', error)
             return None
@@ -1305,7 +1305,8 @@ class App:
         display = self.display_pipeline
         scanout = display.scanout if display is not None else None
         if scanout is not None:
-            self.press_flip = scanout, scanout.submitted_flips
+            if self.contact is None or not self.contact.drag_target(CONTACT_PRESS):
+                self.press_flip = scanout, scanout.submitted_flips
         else:
             # Fbdev gives no completion event. Keep the pixels valid for a
             # complete sweep of the panel before dispatching another report.
