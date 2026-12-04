@@ -2336,6 +2336,9 @@ class App:
         return root == lv.screen_active()._pointer
 
     def thumbnail_frame_presented(self, page, timestamp):
+        rail = self.snapshots
+        if rail is not None and self.view == BROWSE_VIEWS['files']:
+            rail.complete_files_capture(page, self.files_capture_blocked)
         if _thumb_cache.trace is not None:
             _thumb_cache.trace.complete(page, timestamp)
         entries = self.files_flip_receipts.pop(page, None)
@@ -2343,12 +2346,19 @@ class App:
                 self.files_thumbs.presented(entries)):
             self.request_update()
 
+    def files_capture_blocked(self):
+        # A touch can already be readable when the loop consumes this DRM flip.
+        return (self.memory_pressure or self.printmode.lean_requested()
+                or self.touching() or self.idle_input_pending())
+
     def note_flush(self, _event):
         self.last_flush_at = time.monotonic()
         files = getattr(self, 'files_thumbs', None)
-        entries = files.drawn if files is not None and self.view == BROWSE_VIEWS['files'] else None
+        on_files = self.view == BROWSE_VIEWS['files']
+        rail = self.snapshots if on_files else None
+        entries = files.drawn if files is not None and on_files else None
         trace = _thumb_cache.trace if _thumb_cache is not None else None
-        if not (entries or trace) or not lv._lvgl.lv_display_flush_is_last(self.disp._pointer):
+        if not (entries or trace or rail) or not lv._lvgl.lv_display_flush_is_last(self.disp._pointer):
             return
         pipeline = self.display_pipeline
         if pipeline is not None and pipeline._paused:
@@ -2367,7 +2377,12 @@ class App:
             if page is not None:
                 if entries is not None:
                     self.files_flip_receipts[page] = entries
-                scanout.frame_observer = self.thumbnail_frame_presented
+                capture = (rail is not None and not (self.touching() or MOTION.tracks or self.surfaces.copies
+                        or PRESSED_FILLS or PRESS_RELEASES or self.toast_obj is not None or self.modal_open()
+                        or self.memory_pressure or self.printmode.lean_requested())
+                        and rail.stage_files_capture(self.current, scanout, page, self.snapshot_stamp))
+                if entries is not None or trace is not None or capture:
+                    scanout.frame_observer = self.thumbnail_frame_presented
 
     def idle_work_deadline(self):
         pipeline = self.display_pipeline
