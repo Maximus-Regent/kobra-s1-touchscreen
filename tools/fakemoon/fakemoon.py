@@ -44,7 +44,8 @@ class H(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         c = cfg()
-        if FakeSocket is None and (os.environ.get('KOBRA_FAKE_LIVE_PRINT') == '1' or c.get('live_print')):
+        if FakeSocket is None and (os.environ.get('KOBRA_FAKE_LIVE_PRINT') == '1'
+                                   or c.get('live_print') or c.get('slot_info')):
             return self.send(503, {'error': {'message': 'Isolated fixture helper is missing'}})
         url = urlsplit(self.path)
         path = url.path
@@ -85,7 +86,7 @@ class H(BaseHTTPRequestHandler):
         self.send(200, d)
     def do_POST(self):
         c = cfg()
-        slot_info = self.path == SLOT_INFO_PATH
+        slot_info = self.command == 'POST' and self.path == SLOT_INFO_PATH
         body = ''
         if slot_info:
             try:

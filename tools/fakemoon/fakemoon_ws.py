@@ -62,7 +62,10 @@ def _slot_info_status(status, config):
     colors = [bytes(rgb).hex() + 'ff' for rgb, _ in values]
     return dict(status, webhooks={'state': 'ready'}, print_stats={'state': 'standby'},
                 idle_timeout={'state': 'Ready'},
-                mmu=dict(status.get('mmu', {}), action='Idle', num_gates=4, gate_status=[1, 1, 1, 0],
+                extruder={'temperature': 24, 'target': 0}, heater_bed={'temperature': 24, 'target': 0},
+                virtual_sdcard={'progress': 0, 'is_active': False}, display_status={'progress': 0},
+                mmu=dict(status.get('mmu', {}), action='Idle', gate=0, filament='Loaded',
+                         num_gates=4, gate_status=[1, 1, 1, 0],
                          gate_color=colors, gate_material=[material for _, material in values]),
                 mmu_machine={'unit_0': {'vendor': 'Anycubic', 'dryer_status': 'stop'}},
                 filament_hub={'filament_hubs': [{'id': 0, 'status': 'ready', 'slots': slots,

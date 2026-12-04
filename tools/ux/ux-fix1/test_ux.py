@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import sys
+from threading import Lock
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -72,6 +73,7 @@ class FilamentRecoveryTest(unittest.TestCase):
 
     def test_worker_rechecks_before_any_gcode(self):
         worker = Moon.__new__(Moon)
+        worker._ace_motion_lock = Lock()
         worker._gcode = Mock()
         worker._query = Mock(return_value=runout_state('printing'))
         with self.assertRaisesRegex(MoonError, 'locked'):

@@ -1620,28 +1620,29 @@ class Moon:
     def _filament(self, gate, cool, recovering=False):
         """MMU_LOAD / MMU_UNLOAD heat the nozzle themselves and report success even when they fail,
         so check the result from the ACE state, and cool the nozzle afterwards if it was off."""
-        status = self._query({'print_stats': PAUSE_STATS, 'mmu': ['gate', 'gate_status', 'reason_for_pause']})
-        if (not filament_allowed(status, gate, slot_hint=getattr(self, 'runout_slot', None)) or
-                recovering != (status['print_stats']['state'] == 'paused')):
-            raise MoonError('Filament controls are locked for this print state')
-        try:
-            self._gcode(('MMU_LOAD GATE=%d' % gate) if gate is not None else 'MMU_UNLOAD', timeout=420)
-        finally:
-            if cool:
-                try:
-                    self._gcode('M104 S0', timeout=15)
-                except Exception as e:
-                    log.error('cool after filament op: %s', e)
-        mmu = payload.mapping(self._query({'mmu': ['gate', 'filament']}).get('mmu'))
-        g = mmu.get('gate')
-        filament = (payload.text(mmu.get('filament'), 32) or '').casefold()
-        # A missing filament reading cannot confirm a feed from the gate alone.
-        if type(g) is not int or not filament:
-            raise MoonReplyError('Invalid filament readback')
-        if gate is not None and (g != gate or filament != 'loaded'):
-            raise MoonError('the filament didn\'t reach the toolhead (check the spool and the ACE)')
-        if gate is None and isinstance(g, int) and g >= 0:
-            raise MoonError('slot %d is still in the toolhead' % (g + 1))
+        with self._ace_motion_lock:
+            status = self._query({'print_stats': PAUSE_STATS, 'mmu': ['gate', 'gate_status', 'reason_for_pause']})
+            if (not filament_allowed(status, gate, slot_hint=getattr(self, 'runout_slot', None)) or
+                    recovering != (status['print_stats']['state'] == 'paused')):
+                raise MoonError('Filament controls are locked for this print state')
+            try:
+                self._gcode(('MMU_LOAD GATE=%d' % gate) if gate is not None else 'MMU_UNLOAD', timeout=420)
+            finally:
+                if cool:
+                    try:
+                        self._gcode('M104 S0', timeout=15)
+                    except Exception as e:
+                        log.error('cool after filament op: %s', e)
+            mmu = payload.mapping(self._query({'mmu': ['gate', 'filament']}).get('mmu'))
+            g = mmu.get('gate')
+            filament = (payload.text(mmu.get('filament'), 32) or '').casefold()
+            # A missing filament reading cannot confirm a feed from the gate alone.
+            if type(g) is not int or not filament:
+                raise MoonReplyError('Invalid filament readback')
+            if gate is not None and (g != gate or filament != 'loaded'):
+                raise MoonError('the filament didn\'t reach the toolhead (check the spool and the ACE)')
+            if gate is None and isinstance(g, int) and g >= 0:
+                raise MoonError('slot %d is still in the toolhead' % (g + 1))
 
     def _job_loop(self, q):
         _lower_worker_priority()
@@ -1671,8 +1672,7 @@ class Moon:
                 elif kind == 'filament':
                     recovery = self._runout
                     gate = kw.get('gate')
-                    with self._ace_motion_lock:
-                        self._filament(gate, kw.get('cool'), kw.get('recovering', False))
+                    self._filament(gate, kw.get('cool'), kw.get('recovering', False))
                     if kw.get('recovering') and recovery:
                         if gate is None:
                             self._fed_runout = None
