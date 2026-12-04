@@ -113,6 +113,7 @@ Every PR updates the `Unreleased` section.
 
 - Keep valid print and pause status usable when Moonraker supplies an invalid filename. Show unavailable
   metadata immediately for invalid paths and handle deeply nested version replies like other unreadable replies.
+- Keep a 72 px-high Print return button in one place throughout filament runout recovery and show the next step after Load.
 - Seed the host soak fixture with float file mtimes, matching the Moonraker reply validation, so `soak.py --check` no longer
   times out waiting for Files thumbnails.
 - Match Print’s finishing status on Home and acknowledge connection retries while they are pending.

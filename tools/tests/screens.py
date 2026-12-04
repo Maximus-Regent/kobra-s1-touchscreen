@@ -395,6 +395,54 @@ class Renderer:
         # Let legacy release hints expire before capturing the next scenario.
         self.pump(192)
 
+    def filament_recovery_cases(self):
+        moon = self.app.moon
+
+        def return_point():
+            # The baseline uses the long caption in the header and after Load.
+            try:
+                caption = self.label('Back to print')
+            except StopIteration:
+                caption = self.label('Print')
+            x0, y0, x1, y1 = self.layout.rect(caption)
+            return (x0 + x1) // 2, (y0 + y1) // 2
+
+        self.state(printer_state('paused', runout=True))
+        self.tap(352, 428)  # Print → Filament, with the runout slot selected.
+        self.shot('filament-runout-empty', 'filament', labels=('Slot 2 ran out', 'Load', 'Unload'))
+        x, y = return_point()
+        self.contact = x, y, 1
+        self.app.touch.read()
+        self.shot('filament-runout-return-pressed', 'filament', frames=1)
+        self.contact = x, y, 0
+        self.app.touch.read()
+        self.pump(3)
+        self.tap(352, 428)
+
+        state = printer_state('paused', runout=True)
+        state['mmu'].update(gate_status=[1, 1, 1, 1], filament='unloaded')
+        self.state(state)
+        self.shot('filament-runout-replacement', 'filament', labels=('replacement spool present', 'Load', 'Unload'))
+
+        self.tap(228, 428)
+        load = moon.command('filament')
+        assert load is not None
+        heating = {**state, 'extruder': {'temperature': 186, 'target': 220},
+                   'mmu': {**state['mmu'], 'action': 'Heating'}}
+        self.state(heating)
+        self.shot('filament-runout-heating', 'filament', labels=('Heating nozzle', 'Loading slot 2'))
+        self.state({**state, 'mmu': {**state['mmu'], 'action': 'Loading'}})
+        self.shot('filament-runout-feeding', 'filament', labels=('Feeding', 'Loading slot 2'))
+
+        moon._finish_command('filament', load, False, 'filament')
+        moon.notice = ('Slot 2 loaded', False, self.clock.monotonic())
+        self.state({**state, 'mmu': {**state['mmu'], 'filament': 'loaded'}})
+        self.shot('filament-runout-loaded', 'filament', labels=('Slot 2 loaded.', 'Unload'))
+        version = moon.command_version
+        self.tap(*return_point())
+        self.shot('print-runout-recovered', 'print', labels=('Slot 2 loaded.', 'Tap Resume.'))
+        assert moon.command_version == version
+
     def matrix(self):
         app, moon = self.app, self.app.moon
         for name, state in (
@@ -540,6 +588,7 @@ class Renderer:
         moving['mmu']['action'] = 'Loading'
         self.state(moving)
         self.shot('print-runout-moving', 'print', labels=('filament moving',))
+        self.filament_recovery_cases()
         self.state(printer_state('complete'))
         self.shot('print-done', 'done', labels=('Print again',))
         for name, temp, label in (

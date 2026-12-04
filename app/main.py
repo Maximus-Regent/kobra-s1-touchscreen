@@ -4322,7 +4322,8 @@ class App:
         dryer_status = box(root, x0 + w - dryer_width, 357, dryer_width, 26)
         dryer_glyph = icon(dryer_status, 'dry', 0, 1, IC_S, TX3)
         dryer_label = text(dryer_status, '', 0, 1, 'caption', TX3, width=dryer_width, align='right')
-        return_to_print = Region(root, 232, TOP_Y, 112, TOP_H)
+        return_w = RAIL_W - 2 * G
+        return_to_print = Region(root, G, ACT_Y - ACT_H, return_w, ACT_H)
         bw = (w - 2 * G) // 3
         feed = Region(root, x0, ACT_Y, 2 * bw + G, ACT_H)
         dry = Region(root, x0 + 2 * (bw + G), ACT_Y, bw, ACT_H)
@@ -4333,8 +4334,10 @@ class App:
 
         def draw_return(parent, recovery):
             if recovery:
-                back = button(parent, 0, 0, 112, TOP_H, 'Back to print', t='caption', cb=self.back_to_print)
-                back.set_style_pad_hor(0, 0)
+                back = box(parent, 0, 0, return_w, ACT_H, bg=S, r=R_CARD)
+                icon(back, 'back', (return_w - IC_L) // 2, 9, IC_L, TX)
+                text(back, 'Print', 0, 9 + IC_L + 4, 'label', TX, width=return_w, align='center')
+                tap(back, self.back_to_print, S2)
 
         def refresh():
             nonlocal selection, selectable
@@ -4376,7 +4379,7 @@ class App:
                 changed = True
             line, load_status = self.filament_message(gate, act == slot, running, busy, loading)
             if recovered:
-                line = 'Slot %d loaded. Tap Resume.' % (slot + 1)
+                line = 'Slot %d loaded. Go to Print to resume.' % (slot + 1)
             elif runout_slot is not None and not busy:
                 fmt = 'Slot %d · replacement spool present' if gate['ok'] else 'Slot %d ran out · insert a new spool'
                 line = fmt % (slot + 1)
@@ -4393,16 +4396,15 @@ class App:
                                          i, g, status, ran_out, before=self.snapshot_widget_changing) or changed
             changed = detail.update(line, self.filament_detail, line,
                                     before=self.snapshot_widget_changing) or changed
-            show_return = recovery and not recovered
-            changed = return_to_print.update(show_return, draw_return, show_return,
+            changed = return_to_print.update(recovery, draw_return, recovery,
                                              before=self.snapshot_widget_changing) or changed
             locked = printing and runout_slot is None
             can_load = gate['ok'] and (not printing and act != slot or
                                       recovery and not recovered and filament_allowed(state, slot, slot_hint=runout_slot))
             can_unload = act is not None and (not printing or recovery and
                                                filament_allowed(state, None, slot_hint=runout_slot))
-            changed = feed.update((locked, busy, can_load, can_unload, gate['ok'], act, slot, recovered), draw_feed,
-                                  bw, locked, busy, can_load, can_unload, gate['ok'], act, slot, recovered,
+            changed = feed.update((locked, busy, can_load, can_unload, gate['ok'], act, slot), draw_feed,
+                                  bw, locked, busy, can_load, can_unload, gate['ok'], act, slot,
                                   before=self.snapshot_widget_changing) or changed
             drying = self.dryer()['on']
             dbusy = self.moon.busy.get('dryer')
@@ -4499,15 +4501,13 @@ class App:
     def filament_detail(self, parent, line):
         text(parent, line, 0, 0, 'caption', TX2, width=400)
 
-    def filament_buttons(self, parent, bw, locked, busy, can_load, can_unload, loaded, active, slot, recovered):
+    def filament_buttons(self, parent, bw, locked, busy, can_load, can_unload, loaded, active, slot):
         if locked:
             button(parent, 0, 0, 2 * bw + G, ACT_H, 'Load / unload', 'dim', 'load', sub='after the print')
         elif busy:
             return button(parent, 0, 0, 2 * bw + G, ACT_H, busy + '\u2026', 'busy', sub='this can take a minute or two')
         else:
-            if recovered:
-                button(parent, 0, 0, bw, ACT_H, 'Back to print', 'pri', cb=self.back_to_print)
-            elif not can_load:
+            if not can_load:
                 button(parent, 0, 0, bw, ACT_H, 'Load', 'dim', 'load',
                        sub='already loaded' if loaded else 'slot is empty')
             else:
