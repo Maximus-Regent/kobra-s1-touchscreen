@@ -8,7 +8,7 @@ Every PR updates the `Unreleased` section.
 
 ### Added
 
-- Render Arabic and Hebrew filenames and show Unicode hints for unsupported characters.
+- Render Arabic and Hebrew filenames and show visible hints for explicit direction controls.
 - Show directory context when file titles match and let users inspect the full path on Start.
 
 - Build reproducible first-install and update packages in GitHub Actions, with SHA-256 sidecars and
@@ -32,6 +32,9 @@ Every PR updates the `Unreleased` section.
 ### Changed
 
 - Keep the Move grid visible and locked while homing, and disable temperature minus when its heater is off.
+- Right-align Arabic and Hebrew filenames, keep file extensions intact, and show a diamond for
+  unsupported characters. Persian joining controls stay invisible. Release fallback font files and
+  glyph caches under memory pressure.
 - Check that the original file is still available before enabling Print again. Show catalogue
   errors in Files and let users retry the file-list read while keeping available files visible.
 - Fit Home status-face strokes to each turntable pose and finish the ACE artwork with pixel-aligned

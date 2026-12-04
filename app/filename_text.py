@@ -4,6 +4,11 @@ from functools import cache
 import unicodedata as ud
 
 
+JOINERS = '\u200c\u200d'
+PLACEHOLDER = '◇'  # An existing Inter glyph, available at every filename size.
+EXTENSIONS = ('.gcode.3mf', '.gcode', '.3mf', '.acm')
+
+
 def script(ch):
     code = ord(ch)
     if (0x590 <= code <= 0x5ff or 0xfb1d <= code <= 0xfb4f):
@@ -21,11 +26,21 @@ def regional(ch):
     return 0x1f1e6 <= ord(ch) <= 0x1f1ff
 
 
+def emoji(ch):
+    return 0x1f000 <= ord(ch) <= 0x1faff or ch in '\ufe0f\u20e3'
+
+
 def clusters(value):
-    """Keep combining marks, emoji modifiers, flags and ZWJ sequences together."""
+    """Group emoji and combining marks, with text joiners as separate units."""
     cluster = ''
     for ch in value:
         cp = ord(ch)
+        if ch in JOINERS and not (ch == '\u200d' and any(map(emoji, cluster))):
+            if cluster:
+                yield cluster
+            yield ch
+            cluster = ''
+            continue
         if cluster and not (ud.category(ch).startswith('M') or 0x1f3fb <= cp <= 0x1f3ff
                             or 0xe0020 <= cp <= 0xe007f or ch == '\u200d'
                             or cluster.endswith('\u200d') or (len(cluster) == 1 and regional(cluster) and regional(ch))):
@@ -42,7 +57,7 @@ _FORMS = {'<isolated>': 0, '<final>': 1, '<initial>': 2, '<medial>': 3}
 
 @cache
 def arabic_forms():
-    forms = {'ـ': ['ـ'] * 4}
+    forms = {'ـ': ['ـ'] * 4, '\u200d': ['\u200d'] * 4}
     points = (*range(0xfb50, 0xfe00), *range(0xfe80, 0xfefd))
     for code in points:
         decomp = ud.decomposition(chr(code)).split()
@@ -84,6 +99,10 @@ _MIRROR = str.maketrans('()[]{}<>«»‹›', ')(][}{><»«›‹')
 _STRONG = {'L': 0, 'R': 1, 'AL': 1}
 
 
+def is_rtl(value):
+    return next((_STRONG[kind] == 1 for kind in map(ud.bidirectional, value) if kind in _STRONG), False)
+
+
 def visual(parts, base):
     """Reorder plain filenames, resolving RTL runs, numbers and neutral separators.
 
@@ -94,6 +113,7 @@ def visual(parts, base):
         return ''
     if any(direction == 'AL' for _, direction in parts):
         parts = join_arabic(parts)
+    parts = [(value, kind) for value, kind in parts if kind != 'BN']
     if not base and not any(direction in ('R', 'AL', 'AN') for _, direction in parts):
         return ''.join(value for value, _ in parts)
 
@@ -154,20 +174,34 @@ def visual(parts, base):
     return ''.join(values)
 
 
-def prepare(value, has_glyph):
-    """Return logical units and whether any needed a code point hint."""
+def prepare(value, has_glyph, *, rtl=False):
+    """Return logical units and whether any needed display substitution."""
     result = []
     replaced = False
+    extension = ''
+    if rtl:
+        lower = value.lower()
+        extension = next((value[-len(ext):] for ext in EXTENSIONS if lower.endswith(ext)), '')
+    if extension:
+        value = value[:-len(extension)]
     for cluster in clusters(value):
         kind = ud.bidirectional(cluster[0])
-        if all(not ud.category(ch).startswith('C') and has_glyph(ch) for ch in cluster):
+        if cluster in JOINERS:
+            result.append((cluster, 'BN'))
+            continue
+        if not any(map(emoji, cluster)) and all(not ud.category(ch).startswith('C') and has_glyph(ch) for ch in cluster):
             result.append((cluster, kind))
             continue
         replaced = True
+        if not ud.category(cluster[0]).startswith('C'):
+            result.append((PLACEHOLDER, 'ON'))
+            continue
         codes = '+'.join(f'{ord(ch):04X}' for ch in cluster)
-        # Bound the width of one atomic marker even for very long emoji clusters.
+        # Keep an explicit hint for controls and bound its width.
         hint = '[U+' + codes + ']' if len(codes) <= 11 else '[#' + identifier(cluster) + ']'
         result.append((hint, 'L'))
+    if extension:
+        result.append((extension, 'EXT'))
     return result, replaced
 
 
@@ -176,10 +210,14 @@ def identifier(value):
     return blake2s(value.encode('utf-8', 'surrogatepass'), digest_size=6).hexdigest().upper()
 
 
-def fit(parts, ink_width, width, lines, suffix):
+def fit(parts, ink_width, width, lines, suffix, *, rtl=False):
     """Fit logical clusters, then shape and measure the display order of each line."""
-    base = next((_STRONG[kind] for _, kind in parts if kind in _STRONG), 0)
-    visual_row = lambda row: visual(row, base)
+    def visual_row(row):
+        if row and row[-1][1] == 'EXT':
+            # Keep the Latin file extension in reading order after the RTL stem.
+            return visual(row[:-1], 1) + row[-1][0]
+        return visual(row, int(rtl))
+
     rows = []
     while parts:
         if ink_width(visual_row(parts)) <= width:
@@ -189,6 +227,10 @@ def fit(parts, ink_width, width, lines, suffix):
             end += 1
         if lines is not None and len(rows) == lines - 1:
             tail = [('…', 'ON')] + ([(suffix, 'L')] if suffix else [])
+            if parts[-1][1] == 'EXT':
+                tail += parts[-1:]
+                if ink_width(visual_row(tail)) > width and suffix:
+                    tail.pop(1)  # Prioritize the file extension within the line width.
             while end and ink_width(visual_row(parts[:end] + tail)) > width:
                 end -= 1
             return rows + [visual_row(parts[:end] + tail)], True

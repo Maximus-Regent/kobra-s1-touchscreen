@@ -706,9 +706,10 @@ class Renderer:
         app.done_seen = app.print_seq
         self.files([arabic, hebrew, cjk, *emoji])
         app.nav('files')
-        expects = ['[U+1F9F5]', '[U+1F600]'] if updated else []
+        improved = hasattr(sys.modules['ui_type'], 'filename_rtl')
+        expects = ['[U+1F9F5]', '[U+1F600]'] if updated and not improved else []
         if updated:
-            expects += ['[U+6E2C]'] if not os.environ.get('KOBRA_HOST_CJK_FONT') else ['測試']
+            expects += ['測試'] if os.environ.get('KOBRA_HOST_CJK_FONT') else ['◇' if improved else '[U+6E2C]']
             # Assert the visual word order and connected Arabic form at the right edge.
             expects += ['ﻞﻣﺎﺣ', 'קיזחמ']
         self.shot('files-international-names', 'files', labels=expects, check_glyphs=True)
@@ -737,6 +738,45 @@ class Renderer:
             self.shot(f'filename-duplicate-name-{suffix}', 'start', overlay=True, labels=(path,) if updated else ())
             app.close_overlay()
         self.hold_shots('start', 'delete-duplicate-name', 'Delete')
+
+    def filename_followup_cases(self):
+        app, lv = self.app, self.lv
+        persian = 'می\u200cسازد.gcode'
+        paths = [persian, 'Thread 👩\u200d🔧.gcode', 'Bracket 𐌰.gcode']
+        improved = hasattr(sys.modules['ui_type'], 'filename_rtl')
+        shaped = 'ﺩﺯﺎﺳﯽﻣ'
+
+        def check_alignment(value, align, root=None):
+            label = self.label(value, root)
+            assert lv._lvgl.lv_obj_calculate_style_text_align(label._pointer, 0, value.encode()) == align.value, value
+
+        self.state(printer_state())
+        app.done_seen = app.print_seq
+        self.files(paths)
+        app.nav('files')
+        self.shot('files-joining-and-missing-glyphs', 'files', check_glyphs=True,
+                  labels=(shaped, 'Thread ◇', 'Bracket ◇') if improved else ())
+        if improved:
+            check_alignment(shaped, lv.TEXT_ALIGN.RIGHT)
+        app.nav('home')
+        self.shot('home-persian-name', 'home', check_glyphs=True, labels=(shaped,) if improved else ())
+        if improved:
+            check_alignment(shaped, lv.TEXT_ALIGN.RIGHT)
+
+        app.open_start(persian)
+        self.shot('start-persian-name', 'start', check_glyphs=True, labels=(shaped,) if improved else ())
+        if improved:
+            check_alignment(shaped, lv.TEXT_ALIGN.RIGHT)
+        app.show_start_filename(persian)
+        self.shot('filename-persian-gcode', 'start', overlay=True, check_glyphs=True,
+                  labels=(shaped + '.gcode',) if improved else ('Full filename',))
+        if improved:
+            check_alignment(shaped + '.gcode', lv.TEXT_ALIGN.RIGHT, app.overlay)
+        app.close_overlay()
+        self.files(['Plain bracket.gcode'])
+        app.nav('files')
+        self.pump()
+        check_alignment('Plain bracket', lv.TEXT_ALIGN.LEFT)
 
     def assert_rerun_target(self, *, enabled):
         # The topic label is nested in the button's text column.
@@ -1032,6 +1072,7 @@ def render_worker(source, output):
             renderer.install(source, work)
             renderer.matrix()
             renderer.home_retry_cases()
+            renderer.filename_followup_cases()
         finally:
             for path in work.glob('app.log*'):
                 (output / path.name).write_bytes(path.read_bytes())
