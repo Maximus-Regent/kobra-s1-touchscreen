@@ -34,6 +34,7 @@ app/boot-player binary
 app/hero_tint_worker binary
 
 # Baked runtime font assets
+app/fonts/Filename-*.ttf filter=lfs diff=lfs merge=lfs -text
 app/fonts/Inter-ExtraBold.ttf filter=lfs diff=lfs merge=lfs -text
 app/fonts/Inter-Medium.ttf filter=lfs diff=lfs merge=lfs -text
 app/fonts/Inter-SemiBold.ttf filter=lfs diff=lfs merge=lfs -text

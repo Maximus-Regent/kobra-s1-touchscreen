@@ -8,6 +8,9 @@ Every PR updates the `Unreleased` section.
 
 ### Added
 
+- Render Arabic and Hebrew filenames and show Unicode hints for unsupported characters.
+- Show directory context when file titles match and let users inspect the full path on Start.
+
 - Build reproducible first-install and update packages in GitHub Actions, with SHA-256 sidecars and
   optional draft release assets. Document the prebuilt install path for published releases.
 

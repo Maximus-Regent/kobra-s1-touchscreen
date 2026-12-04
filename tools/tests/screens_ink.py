@@ -51,6 +51,7 @@ class TextInk:
         self.glyph = lv.ffi.new('lv_font_glyph_dsc_t *')
         self.size = lv.ffi.new('lv_point_t *')
         self.masks = {}
+        self.missing = set()
         # The pinned LVGL exports its line breaker, but the Python binding omits it.
         self.ffi = FFI()
         self.ffi.cdef('uint32_t lv_text_get_next_line(const char *, uint32_t, const void *, '
@@ -67,10 +68,9 @@ class TextInk:
     def glyph_mask(self):
         lv, glyph = self.lv, self.glyph
         w, h = glyph.box_w, glyph.box_h
-        tiny_ttf = glyph.resolved_font in self.fonts
+        tiny_ttf = glyph.format == lv.FONT_GLYPH_FORMAT.A8.value
         pixel_format = lv.COLOR_FORMAT.A8.value
         if tiny_ttf:
-            assert glyph.format == lv.FONT_GLYPH_FORMAT.A8.value, glyph.format
             scratch = lv.ffi.NULL  # Tiny TTF owns its cached draw buffer.
         else:
             # LVGL expands the built-in Montserrat font from packed A4 into A8.
@@ -93,6 +93,7 @@ class TextInk:
                 lv._lvgl.lv_draw_buf_destroy(scratch)
 
     def measure(self, obj, value, expected, rect, wrap):
+        self.missing.clear()
         lv, lib, draw = self.lv, self.lv._lvgl, self.draw
         lib.lv_draw_label_dsc_init(draw)
         lib.lv_obj_init_draw_label_dsc(obj._pointer, 0, draw)
@@ -126,8 +127,10 @@ class TextInk:
             for char, next_char in zip(letters, letters[1:]):
                 advance = lib.lv_font_get_glyph_width(face, char, next_char)
                 glyph = self.glyph
-                if (not is_text_marker(char) and lib.lv_font_get_glyph_dsc(face, glyph, char, 0) and
-                        not glyph.is_placeholder and glyph.box_h > 0 and glyph.box_w > 0):
+                found = not is_text_marker(char) and lib.lv_font_get_glyph_dsc(face, glyph, char, 0)
+                if not is_text_marker(char) and (not found or glyph.is_placeholder):
+                    self.missing.add(char)
+                if found and not glyph.is_placeholder and glyph.box_h > 0 and glyph.box_w > 0:
                     # The app retains each loaded face for the life of the renderer.
                     key = glyph.resolved_font, glyph.gid.index, draw.opa
                     if key not in self.masks:
