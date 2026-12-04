@@ -90,7 +90,8 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_RIM,
                      status_lines, text, ty, wrap)
 from controls_layout import controls_tabs, move_status
 from spool_pixels import SPOOL_SIZES, colored_spool
-from catalogue_ui import catalogue_state, done_actions, files_status_panel, rerun_state
+from catalogue_ui import (catalogue_state, done_actions, files_status_panel, open_recent, recent_action,
+                          recent_state, rerun_state)
 from controls_jog import move_jog_rows, refresh_jogs
 from widget_events import event_trampolines
 from touch_gesture import Contact
@@ -3489,7 +3490,7 @@ class App:
         phase_label = progress_label = progress_bar = start = phase = bar_phase = None
         tx, tw = 160, rw - 176
 
-        def draw_card(parent, fn, m, phase, starting, history, color):
+        def draw_card(parent, fn, m, phase, starting, history, color, state):
             nonlocal phase_label, progress_label, progress_bar
             phase_label = progress_label = progress_bar = None
             if not fn and not phase:
@@ -3522,9 +3523,10 @@ class App:
                 material = file_material(fn, m, fits=lambda s: measure(prefix + s, 'caption') <= tw)
                 text(o, prefix + material if material else elapsed, tx, name.get_y() + name.get_height() + 4,
                      'caption', TX2, width=tw)
-            tap(o, self.back_to_print if phase else lambda: self.open_start(fn), S2)
+            if state in (None, 'present'):
+                tap(o, self.back_to_print if phase else lambda: open_recent(self, fn, state), S2)
 
-        def draw_action(parent, fn, printing, starting, history):
+        def draw_action(parent, fn, printing, starting, state):
             nonlocal start
             start = None
             if printing:
@@ -3534,8 +3536,7 @@ class App:
                 for key in ('start_step', 'start_label', 'start_progress'):
                     self.cache.pop(key, None)
             elif fn:
-                button(parent, 0, 0, rw, ACT_H, 'Print again' if history else 'Print', 'pri',
-                       'again' if history else 'play', cb=lambda: self.open_start(fn))
+                recent_action(self, parent, button, rw, fn, state)
             else:
                 button(parent, 0, 0, rw, ACT_H, 'Files', 'pri', 'folder', cb=lambda: self.nav('files'))
 
@@ -3552,12 +3553,13 @@ class App:
             metadata = self.meta(fn) if fn else None
             phase = home_print_phase(ps, *self.print_phase()) if printing else None
             color = HEAT if phase == 'Heating' else SILVER
+            state = recent_state(self.moon, fn) if hist and not printing and not starting else None
             key = (fn, metadata, thumbnail_key(metadata), phase, starting, bool(hist), color,
-                   self.moon.files_ready)
-            changed = card.update(key, draw_card, fn, metadata, phase, starting, bool(hist), color,
+                   self.moon.files_ready, state)
+            changed = card.update(key, draw_card, fn, metadata, phase, starting, bool(hist), color, state,
                                   before=self.snapshot_widget_changing)
-            return action.update((fn, printing, starting, bool(hist)), draw_action,
-                                 fn, printing, starting, bool(hist), before=self.snapshot_widget_changing) or changed
+            return action.update((fn, printing, starting, state), draw_action,
+                                 fn, printing, starting, state, before=self.snapshot_widget_changing) or changed
 
         def live():
             nonlocal bar_phase

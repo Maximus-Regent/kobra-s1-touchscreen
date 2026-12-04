@@ -1,15 +1,24 @@
-"""Files catalogue feedback and the Done screen's reprint action."""
+"""Files catalogue feedback and availability for printing a file again."""
 
 import lvgl as lv
 
-from ui_type import ACT_H, CW, IC, TX2, TX3, X0, box, icon, text
+from ui_type import ACT_H, CW, IC, TOP_H, TX2, TX3, X0, icon, text
+
+
+RERUN_CAPTIONS = {
+    'loading': 'Checking for the original file…',
+    'offline': 'Printer connection unavailable',
+    'failed': 'Couldn’t check the original file',
+    'missing': 'Original file unavailable',
+}
 
 
 def catalogue_state(moon):
     state = moon.state
     if not state.get('online') or state.get('stale'):
         return 'offline'
-    if not moon.files_ready or getattr(moon, 'files_retrying', False):
+    if (not moon.files_ready or getattr(moon, 'files_retrying', False)
+            or getattr(moon, 'files_subscription', None) != getattr(moon, '_subscription_ready_at', None)):
         return 'loading'
     return 'failed' if getattr(moon, 'files_failed', False) else 'ready'
 
@@ -40,7 +49,9 @@ def files_status_panel(app, region, button, count, slicer_hint):
 
     def draw_retry(parent, show):
         if show:
-            retry_button(parent, 104)
+            control = button(parent, 0, 8, 104, TOP_H, 'Retry', 'n', size=18, cb=app.moon.retry_files)
+            # Clip the expanded target to its own 104 × 64 header region.
+            control.set_ext_click_area(8)
 
     def refresh(total, state, ip):
         caption = {'failed': 'Load failed', 'offline': 'Offline', 'loading': 'Refreshing…'}.get(
@@ -61,16 +72,32 @@ def rerun_state(moon, present):
     return state
 
 
+def recent_state(moon, path):
+    state = catalogue_state(moon)
+    if state == 'ready':
+        return 'present' if any(record['path'] == path for record in moon.files) else 'missing'
+    return state
+
+
+def open_recent(app, path, state):
+    if state is None or recent_state(app.moon, path) == 'present':
+        app.open_start(path)
+
+
+def recent_action(app, parent, button, width, path, state):
+    caption = RERUN_CAPTIONS.get(state)
+    control = button(parent, 0, 0, width, ACT_H, 'Print again' if state else 'Print',
+                     'dim' if caption else 'pri', 'again' if state else 'play', cb=lambda: open_recent(app, path, state))
+    if caption:
+        # Keep the title and icon in the same position while adding the reason.
+        note = text(control, caption, 0, ACT_H - 24, 'caption', TX2, width=width - 24, align='center')
+        note.add_flag(lv.OBJ_FLAG.IGNORE_LAYOUT)
+
+
 def done_actions(parent, button, state, print_again, open_files):
     if state == 'present':
         button(parent, 0, 40, 376, ACT_H, 'Print again', 'pri', 'again', cb=print_again)
     else:
         button(parent, 0, 40, 376, ACT_H, 'Print again', 'dim', 'again')
-        caption = {
-            'loading': 'Checking for the original file…',
-            'offline': 'Printer connection unavailable',
-            'failed': 'Couldn’t check the original file',
-            'missing': 'Original file unavailable',
-        }[state]
-        text(parent, caption, 0, 0, 'caption', TX2, width=376, align='center')
+        text(parent, RERUN_CAPTIONS[state], 0, 0, 'caption', TX2, width=376, align='center')
     button(parent, 384, 40, 188, ACT_H, 'Files', 'n', 'folder', cb=open_files)
