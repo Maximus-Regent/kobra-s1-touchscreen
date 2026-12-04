@@ -57,6 +57,7 @@ Every PR updates the `Unreleased` section.
 - Give Files pager arrows separate 64 px touch targets and use an A-to-Z icon for alphabetical sorting.
 - Keep the Start print preview and choice rows in place while filament requirements load.
 - Open the full filename from Start print when the title is shortened.
+- Lift dark thumbnail detail at bake time and label unavailable previews in their wells.
 
 ### Improved
 

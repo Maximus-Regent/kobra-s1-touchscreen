@@ -1,8 +1,9 @@
 """Largest embedded PNG to a native-size, opaque Files thumbnail."""
 
 import ctypes as ct
-from functools import partial
+from functools import lru_cache, partial
 import logging
+from math import isqrt
 import os
 import re
 import time
@@ -14,7 +15,14 @@ from pixel_memory import buffer as pixel_buffer, fill
 VISIBLE = re.compile(rb'[\x09-\xff]')
 TRANSPARENT = re.compile(rb'\x00+')
 PARTIAL = re.compile(rb'[\x01-\xfe]+')
-DARK_GAMMA = bytes(round(255 * (value / 255) ** .7) for value in range(256))
+DARK_LIMIT = 64
+WELL_TARGET = 97  # About 3:1 for a neutral pixel against WELL.
+TONE_SHOULDER = 192
+LINEAR_MAX = 4096
+LINEAR = tuple(round(LINEAR_MAX * (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4))
+               for v in (i / 255 for i in range(256)))
+SRGB = bytes(round(255 * (12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055))
+             for v in (i / LINEAR_MAX for i in range(LINEAR_MAX + 1)))
 VENDOR_LIB = '/ac_lib/lib/third_lib'
 FALLBACK_CPU_NS = 2_500_000_000
 log = logging.getLogger('ui.files')
@@ -189,7 +197,7 @@ def convert(raw, sw, sh, *, width=WIDTH, height=HEIGHT, band=BAND, radius=RADIUS
     fill(result, well)
     if bounds is not None:
         crop = _crop_box(bounds, sw, sh, width, content_height)
-        flat, dark = _flatten(pixels, sw, crop, well, check)
+        flat, curve = _flatten(pixels, sw, crop, well, check)
         cw, ch = crop[2] - crop[0], crop[3] - crop[1]
         nw, nh = cw, ch
         if cw > width or ch > content_height:
@@ -202,8 +210,8 @@ def convert(raw, sw, sh, *, width=WIDTH, height=HEIGHT, band=BAND, radius=RADIUS
             if flat is None:
                 return None
         check()
-        if dark:
-            _lift_dark(flat, nw * nh, well, check)
+        if curve is not None:
+            _lift_dark(flat, nw * nh, well, curve, check)
         _canvas(result, flat, nw, nh, width, content_height)
     _corners(result, width, height, radius, outside)
     check()
@@ -270,6 +278,53 @@ def copy_alpha(alpha, pixels, check=lambda: None):
         alpha[start:end] = pixels[start * 4 + 3:end * 4:4]
 
 
+def _luminance(b, g, r):
+    return (722 * b + 7152 * g + 2126 * r) / 10000
+
+
+def _shade(pixels, i):
+    b, g, r = pixels[i], pixels[i + 1], pixels[i + 2]
+    return b if b == g == r else SRGB[round(_luminance(LINEAR[b], LINEAR[g], LINEAR[r]))]
+
+
+def _dark_curve(pixels, alpha, width, check):
+    # Favor the opaque silhouette. For translucent plates, weight by coverage.
+    opaque, covered = [0] * 256, [0] * 256
+    stride = max(1, min(8, isqrt(len(alpha) // 1024)))
+    columns = min(width, stride)
+    for row, start in enumerate(range(0, len(alpha), stride * width)):
+        check()
+        # Vary the column phase so thin vertical features do not miss the grid.
+        for index in range(start + row % columns, start + width, columns):
+            a = alpha[index]
+            if a >= 9:
+                shade = _shade(pixels, index * 4)
+                if a == 255:
+                    opaque[shade] += 1
+                else:
+                    covered[shade] += a
+    histogram = opaque if any(opaque) else covered
+    weight = sum(histogram)
+    if not weight:
+        # A tiny, sparse silhouette can fall between all sample positions.
+        median = _shade(pixels, VISIBLE.search(alpha).start() * 4)
+    else:
+        halfway = (weight + 1) // 2
+        for median, count in enumerate(histogram):
+            halfway -= count
+            if halfway <= 0:
+                break
+    if median >= DARK_LIMIT:
+        return None
+
+    # A monotone ramp maps the median toward the target and tapers to identity
+    # at the shoulder. Shadows keep their ordering and highlights keep detail.
+    span = TONE_SHOULDER - median
+    lift = WELL_TARGET - median
+    return bytes(value + (lift * max(0, TONE_SHOULDER - value) + span // 2) // span
+                 for value in range(256))
+
+
 def _flatten(pixels, source_width, box, well, check):
     x0, y0, x1, y1 = box
     pitch = source_width * 4
@@ -281,18 +336,10 @@ def _flatten(pixels, source_width, box, well, check):
         if row % 16 == 0:
             check()
         view[row * row_bytes:(row + 1) * row_bytes] = pixels[yy + x0 * 4:yy + x1 * 4]
-    weight = total = 0
-    for start in range(0, size, 16384):
-        check()
-        for i in range(start, min(size, start + 16384), 256):
-            a = crop[i + 3]
-            weight += a
-            total += a * (19 * crop[i] + 183 * crop[i + 1] + 54 * crop[i + 2])
-    dark = weight > 0 and total < 51 * 256 * weight
-
     with pixel_buffer(size // 4) as alpha:
         copy_alpha(memoryview(alpha), view[:size], check)
-        transparent = well[:3] + (b'\0' if dark else b'\xff')
+        curve = _dark_curve(crop, alpha, x1 - x0, check)
+        transparent = well[:3] + (b'\0' if curve is not None else b'\xff')
         for run_number, run in enumerate(TRANSPARENT.finditer(alpha)):
             if run_number % 32 == 0:
                 check()
@@ -311,36 +358,48 @@ def _flatten(pixels, source_width, box, well, check):
                 crop[i] = (a * crop[i] + inverse * wb + 127) // 255
                 crop[i + 1] = (a * crop[i + 1] + inverse * wg + 127) // 255
                 crop[i + 2] = (a * crop[i + 2] + inverse * wr + 127) // 255
-    if not dark:
+    if curve is None:
         fill(view[3:size:4], b'\xff')
-    return crop, dark
+    return crop, curve
 
 
-def _lift_dark(pixels, size, well, check):
+def _lift_dark(pixels, size, well, curve, check):
     # RGB was filtered against the well alongside independent alpha coverage.
     # Recover the covered colour, lift it, then composite it with the same coverage.
+    bases = well[:3]
+
+    @lru_cache(maxsize=256)
+    def lift(b, g, r):
+        if b == g == r:
+            return bytes((curve[b],)) * 3
+        blue, green, red = LINEAR[b], LINEAR[g], LINEAR[r]
+        peak = max(blue, green, red)
+        luma = _luminance(blue, green, red)
+        shade = SRGB[round(luma)]
+        if shade >= TONE_SHOULDER:
+            return bytes((b, g, r))
+        target = LINEAR[curve[shade]]
+        # Scale linear RGB together. If the peak would clip, use the most
+        # chroma that fits between target luma and white without rotating hue.
+        gain = min(target / luma, (LINEAR_MAX - target) / (peak - luma))
+        return bytes(SRGB[round(target + (channel - luma) * gain)] for channel in (blue, green, red))
+
     for i in range(0, size * 4, 4):
         if i % 4096 == 0:
             check()
         alpha = pixels[i + 3]
-        if alpha < 9:
+        if not alpha:
             pixels[i:i + 4] = well
             continue
         inverse = 255 - alpha
         if inverse:
-            colours = [DARK_GAMMA[min(255, max(0, (pixels[i + c] * 255 - inverse * base
-                                                  + alpha // 2) // alpha))]
-                       for c, base in enumerate(well[:3])]
+            covered = [min(255, max(0, (pixels[i + channel] * 255 - inverse * base + alpha // 2) // alpha))
+                       for channel, base in enumerate(bases)]
+            colours = lift(*covered)
+            for channel, base in enumerate(bases):
+                pixels[i + channel] = (alpha * colours[channel] + inverse * base + 127) // 255
         else:
-            colours = [DARK_GAMMA[pixels[i + c]] for c in range(3)]
-        luma = 19 * colours[0] + 183 * colours[1] + 54 * colours[2]
-        deficit = 46 * 256 - luma
-        if deficit > 0:
-            span = 255 * 256 - luma
-            colours = [c + ((255 - c) * deficit + span - 1) // span for c in colours]
-        if inverse:
-            colours = [(alpha * c + inverse * base + 127) // 255 for c, base in zip(colours, well)]
-        pixels[i:i + 3] = bytes(colours)
+            pixels[i:i + 3] = lift(pixels[i], pixels[i + 1], pixels[i + 2])
         pixels[i + 3] = 255
 
 

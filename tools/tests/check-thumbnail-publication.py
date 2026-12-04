@@ -2,12 +2,13 @@
 """Exercise publication while the Files worker has a mixed or changing window."""
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'app'))
-from thumb_cache import FilesThumbnailWindow, PngDecoder, files_cache_name
+from thumb_cache import FilesThumbnailWindow, FlashThumbnails, PngDecoder, files_cache_name
 
 
 class FilesPublication(unittest.TestCase):
@@ -21,6 +22,19 @@ class FilesPublication(unittest.TestCase):
 
     def notify(self):
         self.published.append(dict(self.window.ready))
+
+    def test_flash_index_drops_unversioned_bakes(self):
+        with TemporaryDirectory() as directory:
+            stale = Path(directory) / ('0' * 40 + '.xrgb')
+            foreign = Path(directory) / 'unrelated.xrgb'
+            stale.write_bytes(b'previous bake')
+            foreign.write_bytes(b'other data')
+            flash = FlashThumbnails(directory, trace=None)
+            name = files_cache_name(self.first)
+            flash.store(name, b'new bake')
+            self.assertFalse(stale.exists())
+            self.assertTrue(foreign.exists())
+            self.assertEqual((Path(directory) / name).read_bytes(), b'new bake')
 
     def test_preview_decoder_does_not_import_scaler(self):
         with patch.dict(sys.modules, {'files_thumb_pixels': None}):
