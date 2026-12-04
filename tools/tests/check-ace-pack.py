@@ -8,14 +8,16 @@ from itertools import product
 import os
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 
 APP = Path(__file__).resolve().parents[2] / 'app'
 sys.path[:0] = [os.environ['KOBRA_HOST_LVGL'], str(APP)]
 
 import lvgl as lv
-from ace_widget import AceWidget, _spool_tint
+from ace_widget import AceWidget, WARM_BYTES, _spool_tint, _WarmPack
 from main import delete_widgets, widget_event
+from memory_budget import LEAN_SHED, SOFT_SHED, MemoryBudget
 
 
 def main(pack):
@@ -28,11 +30,12 @@ def main(pack):
     root = lv.screen_active()
     selected = []
 
-    def widget():
+    def widget(**kwargs):
         return AceWidget(root, 104, 56, pack, selected.append,
-                         widget_event=widget_event, delete_widgets=delete_widgets)
+                         widget_event=widget_event, delete_widgets=delete_widgets, **kwargs)
 
-    ace = widget()
+    damage = []
+    ace = widget(on_present=damage.append)
     # The tint gate and the RGB lift below it are shared with the old packs.
     assert _spool_tint(0x000000) == 0x2c2e32
     assert _spool_tint(0x4c4c4c) == 0x787a7e
@@ -58,11 +61,46 @@ def main(pack):
         root.update_layout()
         assert ace.image.get_width() == width and ace.image.get_height() == height
         cold.destroy()
+    for spools in (colours, (colours[0], None, None, colours[3]), (None,) * 4):
+        assert ace.set_state(spools, 1, 0xffac42)
+        damage.clear()
+        assert ace.set_state(spools, 4, 0xe8ecf4, defer=True)
+        assert not damage and ace.present_pending()
+        if pack.resolve() == APP / 'assets' / 'ace':
+            assert damage == [(48, 167, 117, 214), (267, 167, 336, 214)], damage
+        cold = widget()
+        assert cold.set_state(spools, 4, 0xe8ecf4)
+        assert bytes(ace._data) == bytes(cold._data)
+        cold.destroy()
+
+    if pack.resolve() == APP / 'assets' / 'ace':
+        budget = MemoryBudget(lambda: False)
+        warm = _WarmPack(budget)
+        with patch.dict(os.environ, KOBRA_ACE_DIR=str(pack)), \
+                patch('memory_budget.available_kib', return_value=96 * 1024):
+            budget.level = SOFT_SHED
+            assert not warm.prepare() and warm.cost_kib == 0
+            budget.level = 0
+            assert warm.prepare() and not warm.prepare()
+            cost = budget.cache_costs_kib()['ACE warm inputs']
+            assert 0 < cost <= WARM_BYTES // 1024
+            assert budget.shed_caches(LEAN_SHED) == (True, cost)
+            assert warm.decoded is None
+            assert warm.prepare()
+        cold = widget()
+        assert cold.set_state(colours, 1, 0xffac42)
+        with patch('ace_widget._inflate', side_effect=AssertionError('decoded inputs must be reused')):
+            prepared = widget(warm=warm)
+            assert warm.cost_kib == 0 and warm.decoded is None
+            assert prepared.set_state(colours, 1, 0xffac42)
+        assert bytes(prepared._data) == bytes(cold._data)
+        prepared.destroy()
+        cold.destroy()
     assert lib.lv_canvas_get_draw_buf(ace._canvas._pointer).data_size == 4
     assert ace.set_state(colours, 1, 0xe8ecf4, defer=True)
     ace.destroy()
     assert not ace.pending and ace._canvas is None
-    print(f'PASS {width}x{height} ACE: 16 load patterns, four bay hits and LEDs, deferred and cold composites')
+    print(f'PASS {width}x{height} ACE: 16 load patterns, split LED damage, deferred and cold composites')
 
 
 if __name__ == '__main__':

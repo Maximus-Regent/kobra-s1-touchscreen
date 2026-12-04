@@ -16,6 +16,9 @@ SLOTS = ('1', '2', '3', '4')
 EMPTY_RUNS = ('1', '2', '3', '4', '12', '23', '34', '123', '234', '1234')
 XRGB = lv.COLOR_FORMAT.XRGB8888.value
 ARGB = lv.COLOR_FORMAT.ARGB8888.value
+WARM_BYTES = 544 * 1024
+# Allow for the zlib stream and Python decode chunks while filling the entry.
+WARM_RESERVE_KIB = WARM_BYTES // 1024 + 96
 ffi, C = lv.ffi, lv._lvgl
 log = logging.getLogger(__name__)
 _CANVAS_PARK = ffi.new('uint8_t[4]')
@@ -112,16 +115,81 @@ def _union(entries):
     return min(x), min(y), max(right), max(bottom)
 
 
-def _copy_rect(base, stride, x, y, width, height):
+def _copy_rect(base, stride, x, y, width, height, data=None):
     row_bytes = width * 4
-    size = row_bytes * height
-    data = pixel_buffer(size) if size >= 65536 else bytearray(size)
+    if data is None:
+        size = row_bytes * height
+        data = pixel_buffer(size) if size >= 65536 else bytearray(size)
     base, target = memoryview(base), memoryview(data)
     for row in range(height):
         source = (row + y) * stride + x * 4
         start = row * row_bytes
         target[start:start + row_bytes] = base[source:source + row_bytes]
     return data
+
+
+def _pack_dir():
+    return os.environ.get('KOBRA_ACE_DIR') or str(Path(__file__).parent / 'assets' / 'ace')
+
+
+def _load_masks(entries):
+    return {entry[0][0]: _inflate(*entry[0], entry[3] * entry[4]) for entry in entries}
+
+
+class _WarmPack:
+    """One unbound set of decoded inputs, transferred to the first ACE frame."""
+
+    def __init__(self, budget):
+        self.budget = budget
+        self.decoded = None
+        self.cost_kib = 0
+        self.unavailable = False
+        budget.register_cache('ACE warm inputs', order=12, cost_kib=lambda: self.cost_kib, shed=self.shed)
+
+    def shed(self, _level):
+        self.decoded = None
+        self.cost_kib = 0
+
+    def prepare(self):
+        if self.decoded is not None or self.unavailable:
+            return False
+        if not self.budget.can_grow(WARM_RESERVE_KIB):
+            return False
+        directory = _pack_dir()
+        try:
+            pack = _Pack(directory)
+            entries = (*pack.spools.values(), *pack.leds.values())
+            base_size = pack.stride * pack.height
+            size = base_size + sum(entry[3] * entry[4] for entry in entries)
+            if size > WARM_BYTES:
+                self.unavailable = True
+                return False
+            base = _inflate(*pack.base, base_size)
+            masks = _load_masks(entries)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, MemoryError):
+            # Let the foreground load handle retries and report pack errors.
+            self.unavailable = True
+            return False
+        self.decoded = pack, base, masks
+        self.cost_kib = (size + 1023) // 1024
+        return True
+
+    def take(self, directory):
+        if self.decoded is not None and self.decoded[0].path == Path(directory):
+            decoded = self.decoded
+            self.shed(None)
+            return decoded
+        return None, None, {}
+
+
+def warm_ace(app, key, now):
+    """Run one small growth job before constructing hidden browse roots."""
+    if key in app.screens or app.frame_pending is not None or now < app.idle_work_deadline():
+        return False
+    cache = getattr(app, 'ace_warm_pack', None)
+    if cache is None:
+        cache = app.ace_warm_pack = _WarmPack(app.memory_budget)
+    return cache.prepare()
 
 
 def _runs(colours):
@@ -168,15 +236,16 @@ class AceWidget:
     """
 
     def __init__(self, parent, x, y, pack_dir, on_select=None, *, widget_event, delete_widgets, on_present=None,
-                 bind_target=None):
+                 bind_target=None, warm=None):
         self.x, self.y = x, y
         self.delete_widgets = delete_widgets
-        self._pack_dir = str(pack_dir)
+        self._pack_dir = str(pack_dir) if pack_dir is not None else _pack_dir()
         self.on_select = on_select
         self.on_present = on_present
         self._state = self._target = self._timer = self._canvas = None
         self._base, self._masks = b'', {}
         self._pack = self._data = self._dsc = self._pointer = None
+        self._warm_base = None
         self.image = lv.image(parent)
         self.image.remove_style_all()
         self.image.set_pos(x, y)
@@ -185,8 +254,11 @@ class AceWidget:
         self._targets = []
         self._handle = ffi.new_handle(self)
         widget_event(self.image, self._release, lv.EVENT_CODE.DELETE)
+        if warm is not None:
+            self._pack, self._warm_base, self._masks = warm.take(self._pack_dir)
         try:
-            self._pack = _Pack(pack_dir)
+            if self._pack is None:
+                self._pack = _Pack(self._pack_dir)
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
             _warn_unavailable(self._pack_dir, str(exc))
         if self._pack is not None and on_select is not None:
@@ -271,7 +343,7 @@ class AceWidget:
                 # Flush them before spending time on the composite.
                 C.lv_refr_now(display)
         try:
-            rect = self._compose(*state)
+            rects = self._compose(*state)
         except (OSError, ValueError, AttributeError) as exc:
             changed = self._state is not None
             self.image.add_flag(lv.OBJ_FLAG.HIDDEN)
@@ -284,38 +356,65 @@ class AceWidget:
         if self._state is None:
             C.lv_image_set_src(self.image._pointer, self._dsc)
             self.image.remove_flag(lv.OBJ_FLAG.HIDDEN)
-        elif rect is not None:
+        elif rects:
             C.lv_image_cache_drop(self._dsc)
             pos = ffi.new('lv_area_t *')
             C.lv_obj_get_coords(self.image._pointer, pos)
-            x, y, right, bottom = rect
-            area = ffi.new('lv_area_t *', (pos.x1 + x, pos.y1 + y, pos.x1 + right - 1, pos.y1 + bottom - 1))
-            C.lv_obj_invalidate_area(self.image._pointer, area)
+            area = ffi.new('lv_area_t *')
+            for x, y, right, bottom in rects:
+                area.x1, area.y1 = pos.x1 + x, pos.y1 + y
+                area.x2, area.y2 = pos.x1 + right - 1, pos.y1 + bottom - 1
+                C.lv_obj_invalidate_area(self.image._pointer, area)
         self._state = state
-        if rect is not None and self.on_present is not None:
-            self.on_present(rect)
-        return rect is not None
+        if self.on_present is not None:
+            for rect in rects:
+                self.on_present(rect)
+        return bool(rects)
 
     def _dirty(self, colours, selected, led_colour, runs):
         pack = self._pack
         if self._state is None:
-            return 0, 0, pack.width, pack.height
+            return ((0, 0, pack.width, pack.height),)
         old_colours, old_slot, old_led = self._state
         entries = [pack.spools[slot] for slot, old, new in zip(SLOTS, old_colours, colours) if old != new]
         entries.extend(pack.patches[key] for key in set(_runs(old_colours)).symmetric_difference(runs))
         if (old_slot, old_led) != (selected, led_colour):
-            entries.extend(pack.leds[str(slot)] for slot in (old_slot, selected) if slot is not None)
-        return _union(entries) if entries else None
+            leds = [pack.leds[str(slot)] for slot in (old_slot, selected) if slot is not None]
+            if not entries and len(leds) == 2:
+                x, y, right, bottom = _union(leds)
+                _, ax, ay, aw, ah = leds[0]
+                _, bx, by, bw, bh = leds[1]
+                # Keep overlapping LEDs and small gaps in one clip.
+                if ((ax + aw <= bx or bx + bw <= ax or ay + ah <= by or by + bh <= ay) and
+                        2 * (right - x) * (bottom - y) >= 3 * (aw * ah + bw * bh)):
+                    return tuple(map(_rect, leds))
+            entries.extend(leds)
+        return (_union(entries),) if entries else ()
 
     def _compose(self, colours, selected, led_colour):
         pack = self._pack
         runs = _runs(colours)
-        rect = self._dirty(colours, selected, led_colour, runs)
-        if rect is None:
-            return None
+        rects = self._dirty(colours, selected, led_colour, runs)
+        if not rects:
+            return ()
         if not self._masks:
-            self._masks = {entry[0][0]: _inflate(*entry[0], entry[3] * entry[4])
-                           for entry in (*pack.spools.values(), *pack.leds.values())}
+            self._masks = _load_masks((*pack.spools.values(), *pack.leds.values()))
+        entries = [(pack.patches[run], None) for run in runs]
+        entries.extend((pack.spools[slot], _spool_tint(color))
+                       for slot, color in zip(SLOTS, colours) if color is not None)
+        if selected is not None:
+            entries.append((pack.leds[str(selected)], led_colour))
+        if len(rects) == 2:
+            size = 4 * max((right - x) * (bottom - y) for x, y, right, bottom in rects)
+            scratch = pixel_buffer(size) if size >= 65536 else bytearray(size)
+        else:
+            scratch = None
+        for rect in rects:
+            self._compose_clip(rect, entries, scratch)
+        return rects
+
+    def _compose_clip(self, rect, entries, scratch):
+        pack = self._pack
         x, y, right, bottom = rect
         width, height = right - x, bottom - y
         row_bytes = width * 4
@@ -323,14 +422,17 @@ class AceWidget:
         offsets = range(y * stride + x * 4, bottom * stride + x * 4, stride)
         origin_x, origin_y, edge_x, edge_y = pack.overlay_bounds
         base_width = edge_x - origin_x
-        if self._state is None:
-            base = _inflate(*pack.base, stride * pack.height)
+        if self._data is None:
+            base = self._warm_base
+            self._warm_base = None
+            if base is None:
+                base = _inflate(*pack.base, stride * pack.height)
             if not self._base:
                 self._base = _copy_rect(base, stride, origin_x, origin_y, base_width, edge_y - origin_y)
             staging = base
         else:
             # All later dirty regions are contained in the pack's overlay bounds.
-            staging = _copy_rect(self._base, base_width * 4, x - origin_x, y - origin_y, width, height)
+            staging = _copy_rect(self._base, base_width * 4, x - origin_x, y - origin_y, width, height, scratch)
         pointer = ffi.from_buffer('uint8_t[]', staging)
         if self._canvas is None:
             holder = lv.canvas(self.image)
@@ -342,11 +444,6 @@ class AceWidget:
         try:
             C.lv_canvas_set_buffer(canvas, pointer, width, height, XRGB)
             layer = ffi.new('lv_layer_t *')
-            entries = [(pack.patches[run], None) for run in runs]
-            entries.extend((pack.spools[slot], _spool_tint(color))
-                           for slot, color in zip(SLOTS, colours) if color is not None)
-            if selected is not None:
-                entries.append((pack.leds[str(selected)], led_colour))
             for entry, color in entries:
                 lx, ly, lr, lb = _rect(entry)
                 if lx < right and lr > x and ly < bottom and lb > y:
@@ -362,7 +459,6 @@ class AceWidget:
             for row, offset in enumerate(offsets):
                 start = row * row_bytes
                 visible[offset:offset + row_bytes] = pixels[start:start + row_bytes]
-        return rect
 
     def _drop_frame(self):
         if self._dsc is not None:
@@ -373,6 +469,7 @@ class AceWidget:
     def _release(self, _event):
         self._cancel_timer()
         self._drop_frame()
+        self._warm_base = None
         self._base, self._masks = b'', {}
         self.image = self._canvas = None
         self._targets.clear()
