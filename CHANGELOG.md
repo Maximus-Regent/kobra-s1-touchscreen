@@ -95,6 +95,7 @@ Every PR updates the `Unreleased` section.
   wait for the current move to finish.
 
 - Release the hero touch buffer when the Home view is retired.
+- Keep the host soak aligned with the Start slot row and run it at low priority.
 
 - Stabilize live temperatures, percentages, remaining time, layer counts and clocks with tabular figures.
   Cap the Inter glyph caches, rasterize common glyphs during idle and clear the caches under memory pressure.
