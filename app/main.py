@@ -11,7 +11,7 @@ PROFILE_STARTUP = os.environ.get('KOBRA_PROFILE_STARTUP') == '1'
 if PROFILE_STARTUP:
     _startup_profile = [('main entered', time.monotonic())]
 
-from functools import cached_property, lru_cache
+from functools import lru_cache
 import gc
 import logging
 import logging.handlers
@@ -56,10 +56,9 @@ from hero_layout import HOME_HERO_RECT
 from waiting_art import STATUS_X, STATUS_W
 from heap_trim import HeapTrim  # noqa: E402
 from fbdev_180 import DisplayPipeline
-from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SIZE as SCANOUT_BYTES, SNAPSHOT_LIMIT, available_kib
-from memory_budget import (FILES_SHED_ORDER, GLYPH_SHED_ORDER, GROW_KIB, GROW_MARGIN_KIB, HERO_SHED_ORDER,
-                           LEAN_SHED, RAIL_SHED_ORDER, REARM_KIB, SOFT_SHED, SURFACE_SHED_ORDER,
-                           THUMBNAIL_SHED_ORDER, TINT_CANCEL_KIB, TINT_RESERVE_KIB, MemoryBudget)
+from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, SNAPSHOT_LIMIT, available_kib
+from memory_budget import (GROW_KIB, GROW_MARGIN_KIB, LEAN_SHED, REARM_KIB, TINT_CANCEL_KIB, TINT_RESERVE_KIB,
+                           MemoryBudget, register_asset_caches, register_rail_cache)
 from kms_restore import backlight_can_ramp, set_backlight
 from queued_pointer import QueuedPointer  # noqa: E402
 from stock_ui import mark_home_ready
@@ -72,7 +71,15 @@ from ui_motion import (Motion, EasedValue, LinearFill, ScrollSurface, SurfaceMot
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
                        PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK,
                        BrightnessRamp, BACKLIGHT_DIM_S, BACKLIGHT_WAKE_S, WAKE_FRAME_TIMEOUT_S)
-from ui_type import GlyphWarmup, create_font
+import ui_type
+from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_BODY, DARK_RIM, DIM, FW, FX, G, H,
+                     HAIR, HEAT, HOTPATH_TUNING, IC, IC_L, IC_S, LIGHT, M, OK, ONPRI, ONPRI2, PAD, PRI, PRI_P,
+                     QR_LIGHT, R_CARD, R_CTL, R_DLG, R_IN, RAIL_W, S, S2, S3, SEL_W, SILVER, T, TOP_H, TOP_Y,
+                     TX, TX2, TX3, TX_DISABLED_SUB, TXOFF, W, WARN, WELL, X0,
+                     GlyphWarmup, _fonts, accent, balance_lines, baseline, box, color_dist, color_name, fit_lines,
+                     font, hero_readout, hsl, icon, image_dsc_from_bin, image_from_dsc, lh, lv_color, measure,
+                     middle_ellipsis, mix, name_text, recolor, rgb, ring_of, scroll_clip, set_fill, startup_event,
+                     status_lines, text, text_font, ty, wrap)
 from touch_gesture import Contact
 if PROFILE_STARTUP:
     _startup_profile.append(('imports loaded', time.monotonic()))
@@ -94,51 +101,13 @@ PROFILE_WAKE = os.environ.get('KOBRA_PROFILE_WAKE') == '1'
 DEMO = os.environ.get('KOBRA_DEMO')  # "printing" | "paused" to preview a state without printing
 
 
-def startup_event(event, uptime=None):
-    # Linux CLOCK_MONOTONIC shares the boot origin with /proc/uptime during startup.
-    log.info('[startup uptime=%.3f] %s', time.monotonic() if uptime is None else uptime, event)
-
-
-W, H = 800, 480
-CIRCLE = 0x7FFF
-
-# ================================================================ DESIGN TOKENS (scratch/design/SPEC.md §1)
-# colour: surfaces, darkest to lightest (flat fills only)
-BG, WELL, S, S2, S3 = 0x000000, 0x111316, 0x1c1f24, 0x2a2e35, 0x363b43
-# colour: text
-TX, TX2, TX3, TXOFF = 0xffffff, 0xb9bec6, 0x8a9099, 0x5c626b
-TX_DISABLED_SUB = 0x7e848d
-# colour: actions
-PRI, PRI_P, ONPRI, ONPRI2, DIM = 0xf2f3f5, 0xc8cbd0, 0x000000, 0x4a4f57, 0x15171b
-# colour: status (reserved hues) + the light pill's sun + neutral accent
-OK, WARN, BAD, BAD_S, LIGHT, SILVER = 0x4fd88a, 0xffc35a, 0xff4d64, 0x2b1419, 0xffd66b, 0xc9ced6
-HEAT = 0xff9038
-DARK_RIM = 0x9aa0a8
-DARK_BODY = 0x1a1b1e
-QR_LIGHT = 0xf0f1f3
-# spacing (4-px base) and the page grid
-M, G, PAD = 16, 8, 16
-RAIL_W = 104
-X0 = RAIL_W + M                  # 120: browse content left edge
-CW = W - X0 - M                  # 664: browse content width
-FX, FW = M, W - 2 * M            # full-width screens: 16 .. 784
-TOP_Y, TOP_H = 8, 48             # top bar row
-BODY_Y = 72                      # first content row
-ACT_Y, ACT_H = H - M - 72, 72    # 392: bottom action row
-# radii (concentric) and strokes
-R_DLG, R_CARD, R_CTL, R_IN = 20, 16, 12, 8
-HAIR, SEL_W = 2, 3
-# type scale: the only (size, weight) pairs the app creates (8 tiny_ttf instances)
-T = {'hero': (120, 'x', -4), 'display': (56, 'x', -1), 'headline': (32, 'x', -1), 'title': (24, 'b', 0),
-     'body_s': (20, 's', 0), 'body': (20, 'm', 0), 'label': (18, 's', 0), 'caption': (18, 'm', 0)}
-IC_L, IC_S = 28, 24              # icon sizes (pixel-fitted bitmaps, recoloured)
-# ================================================================
-
 SCRIM_OPA = 204
 SLICER_HINT = 'Slice in OrcaSlicer or Anycubic Slicer Next.\nSend the file to the printer.'
 DIM_AFTER, DIM_LEVEL = int(os.environ.get('KOBRA_DIM_AFTER', '180')), 70
 ACTIVE = ('printing', 'paused')
 OFFLINE_GRACE_S = 3.0
+_thumb_cache = None
+_stop_requested = False
 
 VIEWS = {name: (name, name) for name in ('offline', 'print', 'done', 'error')}
 BROWSE_VIEWS = {name: ('browse', name) for name in ('home', 'files', 'start', 'filament', 'controls', 'settings')}
@@ -147,133 +116,12 @@ COMMAND_PARTS = (BROWSE_VIEWS['controls'], BROWSE_VIEWS['files'], BROWSE_VIEWS['
 PENDING_LABELS = {'pause': 'Pausing…', 'resume': 'Resuming…', 'cancel': 'Stopping…'}
 SPEED_PRESETS = (50, 75, 100, 125, 150)
 EMPTY = {}  # read-only fallback for missing status objects
-HOTPATH_TUNING = os.environ.get('KOBRA_HOTPATH_TUNING') == '1'
 GC_YOUNG_THRESHOLD = 1800
 GC_IDLE_THRESHOLD = 700
 GC_STARTUP_IDLE_S = 3
 IDLE_TOUCH_GAP = 2
 IDLE_FRAME_GAP = .6
 IDLE_WORK_GAP = .4
-
-# semantic icon name -> Lucide glyph name (assets/icons pack, or the lucide-sub.ttf fallback)
-# semantic name -> key in assets/icons/icons.json (pack keys are '<key>_<size>')
-IC = dict(menu='menu', sun='sun', pause='pause', play='play', stop='stop', tune='tune', home='home',
-          spool='filament', folder='files', controls='controls', settings='settings', wifi='wifi', check='check',
-          back='back', again='again', power='power', restart='restart', fwd='fwd', info='info', delete='delete',
-          load='load', unload='unload', heat='heat', dry='dry', move='move', sort='sort', close='close',
-          warn='warn', down='down', stock='stock', motors='motors_off', empty='folder-open', offline='unplug',
-          alert='triangle-alert', layers='layers', file='image-off', nozzle='nozzle', bed='bed', clock='clock')
-# pack key -> Lucide font glyph (fallback only, when the bitmap pack is missing)
-_FONT_NAME = {'stop': 'square', 'tune': 'gauge', 'home': 'house', 'filament': 'disc-3', 'files': 'folder',
-              'controls': 'sliders-horizontal', 'back': 'chevron-left', 'again': 'rotate-ccw', 'restart': 'refresh-cw',
-              'fwd': 'chevron-right', 'delete': 'trash-2', 'load': 'arrow-down-to-line', 'unload': 'arrow-up-from-line',
-              'heat': 'thermometer', 'dry': 'flame', 'sort': 'arrow-down-wide-narrow', 'close': 'x',
-              'warn': 'triangle-alert', 'down': 'chevron-down', 'stock': 'monitor', 'motors_off': 'zap-off',
-              'nozzle': 'thermometer', 'bed': 'thermometer', 'storage': 'hard-drive'}
-
-# ---------------------------------------------------------------- fonts
-_fonts = {}
-_thumb_cache = None
-_stop_requested = False
-WEIGHTS = {'m': 'Medium', 's': 'SemiBold', 'b': 'Bold', 'x': 'ExtraBold'}
-CJK = os.environ.get('KOBRA_CJK_FONT', '/ac_lib/lib/qt/fonts/NotoSansHans-Medium.otf')
-LUCIDE = os.path.join(HERE, 'assets', 'lucide-sub.ttf')
-
-
-def font(size, w='m'):
-    k = (size, w)
-    if k not in _fonts:
-        if PROFILE_STARTUP:
-            begin = time.monotonic()
-        path = (LUCIDE if w == 'i' else CJK if w == 'cjk' else
-                os.path.join(HERE, 'fonts', 'Inter-%s.ttf' % WEIGHTS[w]))
-        _fonts[k] = create_font(path, size, w)
-        if PROFILE_STARTUP:
-            startup_event('font %s %d px loaded (%.1fms)' % (w, size, (time.monotonic() - begin) * 1000))
-    return _fonts[k]
-
-
-# ---------------------------------------------------------------- icons (pixel-fitted alpha bitmaps)
-class Icons:
-    """Loads assets/icons/icons.pack once; each icon is an lv_image_dsc_t in RAM, recoloured at draw
-    time. Falls back to the Lucide subset font (same glyphs, not pixel-fitted) when the pack is absent."""
-    def __init__(self):
-        self.ok = False
-        self.dsc = {}
-        self.keep = []
-        try:
-            import json
-            d = os.path.join(HERE, 'assets', 'icons')
-            fmt = os.environ.get('KOBRA_ICON_FMT', 'A8')
-            pack, idx = ('icons.pack', 'icons.json') if fmt == 'A8' else ('icons_argb.pack', 'icons_argb.json')
-            self.index = json.load(open(os.path.join(d, idx)))
-            self.blob = open(os.path.join(d, pack), 'rb').read()
-            self.cf = 0x0E if fmt == 'A8' else 0x10
-            self.bpp = 1 if fmt == 'A8' else 4
-            self.ok = True
-        except Exception as e:
-            log.info('icon pack unavailable (%s); using the Lucide font', e)
-
-    @cached_property
-    def glyphs(self):
-        try:
-            import json
-            with open(os.path.join(HERE, 'assets', 'lucide-sub.json')) as index:
-                return json.load(index)
-        except (OSError, ValueError):
-            return {}
-
-    def get(self, name, size):
-        k = '%s_%d' % (name, size)
-        if k in self.dsc:
-            return self.dsc[k]
-        e = self.index.get(k) if self.ok else None
-        if e is None:
-            return None
-        n = e['stride'] * e['h']
-        buf = lv.ffi.new('uint8_t[]', self.blob[e['off']:e['off'] + n])
-        d = lv.ffi.new('lv_image_dsc_t *')
-        d.header.magic = 0x19
-        d.header.cf = self.cf
-        d.header.w = e['w']
-        d.header.h = e['h']
-        d.header.stride = e['stride']
-        d.data_size = n
-        d.data = buf
-        self.keep.append(buf)
-        self.dsc[k] = d
-        return d
-
-
-ICONS_ = None
-
-
-def image_dsc_from_bin(path):
-    """LVGL 9 .bin (12-byte header + pixels) -> (dsc, keepalive) in RAM; drawn as a plain blit."""
-    raw = open(path, 'rb').read()
-    hdr = int.from_bytes(raw[0:4], 'little')
-    wh = int.from_bytes(raw[4:8], 'little')
-    st = int.from_bytes(raw[8:12], 'little')
-    buf = lv.ffi.new('uint8_t[]', raw[12:])
-    d = lv.ffi.new('lv_image_dsc_t *')
-    d.header.magic = hdr & 255
-    d.header.cf = (hdr >> 8) & 255
-    d.header.w = wh & 0xffff
-    d.header.h = wh >> 16
-    d.header.stride = st & 0xffff
-    d.data_size = len(raw) - 12
-    d.data = buf
-    return d, buf
-
-
-def image_from_dsc(p, x, y, d):
-    im = lv.image(p)
-    im.remove_style_all()
-    im.remove_flag(lv.OBJ_FLAG.CLICKABLE)
-    lv._lvgl.lv_image_set_src(im._pointer, d)
-    im.set_pos(int(x), int(y))
-    return im
-
 
 # ---------------------------------------------------------------- small helpers
 def num(x, d=0.0):
@@ -282,76 +130,6 @@ def num(x, d=0.0):
         return v if v == v else d
     except Exception:
         return d
-
-
-# LVGL copies the binding's by-value color into the style.
-lv_color = lru_cache(maxsize=128)(lv.color_hex) if HOTPATH_TUNING else lv.color_hex
-
-
-def rgb(h):
-    return (h >> 16) & 255, (h >> 8) & 255, h & 255
-
-
-def mix(a, b, t):
-    ra, ga, ba = rgb(a)
-    rb, gb, bb = rgb(b)
-    return (int(ra + (rb - ra) * t) << 16) | (int(ga + (gb - ga) * t) << 8) | int(ba + (bb - ba) * t)
-
-
-def hsl(h):
-    r, g, b = [c / 255 for c in rgb(h)]
-    mx, mn = max(r, g, b), min(r, g, b)
-    l = (mx + mn) / 2
-    d = mx - mn
-    if d == 0:
-        return 0, 0, l
-    s = d / (1 - abs(2 * l - 1))
-    if mx == r:
-        hh = ((g - b) / d) % 6
-    elif mx == g:
-        hh = (b - r) / d + 2
-    else:
-        hh = (r - g) / d + 4
-    return (hh * 60) % 360, s, l
-
-
-def accent(c):
-    """Filament color as accent, clamped away from reserved status colors."""
-    if c is None:
-        return SILVER
-    h, s, l = hsl(c)
-    if l < .3 or l > .85 or s < .25 or h <= 15 or h >= 335 or 25 <= h <= 65 or 90 <= h <= 160:
-        return SILVER
-    return mix(c, 0xffffff, .18)
-
-
-def ring_of(c):
-    return 0x9aa0a8 if hsl(c)[2] < .3 else c
-
-
-def color_name(c):
-    if c is None:
-        return ''
-    h, s, l = hsl(c)
-    if l > .9:
-        return 'White'
-    if l < .12:
-        return 'Black'
-    if s < .15:
-        return 'Silver' if l > .7 else 'Gray' if l > .3 else 'Charcoal'
-    if (h < 40 or h >= 335) and l < .37:
-        return 'Brown' if 15 <= h < 40 else 'Maroon'
-    for lim, name in ((12, 'Red'), (40, 'Orange'), (68, 'Yellow'), (160, 'Green'), (195, 'Teal'),
-                      (255, 'Blue'), (290, 'Purple'), (335, 'Pink'), (361, 'Red')):
-        if h < lim:
-            return name
-    return 'Red'
-
-
-def color_dist(a, b):
-    if a is None or b is None:
-        return 0
-    return sum((x - y) ** 2 for x, y in zip(rgb(a), rgb(b)))
 
 
 def mat_key(m):
@@ -616,221 +394,6 @@ def press_feedback(o, pressed, opacity=None):
     widget_event(o, _tap_delete, lv.EVENT_CODE.DELETE)
 
 
-def set_fill(o, color, opacity=255):
-    o._base_fill = (color, opacity)
-    o.set_style_bg_color(lv_color(color), 0)
-    o.set_style_bg_opa(opacity, 0)
-
-
-def box(p, x, y, w, h, bg=None, r=0, border=None, bw=0, opa=255, outline=None):
-    o = lv.obj(p)
-    o.remove_style_all()
-    o.set_pos(int(x), int(y))
-    o.set_size(int(w), int(h))
-    if bg is not None:
-        set_fill(o, bg, opa)
-    if r:
-        o.set_style_radius(r, 0)
-    if border is not None:
-        o.set_style_border_color(lv_color(border), 0)
-        o.set_style_border_width(bw, 0)
-        o.set_style_border_opa(255, 0)
-    if outline is not None:   # selection ring drawn outside the box: doesn't shift the content
-        o.set_style_outline_color(lv_color(outline), 0)
-        o.set_style_outline_width(3, 0)
-        o.set_style_outline_opa(255, 0)
-        o.set_style_outline_pad(0, 0)
-    o.remove_flag(lv.OBJ_FLAG.SCROLLABLE)
-    # plain boxes must not eat touches: only tap()/hold() make something pressable, so a press
-    # anywhere on a button (its icon, its text column) reaches the button itself
-    o.remove_flag(lv.OBJ_FLAG.CLICKABLE)
-    return o
-
-
-def scroll_clip(parent, x, y, w, h):
-    viewport = box(parent, x, y, w, h)
-    viewport.remove_flag(lv.OBJ_FLAG.OVERFLOW_VISIBLE)
-    viewport.add_flag(lv.OBJ_FLAG.CLICKABLE)
-    return viewport
-
-
-def lh(t):
-    """Line box of a type token (Inter: 1.21 em; caps sit centred in it, so centring the box centres caps)."""
-    return int(T[t][0] * 1.21 + .5)
-
-
-def ty(cy, t):
-    """Top y that vertically centres a one-line label of token t on cy."""
-    return int(cy - lh(t) / 2 + .5)
-
-
-def text_font(s, token):
-    size, weight, _ = T[token]
-    if any(ord(ch) > 0x2E7F for ch in s) and os.path.isfile(CJK):
-        weight = 'cjk'
-    return font(size, weight)
-
-
-def measure(s, token, face=None):
-    size = lv.point()
-    lv.text_get_size(size, s, face or text_font(s, token), T[token][2], 0, 32767, lv.TEXT_FLAG.EXPAND)
-    return size._pointer[0].x
-
-
-def baseline(y, token):
-    face = font(*T[token][:2])._pointer
-    return y - face.line_height + face.base_line
-
-
-def balance_lines(s, width, ink_width):
-    """Fit one paragraph by width and rebalance an orphaned second line."""
-    rows = []
-    rest = s
-    while ink_width(rest) > width:
-        end = 1
-        while end < len(rest) and ink_width(rest[:end + 1]) <= width:
-            end += 1
-        boundary = rest.rfind(' ', 0, end + 1)
-        if boundary > 0:
-            end = boundary
-        tail = rest[end:].lstrip()
-        if ink_width(tail) < .4 * ink_width(rest[:end]):
-            cjk = any('\u3400' <= ch <= '\u9fff' for ch in rest)
-            breaks = (i for i in range(1, min(end + 1, len(rest))) if rest[i] == ' ' or
-                      cjk and '\u3400' <= rest[i - 1] <= '\u9fff' and '\u3400' <= rest[i] <= '\u9fff')
-            balance = (lambda value: len(value.replace(' ', ''))) if cjk else ink_width
-            end = min((i for i in breaks if ink_width(rest[i:].strip()) <= width), default=end,
-                      key=lambda i: abs(balance(rest[:i].rstrip()) - balance(rest[i:].strip())))
-        rows.append(rest[:end].rstrip())
-        rest = rest[end:].lstrip()
-    return rows + [rest]
-
-
-def middle_ellipsis(s, width, ink_width):
-    words = s.split()
-    if len(words) > 1:
-        options = []
-        for suffix in range(1, len(words)):
-            tail = '… ' + ' '.join(words[-suffix:])
-            if ink_width(tail) > width:
-                break
-            for prefix in range(len(words) - suffix):
-                left = ' '.join(words[:prefix])
-                candidate = left + ' ' + tail if left else tail
-                if ink_width(candidate) <= width:
-                    options.append((bool(prefix), prefix + suffix, suffix, candidate))
-        if options:
-            return max(options)[-1]
-    if not s:
-        return s
-    for end in range(min(len(s), 12), 3, -1):
-        for start in range(min(len(s) - end - 1, 12), 3, -1):
-            candidate = s[:start].rstrip() + ' … ' + s[-end:].lstrip()
-            if ink_width(candidate) <= width:
-                return candidate
-        if ink_width('…' + s[-end:]) <= width:
-            return '…' + s[-end:]
-    return '…'
-
-
-def name_text(p, s, x, y, token, width, lines, color=TX):
-    """Fit by rendered width, preserving whole words and the suffix on the last line."""
-    face = text_font(s, token)
-    ink_width = lambda value: measure(value, token, face)
-    rows = balance_lines(s, width, ink_width)
-    if len(rows) > lines:
-        rest = s
-        for row in rows[:lines - 1]:
-            rest = rest[len(row):].lstrip()
-        rows = rows[:lines - 1] + [middle_ellipsis(rest, width, ink_width)]
-    l = token_text(p, '\n'.join(rows), x, y, token, color, width=width, lines=len(rows), face=face)
-    l.set_long_mode(lv.LABEL_LONG_MODE.CLIP)
-    l.update_layout()
-    return l
-
-
-def token_text(p, s, x, y, t='caption', color=TX, width=None, align=None, lines=1, ls=None, face=None):
-    track = T[t][2]
-    l = lv.label(p)
-    s = str(s)
-    l.set_text(s)
-    inter = font(*T[t][:2])
-    face = face or text_font(s, t)
-    l.set_style_text_font(face, 0)
-    if face != inter:
-        native = face._pointer
-        l.set_style_text_line_space(lh(t) - native.line_height, 0)
-        y += native.base_line - native.line_height + inter._pointer.line_height - inter._pointer.base_line
-    l.set_style_text_color(lv.color_hex(color), 0)
-    if ls is not None or track:
-        l.set_style_text_letter_space(ls if ls is not None else track, 0)
-    if width:
-        l.set_width(int(width))
-        l.set_height(lh(t) * (lines - 1) + max(lh(t), face._pointer.line_height))
-        l.set_long_mode(lv.LABEL_LONG_MODE.DOTS)   # DOTS needs a fixed height; wraps up to `lines`
-        if align == 'right':
-            l.set_style_text_align(lv.TEXT_ALIGN.RIGHT, 0)
-        elif align == 'center':
-            l.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
-    l.set_pos(int(x), int(y))
-    return l
-
-
-def fit_lines(s, width, ink_width, max_lines):
-    rows = [row for para in s.split('\n') for row in balance_lines(para, width, ink_width)]
-    if len(rows) > max_lines:
-        rows = rows[:max_lines]
-        last = rows[-1]
-        while last and ink_width(last + '…') > width:
-            word_break = last.rfind(' ')
-            last = last[:word_break] if word_break > 0 else last[:-1]
-        rows[-1] = last.rstrip('.,;: ') + '…'
-    return rows
-
-
-def status_lines(s):
-    return re.sub(r'(?<=[.!?]) +(?=[A-Z])', '\n', s)
-
-
-def wrap(p, s, x, y, t, color, width, max_lines):
-    """Fit and clip explicit lines with the same metrics used to draw them."""
-    face = text_font(s, t)
-    rows = fit_lines(s, width, lambda value: measure(value, t, face), max_lines)
-    l = token_text(p, '\n'.join(rows), x, y, t, color, width=width, lines=len(rows), face=face)
-    l.set_long_mode(lv.LABEL_LONG_MODE.CLIP)
-    l.update_layout()
-    return l
-
-
-def hero_readout(parent, color):
-    """Update a fixed group of baseline-aligned digits and smaller units."""
-    chunks = [text(parent, '', 0, baseline(205, token), token, color)
-              for token in ('hero', 'display', 'hero', 'display')]
-    word = text(parent, '', FX, baseline(205, 'display'), 'display', color)
-    previous = None
-
-    def update(value):
-        nonlocal previous
-        if previous == value:
-            return
-        previous = value
-        parts = re.findall(r'[0-9]+°?|[hm%]', value) if re.fullmatch(r'[\d hm°%]+', value) else []
-        word.set_text('' if parts else value)
-        x = FX - 2
-        for i, label in enumerate(chunks):
-            part = parts[i] if i < len(parts) else ''
-            label.set_text(part)
-            label.set_x(x)
-            if part:
-                x += measure(part, 'hero' if i % 2 == 0 else 'display') + (4 if i % 2 == 0 else 14)
-
-    def set_color(color):
-        for label in (*chunks, word):
-            label.set_style_text_color(lv.color_hex(color), 0)
-
-    return update, set_color
-
-
 ERROR_COPY = (
     (r'must home axis first', 'Home the printer first', 'Open Controls, then tap Home all before moving the axes.'),
     (r'heater[_ ]bed.*not heating at expected rate', 'The bed didn’t heat up as expected', 'Check the bed heater connection.'),
@@ -864,46 +427,6 @@ def error_copy(raw, default_title, default_body, *, jog=False):
         if re.search(pattern, raw, re.I | re.S):
             return title, body
     return default_title, default_body
-
-
-def text(p, s, x, y, size='caption', weight=None, color=TX, width=None, align=None, ls=None, lines=1, face=None):
-    if isinstance(size, str):
-        token = size
-        if weight is not None:
-            color = weight
-    else:
-        token = min(T, key=lambda key: abs(T[key][0] - size) + 4 * (T[key][1] != (weight or 'm')))
-    return token_text(p, s, x, y, token, color, width, align, lines, ls, face)
-
-
-def icon(p, name, x, y, size=IC_S, color=TX):
-    """Pixel-fitted bitmap icon (size x size square, glyph optically centred), recoloured."""
-    key = IC.get(name, name)
-    d = ICONS_.get(key, size) if ICONS_ else None
-    if d is not None:
-        im = image_from_dsc(p, x, y, d)
-        im.set_size(size, size)
-        im.set_style_image_recolor(lv.color_hex(color), 0)
-        im.set_style_image_recolor_opa(255, 0)
-        return im
-    o = box(p, x, y, size, size)
-    code = (ICONS_.glyphs if ICONS_ else {}).get(_FONT_NAME.get(key, key))
-    if code:
-        l = lv.label(o)
-        l.set_text(chr(code))
-        l.set_style_text_font(font(size, 'i'), 0)
-        l.set_style_text_color(lv.color_hex(color), 0)
-        l.center()
-    return o
-
-
-
-def recolor(o, c):
-    """Change an icon's colour (bitmap: image_recolor; font fallback: its label)."""
-    o.set_style_image_recolor(lv.color_hex(c), 0)
-    if o.get_child_count():
-        o.get_child(0).set_style_text_color(lv.color_hex(c), 0)
-
 
 
 def tap(o, cb, pressed=S2, ext=0, accept=None, *, press_opa=None):
@@ -1387,8 +910,8 @@ class App:
             # Collect imports before the input device starts accepting touches.
             gc.collect()
         lv.init()
-        global MOTION, _thumb_cache, ICONS_
-        ICONS_ = Icons()
+        global MOTION, _thumb_cache
+        ui_type.ICONS_ = ui_type.Icons()
         self.glyph_warmup = GlyphWarmup(_fonts, font)
         if PROFILE_STARTUP:
             startup_event('LVGL and icon pack initialized')
@@ -1542,21 +1065,7 @@ class App:
         self.files_thumbs.set_lean(self.files_cache_lean)
         self.lean_cache_shed = False
         if self.memory_budget is not None:
-            self.memory_budget.register_cache(
-                'surface copies', order=SURFACE_SHED_ORDER,
-                cost_kib=lambda: sum(self.surfaces.copies.values()) * 4 // 1024,
-                shed=self.shed_surface_copies)
-            self.memory_budget.register_cache(
-                'thumbnail previews', order=THUMBNAIL_SHED_ORDER, cost_kib=lambda: _thumb_cache.bytes // 1024,
-                shed=self.shed_thumbnail_previews)
-            self.memory_budget.register_cache(
-                'Files grid', order=FILES_SHED_ORDER,
-                cost_kib=lambda: self.files_thumbs.ready_kib, shed=self.shed_files_grid)
-            # TinyTTF does not expose the current native glyph footprint.
-            self.memory_budget.register_cache(
-                'glyphs', order=GLYPH_SHED_ORDER, cost_kib=lambda: 0, shed=self.shed_glyph_cache)
-            self.memory_budget.register_cache(
-                'hero frames', order=HERO_SHED_ORDER, cost_kib=self.hero_cache_kib, shed=self.shed_hero_cache)
+            register_asset_caches(self, _thumb_cache, home=BROWSE_VIEWS['home'], files=BROWSE_VIEWS['files'])
             self.growth_timer = lv.timer_create(safe(self.service_growth), 1, None)
             self.growth_timer.pause()
             self.pressure_timer = lv.timer_create(safe(self.service_pressure), 40, None)
@@ -2921,10 +2430,7 @@ class App:
             self.snapshots.active = self.current
             self.snapshots.allow_effect = lambda: self.printmode.speculative
             if budget is not None:
-                budget.register_cache(
-                    'rail snapshots', order=RAIL_SHED_ORDER,
-                    cost_kib=lambda: len(self.snapshots.entries) * SCANOUT_BYTES // 1024,
-                    shed=self.shed_rail_cache)
+                register_rail_cache(self)
         if budget is not None:
             pipeline.scanout.snapshot_min_kib = GROW_KIB
         if budget is None:
@@ -3099,44 +2605,6 @@ class App:
             self.warm_rich_previews()
         finally:
             self._state = None
-
-    def shed_surface_copies(self, _level):
-        if self.memory_budget.level:
-            self.surfaces.clear_copies()
-
-    def shed_thumbnail_previews(self, _level):
-        if self.memory_budget.level or not self.lean_cache_shed:
-            _thumb_cache.shed_unpinned()
-
-    def shed_files_grid(self, _level):
-        if self.memory_budget.level or not self.lean_cache_shed:
-            if self.view != BROWSE_VIEWS['files']:
-                self.files_thumbs.request({}, 0)
-            self.files_thumbs.shed_unpinned()
-
-    def shed_glyph_cache(self, _level):
-        if self.memory_budget.level and self.glyph_warmup.shed():
-            self.heap_trim.request(after_shed=True)
-
-    def hero_cache_kib(self):
-        hero = getattr(self.screens.get(BROWSE_VIEWS['home']), 'hero3d', None)
-        frames = getattr(hero, 'frames', None)
-        return frames.cache_bytes // 1024 if frames is not None else 0
-
-    def shed_hero_cache(self, _level):
-        hero = getattr(self.screens.get(BROWSE_VIEWS['home']), 'hero3d', None)
-        if hero is not None:
-            hero.shed_frames()
-
-    def shed_rail_cache(self, level):
-        if level != LEAN_SHED:
-            return self.snapshots.shed_snapshots(limit=3 if level == SOFT_SHED else 1)
-        if not self.snapshots.shed_snapshots(limit=0):
-            # Replace a borrowed front snapshot with a regular scanout page.
-            self.scr.invalidate()
-            self.disp.get_refr_timer().ready()
-            return False
-        return True
 
     def memory_trim_busy(self):
         scanout = self.display_pipeline.scanout if self.display_pipeline is not None else None
@@ -4467,12 +3935,12 @@ class App:
         for i, c in enumerate(dots):
             dx = 8 + pitch * i
             if len(dots) == 4 and i:
-                if ICONS_ and ICONS_.get('chip-separator', 16) is not None:
+                if ui_type.ICONS_ and ui_type.ICONS_.get('chip-separator', 16) is not None:
                     icon(chip, 'chip-separator', dx - 2, 4, 16, S)
                 else:
                     box(chip, dx - 1, 5, 15, 15, bg=S, r=CIRCLE)
             dark = c is not None and hsl(c)[2] < .3
-            if dark and ICONS_ and ICONS_.get('chip-dark-rim', 12) is not None:
+            if dark and ui_type.ICONS_ and ui_type.ICONS_.get('chip-dark-rim', 12) is not None:
                 icon(chip, 'chip-dark-rim', dx, 6, 12, DARK_RIM)
                 icon(chip, 'chip-dark-fill', dx, 6, 12, BG)
             elif dark:

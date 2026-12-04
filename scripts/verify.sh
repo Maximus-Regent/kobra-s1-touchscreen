@@ -33,8 +33,28 @@ echo "ok ($(wc -l < SHA256SUMS) files)"
 echo "== native binaries"
 (cd "$root" && sha256sum -c --quiet native/SHA256SUMS) && echo ok
 
-echo "== python byte-compile"
 py=${PYTHON:-python3}
+echo "== main.py parser token budget"
+"$py" - "$root/app/main.py" <<'PY'
+import sys
+import tokenize
+
+limit = 65_536
+skip = {tokenize.COMMENT, tokenize.NL, tokenize.ENCODING}
+with open(sys.argv[1], 'rb') as source:
+    count = sum(token.type not in skip for token in tokenize.tokenize(source.readline))
+
+headroom = limit - count
+print(f'app/main.py: {count:,} parser tokens ({headroom:,} below the {limit:,}-token limit)', flush=True)
+if headroom <= 0:
+    sys.exit("FAIL: CPython's parser token array grows here, adding about 4 MiB at startup on x86-64. "
+             "Move code out of app/main.py.")
+if headroom < 2_000:
+    print('WARN: fewer than 2,000 parser tokens remain. Move code out of app/main.py to preserve startup memory.',
+          file=sys.stderr)
+PY
+
+echo "== python byte-compile"
 "$py" - "$root" <<'PY'
 import pathlib, sys
 root = pathlib.Path(sys.argv[1])

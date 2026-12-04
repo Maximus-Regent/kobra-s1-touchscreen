@@ -4,7 +4,7 @@ import os
 from threading import Event, Thread
 import time
 
-from kms_display import available_kib
+from kms_display import SIZE as SCANOUT_BYTES, available_kib
 
 
 MIB = 1024
@@ -49,6 +49,66 @@ def psi_avg10():
     except (OSError, ValueError, StopIteration):
         pass
     return None
+
+
+def register_asset_caches(app, thumbnails, *, home, files):
+    """Register the optional assets owned by the current app."""
+    budget = app.memory_budget
+
+    def shed_surfaces(_level):
+        if budget.level:
+            app.surfaces.clear_copies()
+
+    def shed_previews(_level):
+        if budget.level or not app.lean_cache_shed:
+            thumbnails.shed_unpinned()
+
+    def shed_files(_level):
+        if budget.level or not app.lean_cache_shed:
+            if app.view != files:
+                app.files_thumbs.request({}, 0)
+            app.files_thumbs.shed_unpinned()
+
+    def shed_glyphs(_level):
+        if budget.level and app.glyph_warmup.shed():
+            app.heap_trim.request(after_shed=True)
+
+    def hero_cost():
+        hero = getattr(app.screens.get(home), 'hero3d', None)
+        frames = getattr(hero, 'frames', None)
+        return frames.cache_bytes // 1024 if frames is not None else 0
+
+    def shed_hero(_level):
+        hero = getattr(app.screens.get(home), 'hero3d', None)
+        if hero is not None:
+            hero.shed_frames()
+
+    budget.register_cache('surface copies', order=SURFACE_SHED_ORDER,
+                          cost_kib=lambda: sum(app.surfaces.copies.values()) * 4 // 1024, shed=shed_surfaces)
+    budget.register_cache('thumbnail previews', order=THUMBNAIL_SHED_ORDER,
+                          cost_kib=lambda: thumbnails.bytes // 1024, shed=shed_previews)
+    budget.register_cache('Files grid', order=FILES_SHED_ORDER,
+                          cost_kib=lambda: app.files_thumbs.ready_kib, shed=shed_files)
+    # TinyTTF does not expose the current native glyph footprint.
+    budget.register_cache('glyphs', order=GLYPH_SHED_ORDER, cost_kib=lambda: 0, shed=shed_glyphs)
+    budget.register_cache('hero frames', order=HERO_SHED_ORDER, cost_kib=hero_cost, shed=shed_hero)
+
+
+def register_rail_cache(app):
+    rail = app.snapshots
+
+    def shed(level):
+        if level != LEAN_SHED:
+            return rail.shed_snapshots(limit=3 if level == SOFT_SHED else 1)
+        if not rail.shed_snapshots(limit=0):
+            # Replace a borrowed front snapshot with a regular scanout page.
+            app.scr.invalidate()
+            app.disp.get_refr_timer().ready()
+            return False
+        return True
+
+    app.memory_budget.register_cache('rail snapshots', order=RAIL_SHED_ORDER,
+                                     cost_kib=lambda: len(rail.entries) * SCANOUT_BYTES // 1024, shed=shed)
 
 
 class MemoryBudget:

@@ -59,6 +59,14 @@ KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-command-feedback.py -
 python3 -B tools/tests/check-home-pack.py  # Pillow and liblz4
 ```
 
+### Startup token budget
+
+`scripts/verify.sh` counts the tokens in `app/main.py` with Python's `tokenize`, excluding comments,
+non-terminating newlines and the encoding marker. It warns below 2,000 tokens of headroom and fails
+at 65,536 tokens. At that boundary, CPython's PEG parser doubles its token array, adding about 4 MiB
+of transient memory on the x86-64 host. Python compiles `main.py` from source each boot. Move
+cohesive code into an imported module to leave room for future changes.
+
 ### Screenshot matrix
 
 From the repository root in Linux or WSL, run the current checkout and compare it with a local ref such as
