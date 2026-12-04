@@ -239,7 +239,7 @@ class Renderer:
             self.app.handle_wake()
             self.lv.timer_handler()
 
-    def shot(self, name, view, *, labels=(), overlay=False, check_glyphs=False, frames=18):
+    def shot(self, name, view, *, labels=(), exclude=(), overlay=False, check_glyphs=False, frames=18):
         app, lv = self.app, self.lv
         self.pump(frames)
         actual_view = app.view[1]
@@ -267,6 +267,10 @@ class Renderer:
             if not any(expected in text for text in observed):
                 findings.append({'check': 'scenario label', 'subject': expected, 'severity': 1,
                                  'detail': f'Expected {expected!r} is absent from the capture'})
+        for unexpected in exclude:
+            if any(unexpected in text for text in observed):
+                findings.append({'check': 'scenario label', 'subject': unexpected, 'severity': 1,
+                                 'detail': f'Unexpected {unexpected!r} in the capture'})
         if view == 'home':
             title = next((obj for obj in self.layout.children(app.scr)
                           if isinstance(obj, lv.label) and obj.get_text() == 'Kobra S1'), None)
@@ -689,7 +693,6 @@ class Renderer:
             app.done_seen = seen
             app.render()
         self.print_live_cases()
-        self.thumbnail_cases()
         self.artwork_cases()
         self.filename_cases()
         self.catalogue_cases()
@@ -1041,14 +1044,86 @@ class Renderer:
         self.files([dark, missing])
         moon._meta[dark]['thumb'] = self.dark_thumbnail
         moon._meta[missing].pop('thumb')
-        app.nav('files')
-        self.shot('files-thumbnail-states', 'files', labels=('No preview',))
+        from files_thumb_layout import FallbackPaused
 
-        self.state(printer_state('printing'))
-        self.shot('print-thumbnail-loading', 'print')
-        moon._meta[JOB] = {'_revision': (JOB, 0, 0)}
+        def delay_tile(*_args):
+            raise FallbackPaused
+
+        loading = ('Loading preview\u2026',) if hasattr(self.main, 'update_file_preview') else ()
+        with patch.object(app.files_thumbs, '_decode_tile', delay_tile):
+            app.nav('files')
+            self.shot('files-thumbnail-grace', 'files', exclude=loading, frames=1)
+            self.shot('files-thumbnail-loading', 'files', labels=loading + ('Dark vent',), frames=13)
+        self.shot('files-thumbnail-states', 'files', labels=('No preview',), exclude=loading)
+
+        metadata = moon._meta.pop(dark)
+        app.open_start(dark)
+        self.shot('start-thumbnail-loading', 'start', labels=loading, frames=14)
+        moon._meta[dark] = metadata
+        with patch.object(self.main._thumb_cache, '_decode', return_value=None):
+            app.render()
+            # The caption should survive the hand-off from metadata lookup
+            # to image decoding without a second grace interval.
+            self.shot('start-thumbnail-decoding', 'start', labels=loading, frames=1)
+        self.shot('start-thumbnail-loaded', 'start', exclude=loading)
+
+        waiting = 'Waiting part.gcode.3mf'
+        printing = printer_state('printing')
+        printing['print_stats']['filename'] = waiting
+        self.state(printing)
+        self.shot('print-thumbnail-grace', 'print', exclude=loading, frames=1)
+        self.shot('print-thumbnail-loading', 'print', labels=loading, frames=13)
+        moon._meta[waiting] = {'_revision': (waiting, 0, 0)}
         app.render()
-        self.shot('print-thumbnail-unavailable', 'print', labels=('No preview',))
+        self.shot('print-thumbnail-unavailable', 'print', labels=('No preview',), exclude=loading)
+
+        # The 32 px specimen from the audit, reconstructed at its native size.
+        small = Image.new('RGBA', (32, 32))
+        draw = ImageDraw.Draw(small)
+        draw.polygon([(3, 13), (20, 4), (30, 10), (13, 22), (3, 19)], fill='#e36765')
+        draw.polygon([(13, 22), (30, 10), (30, 17), (13, 29)], fill='#515963')
+        small_path = Path(self.dark_thumbnail).with_name('small-source.png')
+        small.save(small_path)
+        self.small_thumbnail = str(small_path)
+        self.state(printer_state())
+        app.done_seen = app.print_seq
+        small_job = '32 px source.gcode.3mf'
+        self.files([small_job, JOB])
+        moon._meta[small_job].update(thumb=self.small_thumbnail, thumb_w=32, thumb_h=32)
+        app.nav('files')
+        self.small_thumbnail_shot('files', 'Low-res preview', 68)
+        app.open_start(small_job)
+        self.small_thumbnail_shot('start', 'Low-resolution preview', 152)
+
+    def small_thumbnail_shot(self, view, message, art_height):
+        self.pump()
+        show_caption = hasattr(self.main, 'update_file_preview')
+        if show_caption:
+            caption = self.label(message)
+            image = caption.get_parent().get_child(0)
+            assert isinstance(image, self.lv.image)
+            assert caption.get_y() >= art_height // 2 + 16
+            self.layout.allow_overlap(image, caption, 'Caption sits on the flat well below the 32 px source.')
+        self.shot(f'{view}-thumbnail-small-source', view, labels=(message,) if show_caption else (), frames=0)
+
+    def home_small_thumbnail_case(self):
+        app = self.app
+        self.state(printer_state())
+        app.done_seen = app.print_seq
+        self.files([JOB])
+        app.moon._meta[JOB].update(thumb=self.small_thumbnail, thumb_w=32, thumb_h=32)
+        try:
+            app.nav('home')
+            self.small_thumbnail_shot('home', 'Low-res\npreview', 128)
+        finally:
+            # This is the final Home case. Stop its decoder before the
+            # renderer removes the staged assets.
+            hero = getattr(app.screens.get(('browse', 'home')), 'hero3d', None)
+            frames = hero.frames if hero is not None else None
+            if frames is not None:
+                frames.cancel(close=True)
+                if frames.thread is not None:
+                    frames.thread.join()
 
 
 def check_assets(app):
@@ -1073,6 +1148,8 @@ def render_worker(source, output):
             renderer.matrix()
             renderer.home_retry_cases()
             renderer.filename_followup_cases()
+            renderer.thumbnail_cases()
+            renderer.home_small_thumbnail_case()
         finally:
             for path in work.glob('app.log*'):
                 (output / path.name).write_bytes(path.read_bytes())

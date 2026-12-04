@@ -31,12 +31,15 @@ def admit_tint_safe_png(workspace_kib):
     return available_kib() >= TINT_START_KIB + workspace_kib
 
 
-def thumbnail_paths(metadata):
-    variants = metadata.get('thumbnail_variants') or [
+def thumbnail_variants(metadata):
+    return metadata.get('thumbnail_variants') or [
         (metadata.get(key), metadata.get(f'{key}_w') or 0, metadata.get(f'{key}_h') or 0)
         for key in ('thumb', 'thumb_small')
     ]
-    ordered = sorted(variants, key=lambda item: item[1] * item[2], reverse=True)
+
+
+def thumbnail_paths(metadata):
+    ordered = sorted(thumbnail_variants(metadata), key=lambda item: item[1] * item[2], reverse=True)
     return tuple(dict.fromkeys(path for path, w, h in ordered
                                if path and 0 <= w * h * 4 <= MAX_SOURCE_BYTES))
 
@@ -203,7 +206,7 @@ class ThumbnailCache:
         return PreviewKey(path, identity, width, height, radius, background, outside, band)
 
     def apply(self, image, path, stat, width, height, *, radius, background, outside, band,
-              placeholder, before_publish):
+              on_result, before_publish):
         lv = self.lv
         key = self._key(path, stat, width, height, radius, background, outside, band)
         if (self.decoder is None or key in self.failed or key.size > self.byte_budget
@@ -218,9 +221,9 @@ class ThumbnailCache:
         entry = self.entries.get(key)
         if entry is not None:
             self.entries.move_to_end(key)
-            self._attach(target, entry, placeholder)
+            self._attach(target, entry, on_result)
         else:
-            self.waiting.setdefault(key, {})[target] = placeholder, before_publish
+            self.waiting.setdefault(key, {})[target] = on_result, before_publish
             self.timer.resume()
             self.timer.ready()
         return True
@@ -255,9 +258,9 @@ class ThumbnailCache:
             return image.add_event_cb(self._release, code, None)
         return self.widget_event(image, self._release, code)
 
-    def _attach(self, target, entry, placeholder):
+    def _attach(self, target, entry, on_result):
         self.lv._lvgl.lv_image_set_src(target, entry.source)
-        placeholder.add_flag(self.lv.OBJ_FLAG.HIDDEN)
+        on_result(True)
         entry.users += 1
 
     def _detach(self, target):
@@ -342,9 +345,9 @@ class ThumbnailCache:
                     log.warning('Cannot cache thumbnail %s at %s (%s %r)', key.path,
                                 getattr(error, 'name', None) or 'decode/publish',
                                 type(error).__name__, error, exc_info=True)
-                for placeholder, before_publish in self.waiting.pop(key, {}).values():
+                for on_result, before_publish in self.waiting.pop(key, {}).values():
                     before_publish()
-                    placeholder.remove_flag(self.lv.OBJ_FLAG.HIDDEN)
+                    on_result(False)
                 self.failed[key] = None
                 if len(self.failed) > 32:
                     self.failed.popitem(last=False)
@@ -490,10 +493,10 @@ class ThumbnailCache:
         entry = SimpleNamespace(pixels=pixels, source=source, users=0)
         self.entries[key] = entry
         self.bytes += key.size
-        for target, (placeholder, before_publish) in self.waiting.pop(key).items():
+        for target, (on_result, before_publish) in self.waiting.pop(key).items():
             start = time.monotonic_ns() if self.trace else None
             visible = before_publish()
-            self._attach(target, entry, placeholder)
+            self._attach(target, entry, on_result)
             if self.trace and visible:
                 self.trace.publish(files_cache_name(key), start)
         if generated and self.flash is not None and self.files.allow_page_prefetch and self.adaptive_growth:
