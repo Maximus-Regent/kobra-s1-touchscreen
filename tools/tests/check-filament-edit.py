@@ -13,6 +13,13 @@ from PIL import Image
 from screens import JOB, MMU, ROOT, Renderer, printer_state
 
 
+# Rinkhals' get_material_temperature() table, excluding its 210 °C fallback.
+# https://github.com/rinkhals-community/Rinkhals/blob/master/files/4-apps/home/rinkhals/apps/40-moonraker/mmu_ace.py
+RINKHALS_MATERIAL_TEMPERATURES = {
+    'PLA': 210, 'PETG': 240, 'ABS': 250, 'ASA': 250, 'TPU': 230, 'NYLON': 250, 'PC': 270, 'PP': 220,
+}
+
+
 class SlotInfoFixture:
     def __init__(self, renderer):
         self.app = renderer.app
@@ -51,8 +58,12 @@ class SlotInfoFixture:
 
 
 def run(renderer, fixture, saves):
+    from filament_edit import GRADES
     from memory_budget import rss_kib
 
+    missing_temperatures = set(GRADES).difference(RINKHALS_MATERIAL_TEMPERATURES)
+    assert not missing_temperatures, f'Missing Rinkhals Load temperatures: {missing_temperatures}'
+    assert GRADES == ('PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PC')
     app, lv = renderer.app, renderer.lv
     overlay_objects = lambda: lv.layer_top().get_child_count()
 
@@ -97,15 +108,27 @@ def run(renderer, fixture, saves):
 
     renderer.tap(596, 176)
     assert app.sel_slot == 1 and app.overlay is None
-    open_editor()
-    assert renderer.label('Edit slot 2', app.overlay)
-    for grade in ('PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PC'):
-        assert renderer.label(grade, app.overlay)
-    for page in (2, 3, 4):
-        renderer.tap(716, 332)
-        shot(f'materials-{page}', f'{page} / 4', overlay=True)
-    tap_label('Cancel', app.overlay)
-    assert saves.call_count == 0 and overlay_objects() == clean_overlays
+    for current in ('PETG HF', 'Anycubic PETG'):
+        materials = list(initial['mmu']['gate_material'])
+        materials[1] = current
+        renderer.state({**initial, 'mmu': {**initial['mmu'], 'gate_material': materials}})
+        open_editor()
+        assert renderer.label('Edit slot 2', app.overlay)
+        assert renderer.label(current, app.overlay)
+        for grade in GRADES:
+            assert renderer.label(grade, app.overlay)
+        assert renderer.label('Choose a material to save.', app.overlay)
+        renderer.tap(64, 125)
+        tap_label('Save', app.overlay)
+        assert saves.call_count == 0 and app.moon._jobs.empty()
+        if current == 'PETG HF':
+            shot('unsupported', 'Current', current, 'Choose a material to save.', 'Save', overlay=True)
+        tap_label('PETG', app.overlay)
+        save_button = renderer.label('Save', app.overlay).get_parent().get_parent()
+        assert save_button.has_flag(lv.OBJ_FLAG.CLICKABLE)
+        tap_label('Cancel', app.overlay)
+        assert saves.call_count == 0 and overlay_objects() == clean_overlays
+    renderer.state(initial)
     renderer.tap(596, 104)
     renderer.pump()
 
@@ -221,11 +244,12 @@ def main():
         print(json.dumps(fixture.trace, indent=2))
         assert not renderer.network_attempts
         if args.shots:
-            for name in ('entry', 'disabled', 'default', 'custom', 'custom-dark', 'custom-light',
-                         'saving', 'blocked-saving', 'error', 'after'):
+            for name in ('entry', 'disabled', 'unsupported', 'default', 'custom', 'custom-dark', 'custom-light',
+                         'saving', 'blocked-saving', 'error', 'after', 'hero-before', 'hero-after'):
                 with Image.open(shots / f'{name}.png') as image:
                     image.resize((3200, 1920), Image.Resampling.NEAREST).save(shots / f'{name}-4x.png')
-    print('PASS filament editor: cancel, blocking, pending, failed and confirmed readback')
+    print('PASS filament editor: material temperatures, unknown materials, cancel, blocking, pending, '
+          'failed and confirmed readback')
 
 
 if __name__ == '__main__':

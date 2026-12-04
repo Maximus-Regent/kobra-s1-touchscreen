@@ -5,22 +5,18 @@ from colorsys import hsv_to_rgb, rgb_to_hsv
 import lvgl as lv
 
 from filament_color import dark_tube
-from material_names import MATERIAL_GRADES, material_name
 from moon import MoonError
 from spool_pixels import preview_layers
 from ui_type import (BAD, BG, CIRCLE, DIM, R_CARD, R_CTL, R_IN, S2, S3, SILVER, TX, TX2, TX3, TX_DISABLED_SUB,
-                     box, fit_lines, icon, image_from_dsc, lv_color, measure, mix, rgb, ring_of, text, ty)
+                     box, fit_lines, image_from_dsc, lv_color, measure, mix, rgb, ring_of, text, ty)
 
 
 SWATCHES = (
     0x191B1E, 0xF5F4EF, 0x818892, 0xE7D6B7, 0xA16B47, 0xF3802B,
     0xE53935, 0xFED141, 0x3BA96B, 0x426DD8, 0xA356CC, 0xEB75A7,
 )
-# These canonical grades have exact temperature entries in Rinkhals.
-COMMON_GRADES = ('PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PC')
-GRADES = COMMON_GRADES + tuple(grade for grade in MATERIAL_GRADES if grade not in COMMON_GRADES)
-PAGE_SIZE = 6
-PAGE_COUNT = (len(GRADES) + PAGE_SIZE - 1) // PAGE_SIZE
+# Every offered material must have an explicit Load temperature in Rinkhals.
+GRADES = ('PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PC')
 TRACK_X, TRACK_W = 116, 324
 RIGHT_X, RIGHT_W = 456, 296
 # The stock binding redeclares PART for the textarea and hides LV_PART_KNOB.
@@ -118,13 +114,12 @@ class Editor:
     def __init__(self, app, slot, gate, region, button, tap, spool, event):
         self.app, self.slot = app, slot
         self.button, self.tap = button, tap
-        grade = material_name(gate['mat'])
+        grade = gate['mat']
         self.material = grade if grade in GRADES else None
-        self.original = gate['c'], self.material
+        self.original = gate['c'], grade
         self.color = gate['c']
         self.hsv = list(rgb_to_hsv(*(channel / 255 for channel in rgb(self.color))))
         self.command, self.error = None, ''
-        self.page = GRADES.index(grade) // PAGE_SIZE if self.material else 0
 
         panel, self.close = app.open_overlay(16, 12, 768, 456, kind='sheet', dismiss=lambda: self.command is None)
         text(panel, f'Edit slot {slot + 1}', 16, 16, 'title')
@@ -172,8 +167,10 @@ class Editor:
         self.tint_preview = _spool_preview(panel, spool, self.color)
         text(panel, 'Preview', RIGHT_X, 35, 'caption', TX2)
         self.hex = text(panel, '', RIGHT_X, 58, 'title', width=180)
-        text(panel, 'Material', RIGHT_X, 112, 'label', TX2)
-        self.chips = region(panel, RIGHT_X - 4, 140, RIGHT_W + 8, 216)
+        text(panel, 'Current' if self.material is None else 'Material', RIGHT_X, 112, 'label', TX2)
+        if self.material is None:
+            text(panel, grade, RIGHT_X + 80, 112, 'label', width=RIGHT_W - 80, align='right', lines=2)
+        self.chips = region(panel, RIGHT_X - 4, 160, RIGHT_W + 8, 200)
         self.actions = region(panel, RIGHT_X, 376, RIGHT_W, 64)
         self.status = text(panel, '', 16, 412, 'caption', TX2, width=424, lines=2)
         self.status_value = None
@@ -230,28 +227,14 @@ class Editor:
         self.material = grade
         self.refresh()
 
-    def page_by(self, direction):
-        self.page += direction
-        self.refresh()
-
-    def draw_chips(self, parent, page, material, idle):
-        first = page * PAGE_SIZE
-        for index, grade in enumerate(GRADES[first:first + PAGE_SIZE]):
-            x, y = 4 + index % 3 * 100, 4 + index // 3 * 72
-            chip = box(parent, x, y, 96, 64, bg=S2 if idle else DIM, r=R_CARD,
+    def draw_chips(self, parent, material, idle):
+        for index, grade in enumerate(GRADES):
+            x, y = 4 + index % 3 * 100, 4 + index // 3 * 100
+            chip = box(parent, x, y, 96, 88, bg=S2 if idle else DIM, r=R_CARD,
                        outline=TX if material == grade else None)
-            text(chip, grade, 0, ty(32, 'label'), 'label', TX if idle else TX3, width=96, align='center')
+            text(chip, grade, 0, ty(44, 'label'), 'label', TX if idle else TX3, width=96, align='center')
             if idle:
                 self.tap(chip, lambda grade=grade: self.choose_material(grade), S3, accept=self.idle)
-
-        for x, direction, name in ((4, -1, 'back'), (236, 1, 'fwd')):
-            enabled = idle and 0 <= page + direction < PAGE_COUNT
-            target = box(parent, x, 148, 64, 64, bg=S2 if enabled else DIM, r=R_CARD)
-            icon(target, name, 20, 20, color=TX if enabled else TX3)
-            if enabled:
-                self.tap(target, lambda direction=direction: self.page_by(direction), S3, accept=self.idle)
-        text(parent, f'{page + 1} / {PAGE_COUNT}', 72, 148 + ty(32, 'caption'), 'caption', TX2,
-             width=160, align='center')
 
     def draw_actions(self, parent, pending, can_save):
         self.button(parent, 0, 0, 144, 64, 'Cancel', 'dim' if pending else 's2', cb=None if pending else self.close)
@@ -289,7 +272,7 @@ class Editor:
         idle = self.idle()
         allowed, reason = _editable(self.app.moon, self.slot) if idle else (False, '')
         can_save = allowed and self.material is not None and (self.color, self.material) != self.original
-        changed = self.chips.update((self.page, self.material, idle), self.draw_chips, self.page, self.material, idle)
+        changed = self.chips.update((self.material, idle), self.draw_chips, self.material, idle)
         changed = self.actions.update((not idle, can_save), self.draw_actions, not idle, can_save) or changed
         status = ('Waiting for printer confirmation…\nACE status can take time to update.' if not idle else self.error or
                   (reason if not allowed else 'Choose a material to save.' if not self.material else ''))

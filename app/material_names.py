@@ -30,7 +30,6 @@ _GRADES = {
     'PPS-CF': ('PPS CF', 'Carbon Fiber Reinforced Polyphenylene Sulfide'),
 }
 
-MATERIAL_GRADES = tuple(_GRADES)
 _ALIASES = {name.casefold(): grade for grade, names in _GRADES.items() for name in (grade, *names)}
 _VENDORS = ('anycubic', 'bambu lab', 'bambu', 'esun', 'overture', 'polymaker', 'prusa', 'prusament', 'sunlu')
 _SEPARATORS = ' -_:'
