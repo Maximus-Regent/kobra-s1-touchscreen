@@ -27,7 +27,7 @@ def _fixture():
 
 
 def synthetic_result(path, config):
-    if not (os.environ.get('KOBRA_FAKE_LIVE_PRINT') == '1' or config.get('live_print')):
+    if not _synthetic(config):
         return None
     now = time.monotonic()
     result = _fixture().http_result(path, now - config.get('fixture_start', _START), now)
@@ -36,11 +36,37 @@ def synthetic_result(path, config):
     url = urlsplit(path)
     if url.path == '/machine/device_power/devices' and 'light' in config:
         result['devices'][0]['status'] = 'on' if config['light'] else 'off'
-    if url.path == '/printer/objects/query' and config.get('status'):
+    if url.path == '/printer/objects/query':
         request = {name: fields.split(',') if fields else None
                    for name, fields in parse_qsl(url.query, keep_blank_values=True)}
-        result['status'] = _overlay(result['status'], config, request)
+        status = result['status']
+        if config.get('slot_info'):
+            status = _slot_info_status(status, config)
+        result['status'] = _overlay(status, config, request)
     return 200, {'result': result}
+
+
+def _synthetic(config):
+    return config.get('slot_info') or config.get('live_print') or os.environ.get('KOBRA_FAKE_LIVE_PRINT') == '1'
+
+
+def _slot_info_status(status, config):
+    # Rebuild both representations from the simulated firmware slot values on
+    # every refresh, just as Rinkhals rebuilds the MMU from the physical hub.
+    original = [([84, 121, 230], 'PLA'), ([188, 118, 214], 'PLA'), ([245, 245, 245], 'PLA'), ([0, 0, 0], '')]
+    edits = config.get('slot_info_edits', {})
+    values = [edits.get(index, value) for index, value in enumerate(original)]
+    slots = [{'index': index, 'status': 'ready' if material else 'empty', 'type': material, 'color': rgb,
+              'rfid': 2 if index == 1 else 1, 'source': 1 if index == 1 else 2 if material else 3}
+             for index, (rgb, material) in enumerate(values)]
+    colors = [bytes(rgb).hex() + 'ff' for rgb, _ in values]
+    return dict(status, webhooks={'state': 'ready'}, print_stats={'state': 'standby'},
+                idle_timeout={'state': 'Ready'},
+                mmu=dict(status.get('mmu', {}), action='Idle', num_gates=4, gate_status=[1, 1, 1, 0],
+                         gate_color=colors, gate_material=[material for _, material in values]),
+                mmu_machine={'unit_0': {'vendor': 'Anycubic', 'dryer_status': 'stop'}},
+                filament_hub={'filament_hubs': [{'id': 0, 'status': 'ready', 'slots': slots,
+                                               'dryer_status': {'status': 'stop'}}]})
 
 
 def _select(status, objects):
@@ -107,7 +133,7 @@ class FakeSocket:
         h.send_header('Sec-WebSocket-Accept', accept_key(key))
         h.end_headers()
         h.connection.settimeout(3)
-        self.synthetic = os.environ.get('KOBRA_FAKE_LIVE_PRINT') == '1' or initial.get('live_print')
+        self.synthetic = _synthetic(initial)
         try:
             if self.synthetic:
                 self.fixture = _fixture()
@@ -213,7 +239,8 @@ class FakeSocket:
 
     def _local(self, config, now):
         if self.synthetic:
-            return self.fixture.status_snapshot(now - config.get('fixture_start', _START))
+            status = self.fixture.status_snapshot(now - config.get('fixture_start', _START))
+            return _slot_info_status(status, config) if config.get('slot_info') else status
         return self.replay()
 
     def _reply(self, request_id, result):

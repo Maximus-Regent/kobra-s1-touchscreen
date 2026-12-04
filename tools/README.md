@@ -23,6 +23,11 @@ them, or `"post_disconnect": true` to close connections without replying. Combin
 failures. The isolated `"live_print": true` fixture serves synthetic reads, with optional `"status"` and
 `"light"` overrides for confirming commands.
 
+The isolated `"slot_info": true` fixture starts idle with editable spools in slots 1 and 3, an RFID spool
+in slot 2 and an empty slot 4. It stores edits in memory, logs the POST body and reports both firmware
+and MMU slot values over HTTP and WebSocket. Set `"slot_info_ignore": true` to acknowledge a save while
+keeping the old slot values.
+
 ```sh
 export KOBRA_HOST=root@<printer-ip>
 scp tools/fakemoon/{fakemoon.py,fakemoon_ws.py,moonwire.py,ktouch.py} $KOBRA_HOST:/tmp/

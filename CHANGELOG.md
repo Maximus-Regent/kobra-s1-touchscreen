@@ -8,6 +8,7 @@ Every PR updates the `Unreleased` section.
 
 ### Added
 
+- Add a readback-confirmed ACE slot colour and material command for untagged spools.
 - Render Arabic and Hebrew filenames and show visible hints for explicit direction controls.
 - Show directory context when file titles match and let users inspect the full path on Start.
 

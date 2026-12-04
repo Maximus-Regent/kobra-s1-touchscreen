@@ -18,12 +18,19 @@ CONFIG = os.environ.get('KOBRA_FAKE_CONFIG', '/tmp/fake.json')
 POST_LOG = os.environ.get('KOBRA_FAKE_POST_LOG', '/tmp/fake-posts.log')
 COUNTS = Counter()
 CACHE = {}
+SLOT_INFO_PATH = '/printer/filament_hub/set_filament_info'
+SLOT_INFO_EDITS = {}
+SLOT_INFO_LOCK = threading.Lock()
 
 
 def cfg():
     try:
         with open(CONFIG) as f:
-            return json.load(f)
+            config = json.load(f)
+        if config.get('slot_info'):
+            with SLOT_INFO_LOCK:
+                config['slot_info_edits'] = dict(SLOT_INFO_EDITS)
+        return config
     except Exception:
         return {}
 class H(BaseHTTPRequestHandler):
@@ -78,8 +85,19 @@ class H(BaseHTTPRequestHandler):
         self.send(200, d)
     def do_POST(self):
         c = cfg()
+        slot_info = self.path == SLOT_INFO_PATH
+        body = ''
+        if slot_info:
+            try:
+                length = int(self.headers.get('Content-Length', 0))
+                if not 0 < length <= 512:
+                    self.close_connection = True
+                    return self.send(400, {'error': {'message': 'Invalid filament request length'}})
+                body = self.rfile.read(length).decode('utf-8')
+            except (UnicodeError, ValueError):
+                return self.send(400, {'error': {'message': 'Invalid filament request body'}})
         with open(POST_LOG, 'a') as f:
-            f.write('%s POST %s\n' % (time.strftime('%H:%M:%S'), self.path))
+            f.write('%s POST %s%s\n' % (time.strftime('%H:%M:%S'), self.path, ' ' + body if body else ''))
         delay = c.get('post_delay_ms', 0)
         if delay > 0:
             time.sleep(delay / 1000)
@@ -89,9 +107,33 @@ class H(BaseHTTPRequestHandler):
         try:
             if c.get('post_error'):
                 return self.send(400, {'error': {'code': 400, 'message': c['post_error']}})
+            if slot_info:
+                return self.set_filament_info(c, body)
             self.send(200, {'result': 'ok'})
         except (BrokenPipeError, ConnectionResetError):
             pass  # The test client may have timed out before the delayed reply.
+
+    def set_filament_info(self, config, body):
+        if not config.get('slot_info'):
+            return self.send(404, {'error': {'message': 'Slot editing fixture is disabled'}})
+        try:
+            info = json.loads(body)
+            index, color, material = info['index'], info['color'], info['type']
+            valid = (self.headers.get_content_type() == 'application/json'
+                     and set(info) == {'id', 'index', 'color', 'type'}
+                     and type(info['id']) is int and info['id'] == 0
+                     and type(index) is int and index in (0, 2)
+                     and set(color) == set('RGB') and all(type(v) is int and 0 <= v <= 255 for v in color.values())
+                     and isinstance(material, str) and material)
+        except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+            valid = False
+        if not valid:
+            return self.send(400, {'error': {'message': 'Invalid filament settings'}})
+        if not config.get('slot_info_ignore'):
+            with SLOT_INFO_LOCK:
+                SLOT_INFO_EDITS[index] = ([color[channel] for channel in 'RGB'], material)
+        return self.send(200, {'result': 'ok'})
+
     do_DELETE = do_POST
 if __name__ == '__main__':
     ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('KOBRA_FAKE_PORT', 7199))), H).serve_forever()
