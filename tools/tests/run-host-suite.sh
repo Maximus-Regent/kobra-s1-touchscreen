@@ -95,6 +95,7 @@ check command-feedback
 run command-feedback-rapid "$PYTHON" -B tools/tests/check-command-feedback.py --rapid
 run command-feedback-reconnect "$PYTHON" -B tools/tests/check-command-feedback.py --reconnect
 check controls-layout
+check tune-feedback
 check runout-resume
 check moon-fuzz
 check start-review

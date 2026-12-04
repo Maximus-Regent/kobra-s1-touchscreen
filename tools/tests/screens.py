@@ -289,6 +289,38 @@ class Renderer:
         return next(obj for obj, _, _ in self.layout.visible(root, (0, 0, *SIZE))
                     if isinstance(obj, self.lv.label) and obj.get_text() == value)
 
+    def tune_receipts(self):
+        app, moon = self.app, self.app.moon
+        receipts = hasattr(app, 'speed_request')
+        self.state(printer_state('printing'))
+        app.tune()
+        self.pump()
+        self.tap(176, 220)
+        key = ('speed', 50)
+        command = moon.command(key)
+        assert command is not None and app.overlay is None
+        self.shot('print-tune-pending', 'print', labels=('50%…' if receipts else 'Setting…',))
+        app.tune()
+        pending = ('Current 125%', 'Setting 50%…') if receipts else ('Current 125%',)
+        self.shot('tune-pending', 'print', overlay=True, labels=pending)
+        moon._finish_command(key, command, True)
+        failed = ('Current 125%', 'Couldn’t set 50%') if receipts else ('Current 125%',)
+        self.shot('tune-failed', 'print', overlay=True, labels=failed)
+        app.close_overlay()
+        self.shot('print-tune-failed', 'print', labels=('Set failed',) if receipts else ('125%',))
+        app.tune()
+        self.pump()
+        self.tap(624, 220)
+        key = ('speed', 150)
+        command = moon.command(key)
+        assert command is not None and app.overlay is None
+        moon._finish_command(key, command, False)
+        self.shot('print-tune-sent', 'print', labels=('150% sent',) if receipts else ('125%',))
+        self.state(printer_state('printing', gcode_move={'speed_factor': 1.5}))
+        app.tune()
+        self.shot('tune-confirmed', 'print', overlay=True, labels=('Current 150%',))
+        app.close_overlay()
+
     def settings_cases(self):
         app, moon = self.app, self.app.moon
         # The same worker also runs on the baseline, where pending versions had no cards.
@@ -567,10 +599,7 @@ class Renderer:
             self.state(printer_state('printing', gcode_move={'speed_factor': factor}))
             self.shot(f'tune-{percent[:-1]}', 'print', overlay=True, labels=(f'Current {percent}',))
         app.close_overlay()
-        speed_key = ('speed', 125)
-        pending = moon.send('gcode', key=speed_key, script='M220 S125', what='Speed')
-        self.shot('print-tune-pending', 'print', labels=('Setting…',))
-        moon._finish_command(speed_key, pending, False)
+        self.tune_receipts()
         self.state(printer_state('paused'))
         self.shot('print-paused', 'print')
         self.state(printer_state('paused', runout=True))
