@@ -31,6 +31,9 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Taper the Home hero's status lettering and ring through the side angles. Release the face atlas
+  and progress track under memory pressure while keeping the visible tile, and use the previous
+  face bank if the new bank cannot be loaded.
 - Keep the Move grid visible and locked while homing, and disable temperature minus when its heater is off.
 - Right-align Arabic and Hebrew filenames, keep file extensions intact, and show a diamond for
   unsupported characters. Persian joining controls stay invisible. Release fallback font files and

@@ -125,14 +125,15 @@ The r4.2 faces widen the progress ring to 14 px with round caps, put it on a dar
 colors. The r4.3 face manifest draws Runout in amber `WARN`
 instead of `BAD`, matching the app's amber for paused and runout states. The face masks are unchanged.
 
-The face builder measures the projected width and height of each screen quad and bakes a set of coverage
-masks for those footprints. Front-facing poses retain the original 200×120 Lanczos mask and sampler.
-Two 128×104 banks taper stroke coverage between the front face and the narrower fitted grids.
-The runtime prepares all sizes when status changes. Each pose bilinearly samples
-its selected size and the existing gain layer. To rebuild the masks and preview PNGs, run
+The face builder bakes coverage masks for the shipped turntable's screen footprints. Front-facing poses
+use the original 200×120 Lanczos mask and sampler. As the screen turns away, the masks taper the
+ring and text coverage for each group of oblique poses. Each pose bilinearly samples its selected
+grid and the existing gain layer. The renderer falls back to the previous bank if the new bank exceeds
+the texture budget or cannot be decoded. To rebuild the masks and preview PNGs, run
 `python3 tools/design3d/integ3d/home/build-status-faces.py --out /tmp/kobra-status-faces` with Pillow
-from the repository root. The builder uses the bundled Inter ExtraBold font for the fitted masks and copies the full-size front
-masks from the archive alongside its input manifest.
+from the repository root. Copy the generated `taper.json` and `taper.bin` to `app/status_faces/`.
+The builder uses the bundled Inter ExtraBold font and copies the full-size masks from the previous
+bank, `manifest.json` and `faces.bin`.
 
 <img src="media/renders/status-faces-r42-progress.png" alt="Printing and Heating faces, r4.1 and r4.2" width="760">
 
