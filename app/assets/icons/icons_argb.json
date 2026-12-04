@@ -467,80 +467,86 @@
     "h": 28,
     "stride": 112
   },
-  "files_48": {
+  "sort_az_24": {
     "off": 212160,
+    "w": 24,
+    "h": 24,
+    "stride": 96
+  },
+  "files_48": {
+    "off": 214464,
     "w": 48,
     "h": 48,
     "stride": 192
   },
   "folder-open_48": {
-    "off": 221376,
+    "off": 223680,
     "w": 48,
     "h": 48,
     "stride": 192
   },
   "unplug_48": {
-    "off": 230592,
+    "off": 232896,
     "w": 48,
     "h": 48,
     "stride": 192
   },
   "triangle-alert_48": {
-    "off": 239808,
+    "off": 242112,
     "w": 48,
     "h": 48,
     "stride": 192
   },
   "power_48": {
-    "off": 249024,
+    "off": 251328,
     "w": 48,
     "h": 48,
     "stride": 192
   },
   "move_48": {
-    "off": 258240,
+    "off": 260544,
     "w": 48,
     "h": 48,
     "stride": 192
   },
   "check_16": {
-    "off": 267456,
+    "off": 269760,
     "w": 16,
     "h": 16,
     "stride": 64
   },
   "circle-alert_16": {
-    "off": 268480,
+    "off": 270784,
     "w": 16,
     "h": 16,
     "stride": 64
   },
   "triangle-alert_16": {
-    "off": 269504,
+    "off": 271808,
     "w": 16,
     "h": 16,
     "stride": 64
   },
   "log_24": {
-    "off": 270528,
+    "off": 272832,
     "w": 24,
     "h": 24,
     "stride": 96
   },
   "chip-separator_16": {
-    "off": 272832,
+    "off": 275136,
     "w": 16,
     "h": 16,
     "stride": 64
   },
   "chip-dark-rim_12": {
-    "off": 273856,
+    "off": 276160,
     "w": 12,
     "h": 12,
     "stride": 48
   },
   "chip-dark-fill_12": {
-    "off": 274432,
+    "off": 276736,
     "w": 12,
     "h": 12,
     "stride": 48

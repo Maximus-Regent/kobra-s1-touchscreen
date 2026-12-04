@@ -60,6 +60,31 @@ python3 -B tools/tests/check-home-pack.py  # Pillow with Raqm and liblz4
 KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-boot-handoff.py  # host cc and hero codec
 ```
 
+### Host soak
+
+Run from a Linux filesystem with the same host LVGL and hero codec as the other App tests.
+The fixture runs the real App, Moonraker subscription and command workers, and queued touch
+input against in-process printer responses. It advances the UI clock between interactions and
+samples at settled Home after each batch of complete cycles.
+
+```sh
+nice -n 19 python3 -B tools/tests/soak.py --seconds 3600 --output soak.jsonl > soak-summary.json
+python3 -B tools/tests/soak.py --check --output short-soak.jsonl
+```
+
+The first command opts into a wall-clock hour. Use `--seconds` and `--every` to
+choose the duration and sample cadence. The second command measures 150 seconds after
+warmup and exits nonzero on growth above the short-run limits. Use a new path for each
+`--output`. The JSONL includes RSS and smaps in KiB, allocation diffs against the first
+post-warmup sample, GC and LVGL counts, open file descriptors, and OS threads. The JSON
+summary includes least-squares slopes per wall hour. It flags a positive slope above three
+standard errors and the metric's noise floor. Repeated samples can be correlated, so use
+the raw series and allocation diffs to interpret flags.
+
+Host RSS includes Python tracing and the host framebuffer. The fixture exercises cached
+Files pixels and adaptive pressure through synthetic headroom. DRM/KMS, native tint
+subprocesses, and physical backlight writes are outside this run.
+
 ### Startup token budget
 
 `scripts/verify.sh` counts the tokens in `app/main.py` with Python's `tokenize`, excluding comments,

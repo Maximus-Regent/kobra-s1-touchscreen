@@ -11,6 +11,7 @@ Every PR updates the `Unreleased` section.
 - Build reproducible first-install and update packages in GitHub Actions, with SHA-256 sidecars and
   optional draft release assets. Document the prebuilt install path for published releases.
 
+- Add a Linux host soak and short regression for UI resource growth across repeated workflows.
 - Document first-time touchscreen setup from a Git LFS checkout, including version and SSH checks, first boot,
   updates and stock-screen recovery.
 - Add a deterministic host screenshot matrix with layout checks, peak RSS and visual comparison against a Git ref.
@@ -39,6 +40,8 @@ Every PR updates the `Unreleased` section.
 - Center the Home title on the shared top-bar baseline and show its live status face on the printer model.
 - Keep Files paging and its neighbouring page under the finger, and use the shared flick and rebound easing for
   Settings, Controls and the start-sheet slot picker. Extended slot catalogs peek past the first four cards.
+- Keep slow Files drags moving through small touch increments while filtering jitter on reversals.
+  Reuse the adjacent page and its rendered pixels between gestures to reduce grid repaint work.
 - Fade the panel backlight on idle dim and wake. The first touch only wakes the display, and late filament runout
   wakes it even when the print was already paused.
 - Bring up the first warm-start view before warming temperature glyphs and starting Moonraker background workers.
@@ -51,6 +54,9 @@ Every PR updates the `Unreleased` section.
   refresh eight screen captures, and check documentation media for private metadata during verification.
 - Coalesce Moonraker readings into one live frame, animate progress when it changes, and steady the print ETA.
   Print shows the part fan speed, and pause, resume and completion bypass the live frame delay.
+- Give Files pager arrows separate 64 px touch targets and use an A-to-Z icon for alphabetical sorting.
+- Keep the Start print preview and choice rows in place while filament requirements load.
+- Open the full filename from Start print when the title is shortened.
 
 ### Improved
 
@@ -67,6 +73,8 @@ Every PR updates the `Unreleased` section.
 
 ### Fixed
 
+- Block jog taps during an active jog and show a wait message. Confirm the chamber
+  light after a lost reply and keep its latest acknowledged state visible during a slow readback.
 - Preserve the Home hero frame when reopening Home during a print, without scheduling hero decodes.
 - Keep the current print speed visible in Tune, including speeds between presets, and give the Print
   action a short caption that stays in place while a setting is pending.
@@ -85,6 +93,8 @@ Every PR updates the `Unreleased` section.
 
 - Honor rapid chamber light taps with at most one queued follow-up. Explain that an identical jog tap must
   wait for the current move to finish.
+
+- Release the hero touch buffer when the Home view is retired.
 
 - Stabilize live temperatures, percentages, remaining time, layer counts and clocks with tabular figures.
   Cap the Inter glyph caches, rasterize common glyphs during idle and clear the caches under memory pressure.

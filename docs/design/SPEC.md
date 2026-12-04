@@ -224,7 +224,8 @@ Every component is a function in the prototype (`main.py`, "widget primitives").
 
 ### 3.3 Pill (top bar, toolbar)
 48 tall, `S` r12, icon 24 at x 12 + 8 + `LABEL`. Widths: back/Menu 120, Light 112, sort 148. Pressed `S2`.
-The sort pill cycles the order and uses a plain face. With no files it uses `DIM` and `TXOFF`.
+The sort pill cycles between Newest with descending bars and A to Z with `arrow-down-a-z`.
+Both glyphs use native 24 px bitmaps with 2 px strokes.
 The Light pill's sun is `LIGHT` when on, `TX` when off; nothing else in the app is yellow except `WARN` states.
 
 ### 3.4 Rail item
@@ -330,7 +331,8 @@ top bar's bottom 4 px, which is empty there). If the hero needs more width, the 
 ### 4.2 Files
 ```
 toolbar   y 72..120: plain sort pill 148 (dim when empty) · "43 files" CAPTION TX3 at x 284 ·
-          "1 / 8" CAPTION TX2 right-aligned · ‹ › buttons 64×48 at x 648, 720 with 64×64 hit areas
+          "1 / 8" CAPTION TX2 right-aligned · ‹ › faces 64×48 at x 648, 720
+          Each arrow has its own 64×64 hit area at y 64..127, with an 8 px gap between targets.
 grid      3×2 tiles 216×164 from (120,128), 8 apart. Tile: thumb 200×100 at (8,8), band 32 · meta chip in the band ·
           name LABEL 2 lines at (12,116), width 192
 empty     folder mark 48 centered at y 192, "No print files yet" TITLE, shared hint CAPTION TX2:
@@ -340,15 +342,15 @@ empty     folder mark 48 centered at y 192, "No print files yet" TITLE, shared h
 ### 4.3 Start
 ```
 top bar   "‹ Files" pill 120 at x 120, then the readings
-head      thumb at (120,72), r16 on BG. 1–2 tools use 256×224. 3–4 tools use 256×152.
+head      thumb 256×152 at (120,72), r16 on BG, from the first frame.
           head column x 392, width 392: name TITLE ≤2 lines at y 67. Guidance starts at y 120 or below
-          the title, with problem notes broken into one sentence per line. In r5.1, a wrapped title omits
-          the routine row hint. Problem notes remain visible.
-          1–2 tools: three 120 px columns from y 176, BODY_S TX over CAPTION TX3 (Time, Filament, Layers).
-          3–4 tools: same trio, with CAPTION baselines at y 220. Metadata loading uses three 64×20 S
-          placeholders and two empty S filament rows at y 312 until the tool count arrives.
-rows      filament rows 64 tall ending at y 376, S r16. Start at y 312 for 1–2 tools, y 240 for 3–4.
-          The gap from thumbnail to rows is 16. Full width (664) for one, 2 columns × 328 for 2–4, 8 apart.
+          the title. A wrapped title omits the routine row hint. Problem notes remain visible.
+          If the title is shortened, the 64×64 info button opens the full filename in a scrollable dialog.
+          Three 120 px columns use BODY_S TX over CAPTION TX3 (Time, Filament, Layers), with
+          CAPTION baselines at y 220. Metadata loading uses three 64×20 S placeholders for the values.
+rows      filament rows 64 tall at y 240 and y 312. Full width (664) for one, 2 columns × 328 for 2–4, 8 apart.
+          While loading, each position uses BG with a 2 px S2 border and no action. The group shows
+          "Reading filament requirements…" in CAPTION TX2. Available choices use S r16.
           Left: spool 32 at x 16 · material BODY_S over color name CAPTION TX2 at x 60.
           Right: "Slot 3" LABEL over "Matches" CAPTION OK + check 24, or "PETG loaded" in WARN.
           A missing slot says "No slot" / "pick one" in BAD. Chevron 24 TX2 at w−36.
@@ -453,7 +455,7 @@ Home (pri) 376 + Restart screen (n) 384.
 | State | Look | Rule |
 |---|---|---|
 | **First frame after boot** | Black + shaded spool 56, `Starting up…`, `The printer firmware is getting ready.` | The first frame contains all three elements. |
-| **Loading (data)** | Plain thumbnail `WELL` and no metadata chip. Start: `Start print` busy with `reading the file`. | Start uses the 1–2-tool height until metadata supplies the tool count. Files tiles keep their geometry throughout. |
+| **Loading (data)** | Plain thumbnail `WELL` and no metadata chip. Start shows outlined pending choices and a busy `Start print` with `reading the file`. | Start reserves the four-tool layout from first paint. Files tiles keep their geometry throughout. |
 | **Empty** | Folder mark 48 `TXOFF` + `TITLE` + one helpful `CAPTION`. Empty slot = hollow ring, `Empty`, `Slot N`. | Says what to do next ("Slice in OrcaSlicer … and send it"). |
 | **Busy (command running)** | The action uses `busy` with a progress verb and a readable sub-label when available. | The underline tracks known progress. Other controls that would conflict are dim with a reason. |
 | **Disabled** | `DIM` fill, `TXOFF`, sub-label says why (`after the print`, `slot is empty`, `nothing loaded`). | Never hidden: layouts don't jump between states. |

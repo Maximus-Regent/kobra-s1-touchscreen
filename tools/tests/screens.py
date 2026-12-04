@@ -431,12 +431,28 @@ class Renderer:
                 'many-pages': ('2 /', 'Workshop part 06'), 'long-names': ('Storage compartment',),
             }[name])
 
+        app.sort = 'name'
+        app.render()
+        self.shot('files-sort-name', 'files', labels=('A to Z', 'Storage compartment'))
+        app.sort = 'new'
+
         app.open_start(JOB)
         self.shot('start', 'start', labels=('Lift handle',))
         self.hold_shots('start', 'delete', 'Delete')
         app.pick_slot(JOB, app.plan(JOB, moon.meta(JOB))[0])
         self.shot('start-slot-picker', 'start', overlay=True, labels=('Slot 1', 'Slot 4'))
         app.close_overlay()
+
+        metadata = moon._meta.pop(LONG_JOB)
+        metadata['tools'] += [{'t': 2, 'type': 'PLA', 'color': 0x40464e},
+                              {'t': 3, 'type': 'PLA', 'color': 0x5078dc}]
+        app.open_start(LONG_JOB)
+        self.shot('start-four-tools-loading', 'start',
+                  labels=('Storage compartment', 'Reading filament requirements…', 'reading the file'))
+        moon._meta[LONG_JOB] = metadata
+        moon.meta_ver += 1
+        app.request_update()
+        self.shot('start-four-tools-ready', 'start', labels=('Storage compartment', 'Slot 4'))
 
         app.nav('controls')
         self.shot('controls-temperature', 'controls', labels=('Nozzle', 'Bed'))

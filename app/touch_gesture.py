@@ -38,9 +38,10 @@ class Contact:
                 self.samples.pop()
             self.samples.append((us, x, y))
         self.x, self.y, self.us = x, y, us
-        # Ignore small reversals at a held point without delaying deliberate motion.
-        if self.files_view is not None and abs(x - self.page_x) > PAGE_JITTER_PX:
-            self.page_x = x
+        if self.files_view is not None:
+            # Follow every new extreme at a fixed gap. A reversal has to
+            # cross the band before the grid moves in the other direction.
+            self.page_x = max(x - PAGE_JITTER_PX, min(self.page_x, x + PAGE_JITTER_PX))
 
     def horizontal(self):
         dx, dy = self.x - self.x0, self.y - self.y0

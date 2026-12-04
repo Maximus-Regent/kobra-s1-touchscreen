@@ -86,6 +86,8 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_BODY
                      status_lines, text, text_font, ty, wrap)
 from controls_layout import controls_tabs, move_status
 from touch_gesture import Contact
+from start_layout import CHOICE_PITCH, CHOICE_Y, PREVIEW_H, draw_pending_choices, filename_scroll, start_title
+from files_motion import clear_grid_image, fill_preview, finish_preview, make_grid, move_grids, warm_preview
 if PROFILE_STARTUP:
     _startup_profile.append(('imports loaded', time.monotonic()))
 
@@ -1455,13 +1457,10 @@ class App:
         return self.contact is None or not self.contact.dragged
 
     def shift_files(self, view, offset):
-        if offset == getattr(view, 'files_drag_x', 0):
-            return False
-        view.files_drag_x = offset
-        view.files_drag_surface.set_style_translate_x(offset, 0)
-        return True
+        return move_grids(self, view, offset)
 
     def clear_files_preview(self, view):
+        clear_grid_image(self, view.files_grid)
         if view.files_preview is not None:
             delete_widgets(view.files_preview)
             view.files_preview = None
@@ -1474,24 +1473,13 @@ class App:
         if self.shift_files(view, 0):
             MOTION.request_frame()
 
-    def prepare_files_preview(self, view, delta):
-        if delta == view.files_preview_delta:
+    def prepare_files_preview(self, view, delta, *, refresh=False):
+        if not refresh and delta == view.files_preview_delta:
             return
-        pitch = view.files_pitch
         if view.files_preview is None:
-            view.files_preview = box(view.files_drag_surface, 0, 0, pitch - G, 336)
-            view.files_preview_tiles = [self.make_file_tile(view.files_preview, i) for i in range(FILES_PAGE_SIZE)]
-        view.files_preview.set_x(pitch * (1 + delta))
-        view.files_preview_delta = delta
-        start = (self.files_page + delta) * FILES_PAGE_SIZE
-        files = self.sorted_files()[start:start + FILES_PAGE_SIZE]
-        ready = self.files_thumbs.ready if self.files_thumbs.allow_read_ahead else EMPTY
-        gates = self.gates()
-        mapping = (self.st().get('mmu') or EMPTY).get('ttg_map')
-        for i, tile in enumerate(view.files_preview_tiles):
-            key = file_revision(files[i]) if i < len(files) else None
-            metadata = self.moon.file_metadata(key) if key is not None else None
-            self.refresh_file_tile(tile, key, metadata, ready.get(key), gates, mapping)
+            view.files_preview, view.files_preview_tiles = make_grid(self, view.files_drag_surface, 0,
+                                                                    view.files_pitch - G)
+        fill_preview(self, view, delta)
 
     def finish_contact(self, _):
         if self.touch_pressed():
@@ -1507,7 +1495,8 @@ class App:
                         offset = contact.visual_offset(can_turn, view.files_pitch)
                         if offset and can_turn:
                             self.prepare_files_preview(view, delta)
-                        self.shift_files(view, offset)
+                        if self.shift_files(view, offset):
+                            MOTION.request_frame()
                 elif scroll is not None and self.active_scroll() is scroll and contact.axis == scroll.axis:
                     scroll.pull(contact.scroll_position())
                 # LVGL schedules the damaged viewport at its normal refresh cadence.
@@ -1573,8 +1562,8 @@ class App:
             self.files_turn(delta, swipe=True)
         if animate and offset:
             MOTION.start(view.files_drag_surface, lambda t: self.shift_files(view, round(offset * (1 - t))),
-                         spec, done=lambda: self.clear_files_preview(view), after_paint=turn)
-        else:
+                         spec, done=lambda: finish_preview(self, view), after_paint=turn)
+        elif offset or not animate:
             self.reset_files_motion(view)
 
     def backlight(self, v):
@@ -2649,7 +2638,7 @@ class App:
             # Deleting views can unpin previews after the first LEAN shed.
             self.lean_cache_shed = False
         caches_ready, reclaimed = self.memory_budget.shed_caches(LEAN_SHED if cache_lean else level)
-        self.lean_cache_shed = cache_lean
+        self.lean_cache_shed = cache_lean and caches_ready
         if reclaimed or retired:
             self.heap_trim.request(after_shed=True)
         return caches_ready
@@ -2920,6 +2909,8 @@ class App:
             if self.snapshots is not None and not self.snapshots.shed_snapshots():
                 return
             _thumb_cache.shed_unpinned()
+            if (files := self.screens.get(BROWSE_VIEWS['files'])) is not None:
+                self.clear_files_preview(files)
         self.heap_trim.request(after_shed=True)
         mode.shed_pending = False
 
@@ -2934,6 +2925,8 @@ class App:
                 if (hero := getattr(home, 'hero3d', None)) is not None:
                     hero.shed_frames()
                 _thumb_cache.shed_unpinned()
+                if not MOTION.tracks and (files := self.screens.get(BROWSE_VIEWS['files'])) is not None:
+                    self.clear_files_preview(files)
                 if self.glyph_warmup.shed():
                     self.heap_trim.request(after_shed=True)
                 if self.snapshots is not None:
@@ -2976,7 +2969,7 @@ class App:
             elif not self.dimmed and self.printmode.allow_live(
                     now, immediate=self._wake_pending or attention_changed or pk != self.last_live_pending or
                     self.last_live_commands != self.moon.command_version or
-                    (self.cache.get('tb_l', (None, False))[1] and self.moon.light_pending(now) is None)):
+                    (self.cache.get('tb_l', (None, False))[1] and not self.moon.light_status(now)[1])):
                 self.last_live_pending = pk
                 if not finger:
                     self.last_live_commands = self.moon.command_version
@@ -2996,6 +2989,8 @@ class App:
                     self.run_idle_work(time.monotonic(), capture)
                 if self.idle_input_ready:
                     return
+                if want == BROWSE_VIEWS['files']:
+                    warm_preview(self, self.current)
                 if HOTPATH_TUNING and self.printmode.speculative:
                     self.collect_idle_garbage(now)
                 if now >= self.glyph_warmup_at(now):
@@ -3226,9 +3221,7 @@ class App:
                     self.setx(key, label, '')
                 else:
                     self.set_formatted(key, label, round(num(temp)), '%d°')
-            pending = self.moon.light_pending(time.monotonic()) if sun is not None else None
-            on = self.moon.light if pending is None else pending.value
-            key = on, pending is not None
+            key = on, pending = self.moon.light_status(time.monotonic()) if sun is not None else (None, False)
             if sun is not None and self.cache.get('tb_l') != key:
                 self.cache['tb_l'] = key
                 self.snapshot_widget_changing(sun)
@@ -3707,7 +3700,7 @@ class App:
                 return
             self.growth_previews = iter(revisions)
         for revision in self.growth_previews:
-            if _thumb_cache.preview_full(256, 224):
+            if _thumb_cache.preview_full(256, PREVIEW_H):
                 break
             if self.idle_input_pending():
                 self.growth_previews = None
@@ -3715,7 +3708,7 @@ class App:
                 return
             meta = self.moon.file_metadata(revision)
             source = thumbnail_source(meta) if meta else None
-            if source is not None and _thumb_cache.prewarm(source, 256, 224, radius=R_CARD, background=WELL, outside=BG):
+            if source is not None and _thumb_cache.prewarm(source, 256, PREVIEW_H, radius=R_CARD, background=WELL, outside=BG):
                 return
             if self.memory_budget.growth_blocked_at is not None:
                 break
@@ -3733,13 +3726,16 @@ class App:
             self.files_page = 0
             self.render()
 
-        sort, _ = pill(self.scr, 120, 72, 148, '', IC['sort'], cb=change_sort)
+        sort, newest = pill(self.scr, 120, 72, 148, '', IC['sort'], cb=change_sort)
+        alphabetical = icon(sort, 'sort_az', 12, (TOP_H - IC_S) // 2, IC_S)
         sort_label = text(sort, '', 46, 13, 18, 's', width=96)
-        pager = box(self.scr, 544, 72, 240, 48)
-        number = text(pager, '', 0, 12, 18, 'm', TX2, width=88, align='right')
+        pager = box(self.scr, 544, 64, 240, 64)
+        number = text(pager, '', 0, 20, 18, 'm', TX2, width=88, align='right')
         arrows = {}
         for x, glyph, delta in ((104, 'back', -1), (176, 'fwd', 1)):
-            arrow = box(pager, x, 0, 64, 48, bg=S, r=R_CTL)
+            # Clip the expanded hit area to this arrow's own 64 px square.
+            hit = box(pager, x, 0, 64, 64)
+            arrow = box(hit, 0, 8, 64, 48, bg=S, r=R_CTL)
             mark = icon(arrow, IC[glyph], 0, 0, 28)
             mark.center()
             tap(arrow, lambda delta=delta: self.files_turn(delta), S2, ext=8)
@@ -3753,10 +3749,9 @@ class App:
         pitch = width + G
         viewport = scroll_clip(self.scr, 120, 128, width, 336)
         strip = box(viewport, -pitch, 0, 3 * pitch, 336)
-        grid = box(strip, pitch, 0, width, 336)
         view = self.current
         view.files_drag_surface = strip
-        view.files_grid = grid
+        view.files_grid, view.files_tiles = make_grid(self, strip, pitch, width)
         view.files_drag_x = 0
         view.files_pitch = pitch
         view.files_preview = None
@@ -3764,7 +3759,6 @@ class App:
         view.files_preview_delta = 0
         view.files_arrows = {delta: item[0] for delta, item in arrows.items()}
         view.files_ready = None
-        view.files_tiles = [self.make_file_tile(grid, i) for i in range(FILES_PAGE_SIZE)]
         previous = None
 
         def refresh():
@@ -3782,7 +3776,10 @@ class App:
             changed = toolbar != previous
             if changed:
                 self.setx('files_count', count, '%d file%s' % (total, '' if total == 1 else 's'))
-                self.setx('files_sort', sort_label, 'Newest' if self.sort == 'new' else 'A to Z')
+                by_name = self.sort == 'name'
+                self.setx('files_sort', sort_label, 'A to Z' if by_name else 'Newest')
+                files_hidden(newest, by_name)
+                files_hidden(alphabetical, not by_name)
                 self.setx('files_number', number, '%d / %d' % (self.files_page + 1, pages))
                 if not total:
                     self.setx('files_empty_heading', heading, 'Loading files…' if loading else 'No print files yet')
@@ -3800,8 +3797,11 @@ class App:
             for i, tile in enumerate(view.files_tiles):
                 key = visible_keys[i] if i < visible else None
                 changed = self.refresh_file_tile(tile, key, rows.get(key), ready.get(key), gates, mapping) or changed
+            if changed:
+                clear_grid_image(self, view.files_grid)
             if self.view == view.key:
                 self.files_thumbs.page_drawn(visible_keys, ready, failures, ready_revision)
+                warm_preview(self, view, refresh=True)
             view.files_ready = ready_revision
             view.files_read_ahead = read_ahead
             return changed
@@ -3981,11 +3981,11 @@ class App:
         self.rail()
         self.topbar(X0, left=lambda x, y: pill(self.scr, x, y, 120, 'Files', 'back', cb=lambda: self.nav('files')))
         missing = Region(self.scr, X0, BODY_Y, CW, H - BODY_Y - M)
-        thumb = Region(self.scr, X0, BODY_Y, 256, 224)
+        thumb = Region(self.scr, X0, BODY_Y, 256, PREVIEW_H)
         details = Region(self.scr, X0 + 272, BODY_Y - 5, CW - 272, 164)
-        skeleton = Region(self.scr, X0, 312, CW, 64)
+        pending = Region(self.scr, X0, CHOICE_Y, CW, CHOICE_PITCH + 64)
         hint = Region(self.scr, X0 + 272, 120, CW - 272, 54)
-        slots = [Region(self.scr, X0 - 3, 309, CW + 6, 70) for _ in range(4)]
+        slots = [Region(self.scr, X0 - 3, CHOICE_Y - 3, CW + 6, 70) for _ in range(4)]
         delete = Region(self.scr, X0 + 440 + G, ACT_Y, 216, ACT_H)
         submit = Region(self.scr, X0, ACT_Y, 440, ACT_H)
         prior_plan = None
@@ -4003,14 +4003,9 @@ class App:
                 button(parent, 0, ACT_Y - BODY_Y, CW, ACT_H, 'Back to files', 'pri', 'back',
                        cb=lambda: self.nav('files'))
 
-        def draw_thumb(parent, path, m, compact):
+        def draw_thumb(parent, path, m):
             if path:
-                thumb_box(parent, 0, 0, 256, 152 if compact else 224, m, r=R_CARD, outside=BG)
-
-        def draw_skeleton(parent, visible):
-            if visible:
-                for i in range(2):
-                    box(parent, i * 336, 0, 328, 64, bg=S, r=R_CARD)
+                thumb_box(parent, 0, 0, 256, PREVIEW_H, m, r=R_CARD, outside=BG)
 
         def draw_delete(parent, path, in_use, deleting):
             if path:
@@ -4037,12 +4032,12 @@ class App:
                 labels = slot_material_labels((row['want'] for row in rows), gates)
                 prior_plan = plan
             n = min(4, len(rows))
-            compact = n > 2
             cw = CW if n == 1 else (CW - G) // 2
             changed = missing.update(not present, draw_missing, not present)
-            changed = thumb.update((path, thumbnail_key(m), m is not None, compact), draw_thumb, path, m, compact) or changed
-            changed = details.update((path, m, compact), self.start_header, path, m, compact) or changed
-            changed = skeleton.update(path is not None and m is None, draw_skeleton, path is not None and m is None) or changed
+            changed = thumb.update((path, thumbnail_key(m), m is not None), draw_thumb, path, m) or changed
+            changed = details.update((path, m), self.start_header, path, m) or changed
+            waiting = path is not None and m is None
+            changed = pending.update(waiting, draw_pending_choices, waiting) or changed
             for i, region in enumerate(slots):
                 row = rows[i] if i < n else None
                 gate = gates[row['g']] if row and row['g'] is not None else None
@@ -4051,7 +4046,7 @@ class App:
                 key = (path, row, gate, cw, want, loaded)
                 if region.update(key, self.start_slot_tile, cw, path, row, gate, want, loaded):
                     region.obj.set_size(cw + 6, 70)
-                    region.obj.set_pos(X0 - 3 + (i % 2) * (cw + G), (240 if compact else 312) - 3 + (i // 2) * 72)
+                    region.obj.set_pos(X0 - 3 + (i % 2) * (cw + G), CHOICE_Y - 3 + (i // 2) * CHOICE_PITCH)
                     changed = True
             problem = self.first_slot_problem(rows)
             meta_failed = (m or {}).get('failed')
@@ -4072,24 +4067,29 @@ class App:
 
         self.current.parts.append(refresh)
 
-    def start_header(self, parent, path, m, compact):
+    def start_header(self, parent, path, m):
         if not path:
             return
         w = CW - 272
-        name_text(parent, short_name(path), 0, 0, 'title', w, 2)
+        start_title(parent, short_name(path), w, tap, lambda: self.show_start_filename(path))
+        label_y = baseline(220, 'caption') - BODY_Y
         if m is None:
             for i in range(3):
-                box(parent, i * 132, 109, 64, 20, bg=S, r=4)
+                box(parent, i * 132, label_y - lh('body_s'), 64, 20, bg=S, r=4)
             return
         if m.get('failed'):
             return
         values = (dur(m['time']) if m.get('time') else '', '%d g' % round(num(m['weight'])) if m.get('weight') else '',
                   str(m['layers']) if m.get('layers') else '')
-        label_y = baseline(220, 'caption') - BODY_Y if compact else 109 + lh('body_s')
         for i, (label, value) in enumerate(zip(('Time', 'Filament', 'Layers'), values)):
             x = i * 132
             text(parent, value or '\u2014', x, label_y - lh('body_s'), 'body_s', width=120)
             text(parent, label, x, label_y, 'caption', TX3, width=120)
+
+    def show_start_filename(self, path):
+        panel, close = self.open_overlay(80, 84, 640, 312)
+        self.overlay_scroll = filename_scroll(panel, os.path.basename(path), MOTION)
+        button(panel, 24, 224, 592, 64, 'Close', 's2', cb=close)
 
     def start_slot_tile(self, parent, cw, path, row, gate, want, loaded):
         if row is None:
@@ -4802,18 +4802,23 @@ class App:
                                  sub='Moving…' if moving else direction,
                                  cb=lambda ax=ax, s=s, feed=feed, key=key: self.move_command(
                                      ax, key=key, scripts=['G91', 'G1 %s%d F%d' % (ax, s, feed)],
-                                     after=['G90'], what='Move'))
+                                     after=['G90'], tag='jog', what='Move'))
                     if moving:
                         tap(jog, self.show_jog_busy)
                 else:
                     tile = button(parent, x, y, sw, 72, label, 'dim', size=22, sub=direction)
-                    if hint is not None:
-                        tap(tile, hint)
+                    action = None if printing else self.show_jog_busy if self.moon.busy.get('jog') else hint
+                    if action is not None:
+                        tap(tile, action)
 
     def move_command(self, axis=None, **command):
-        if not self.printing() and not self.moon.busy.get('move') and (axis is None or axis.lower() in self.homed()):
+        homing = self.moon.busy.get('move')
+        if axis is not None and (homing or self.moon.busy.get('jog')):
+            self.show_jog_busy()
+        elif not self.printing() and not homing and (axis is None or axis.lower() in self.homed()):
             self.update_priority(command_pending=True)
-            self.moon.send('gcode', **command)
+            if self.moon.send('gcode', **command) is None and axis is not None:
+                self.show_jog_busy()
 
     def show_jog_busy(self):
         self.moon.notice = ('Wait for the move to finish', False, time.monotonic())
