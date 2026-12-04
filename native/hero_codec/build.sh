@@ -11,7 +11,10 @@ build=$here/build
 sysroot=${SYSROOT:-${LVGL_WORK:-$HOME/lvglbuild-work}/sysroot}
 lz4=$(bash "$here/fetch-lz4.sh")
 flags=(-O3 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -DLZ4LIB_VISIBILITY= -DLZ4LIB_VISIBILITY_STATIC= -ffunction-sections)
-cc "${flags[@]}" -shared -Wl,--gc-sections -I "$lz4" "$here/hero_codec.c" "$lz4/lz4.c" -o "$build/libhero_codec.so"
+host_link=$(mktemp -d "$build/.host-link.XXXXXX")
+trap 'rm -f -- "$host_link/libhero_codec.so"; rmdir -- "$host_link"' EXIT
+cc "${flags[@]}" -shared -Wl,--gc-sections -I "$lz4" "$here/hero_codec.c" "$lz4/lz4.c" -o "$host_link/libhero_codec.so"
+mv -f -- "$host_link/libhero_codec.so" "$build/libhero_codec.so"
 if [[ ${1:-} == --host-only ]]; then
     exit 0
 fi
