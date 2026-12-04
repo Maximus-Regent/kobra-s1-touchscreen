@@ -280,8 +280,13 @@ class RailSnapshots:
         # scanout. Wait for this normal frame to take its place before writing.
         if (self.transition is not None or backend is not self.pipeline.scanout
                 or revision != screen.snapshot_revision or screen.files_drag_x
-                or not backend.shadow_is_current(page) or not backend.snapshot_writable(entry.page)
-                or blocked()):
+                or not backend.shadow_is_current(page) or not backend.snapshot_writable(entry.page)):
+            return
+        try:
+            if blocked():
+                return
+        except OSError:
+            # Treat an unreadable input state as busy and let KMS queue the next flip.
             return
         try:
             # LVGL has already painted and rotated the full visible state. Copy

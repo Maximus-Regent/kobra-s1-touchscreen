@@ -217,6 +217,20 @@ def replay(work, base, lvgl):
             scanout.wait_idle()
             write_snapshot.assert_not_called()
         assert entry.dirty and entry.damage.files_frame is None
+
+        app.current.root.invalidate()
+        lv._lvgl.lv_refr_now(lv.ffi.NULL)
+        assert scanout.busy and entry.damage.files_frame is not None
+        # Replay a next flip waiting behind this receipt in the fake KMS queue.
+        prepared = scanout._prepared = scanout._front
+        with (patch.object(main, 'select_fds', side_effect=OSError('input state unavailable')) as poll,
+              patch.object(rail, 'write_snapshot', wraps=rail.write_snapshot) as write_snapshot):
+            scanout.collect_flip()
+            poll.assert_called_once_with([read_fd], [], [], 0)
+            write_snapshot.assert_not_called()
+        assert scanout._pending is prepared and scanout._prepared is None
+        assert entry.dirty and entry.damage.files_frame is None
+        scanout.wait_idle()
     finally:
         del app.pointer.fd
         os.close(read_fd)
