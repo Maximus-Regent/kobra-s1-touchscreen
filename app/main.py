@@ -3236,9 +3236,7 @@ class App:
         self.current.rail_labels.append(u)
 
     def toggle_light(self):
-        pending = self.moon.light_pending(time.monotonic())
-        on = pending.value if pending is not None else self.moon.light
-        self.moon.send('light', on=not on, what='Light')
+        self.moon.send('light', what='Light')
 
     def feeding_label(self, parent, x, y, width, color, centered=False):
         fg = accent(color)
@@ -4779,11 +4777,13 @@ class App:
                 if enabled:
                     key = ('jog', ax, s)
                     moving = key in pending
-                    button(parent, x, y, sw, 72, label, 'busy' if moving else 'n', size=22,
-                           sub='Moving…' if moving else direction,
-                           cb=lambda ax=ax, s=s, feed=feed, key=key: self.move_command(
-                               ax, key=key, scripts=['G91', 'G1 %s%d F%d' % (ax, s, feed)],
-                               after=['G90'], what='Move'))
+                    jog = button(parent, x, y, sw, 72, label, 'busy' if moving else 'n', size=22,
+                                 sub='Moving…' if moving else direction,
+                                 cb=lambda ax=ax, s=s, feed=feed, key=key: self.move_command(
+                                     ax, key=key, scripts=['G91', 'G1 %s%d F%d' % (ax, s, feed)],
+                                     after=['G90'], what='Move'))
+                    if moving:
+                        tap(jog, self.show_jog_busy)
                 else:
                     tap(button(parent, x, y, sw, 72, label, 'dim', size=22, sub=direction), hint)
 
@@ -4791,6 +4791,10 @@ class App:
         if not self.printing() and not self.moon.busy.get('move') and (axis is None or axis.lower() in self.homed()):
             self.update_priority(command_pending=True)
             self.moon.send('gcode', **command)
+
+    def show_jog_busy(self):
+        self.moon.notice = ('Wait for the move to finish', False, time.monotonic())
+        self.moon.notify()
 
     def scr_settings(self):
         self.rail()

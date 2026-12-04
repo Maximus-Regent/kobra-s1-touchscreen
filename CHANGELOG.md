@@ -48,6 +48,9 @@ Every PR updates the `Unreleased` section.
 
 - Release temporary LVGL text measurement points so Files paging and other screen updates keep memory bounded.
 
+- Honor rapid chamber light taps with at most one queued follow-up. Explain that an identical jog tap must
+  wait for the current move to finish.
+
 - Stabilize live temperatures, percentages, remaining time, layer counts and clocks with tabular figures.
   Cap the Inter glyph caches, rasterize common glyphs during idle and clear the caches under memory pressure.
 

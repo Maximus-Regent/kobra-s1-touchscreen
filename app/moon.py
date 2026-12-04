@@ -195,6 +195,11 @@ class Command:
         self.failed = False
 
 
+class LightCommand(Command):
+    # The lamp state after this request. None means its effect is unknown.
+    result = None
+
+
 def paused_runout(status, *, slot_hint=None):
     stats, mmu = status.get('print_stats') or {}, status.get('mmu') or {}
     if stats.get('state') != 'paused':
@@ -444,6 +449,7 @@ class Moon:
         self._refresh_work = set()
         self._light_check = None
         self._light_preview = None
+        self._light_followup = None
         self._file_events = []
         self._last_local = float('-inf')
         self._meta = {}
@@ -1087,6 +1093,8 @@ class Moon:
         return self._commands.get(key)
 
     def send(self, kind, *, key=None, intent=None, **kw):
+        if kind == 'light':
+            return self._queue_light(kw)
         if key is None:
             if kind == 'gcode' and not kw.get('tag'):
                 key = kind, kw.get('script'), tuple(kw.get('scripts') or ()), tuple(kw.get('after') or ())
@@ -1100,8 +1108,6 @@ class Moon:
             # For a heater, only the latest queued target can make a tap redundant.
             if previous is not None and (intent is None or intent == previous.value):
                 return None
-            if kind == 'light':
-                self._light_preview = None
             notice = self.notice
             if notice is not None and len(notice) > 6 and notice[6] == key:
                 self.notice = None
@@ -1117,6 +1123,59 @@ class Moon:
         jobs.put((kind, kw, key, command))
         self.notify()
         return command
+
+    def _queue_light(self, kw):
+        now = time.monotonic()
+        with self._command_lock:
+            previous = self.command('light')
+            pending = self.light_pending(now)
+            on = kw.get('on', not (self.light if pending is None else pending.value))
+            if previous is not None and on == previous.value:
+                return None
+            self._light_preview = None
+            notice = self.notice
+            if notice is not None and len(notice) > 6 and notice[6] == 'light':
+                self.notice = None
+            command = self._light_followup
+            if command is None:
+                command = self._commands['light'] = LightCommand(now, on)
+                if previous is not None:
+                    self._light_followup = command
+                # Reserve the follow-up's place in the FIFO at the first extra tap.
+                kw['after_light'] = previous
+                self._jobs.put(('light', kw, 'light', command))
+            else:
+                command.value = on
+            self.command_version += 1
+        self.notify()
+        return command
+
+    def _apply_light(self, command, previous):
+        with self._command_lock:
+            if self._light_followup is command:
+                self._light_followup = None
+            on = command.value
+        sent = previous is None or previous.result != on
+        if sent:
+            try:
+                _req('/machine/device_power/device', 'POST',
+                     {'device': 'chamber_light', 'action': 'on' if on else 'off'})
+            except MoonError:
+                # An explicit rejection leaves the last observed state. A lost
+                # reply leaves the outcome unknown, so honor any queued intent.
+                command.result = self.light
+                raise
+        command.result = on
+        with self._command_lock:
+            self._light_revision += 1
+            if self.command('light') is not command:
+                return sent
+            self._light_preview = command, time.monotonic() + LIGHT_READBACK_GRACE
+        with self._refresh:
+            self._light_check = command
+            self._refresh_work.add('light')
+            self._refresh.notify()
+        return sent
 
     def _finish_command(self, key, command, failed, tag=None):
         with self._command_lock:
@@ -1248,15 +1307,8 @@ class Moon:
                     if on != kw['on']:
                         raise MoonError('the ACE didn\'t %s' % ('start drying' if kw['on'] else 'stop drying'))
                 elif kind == 'light':
-                    _req('/machine/device_power/device', 'POST',
-                         {'device': 'chamber_light', 'action': 'on' if kw['on'] else 'off'})
-                    with self._command_lock:
-                        self._light_revision += 1
-                        self._light_preview = command, time.monotonic() + LIGHT_READBACK_GRACE
-                    with self._refresh:
-                        self._light_check = command
-                        self._refresh_work.add('light')
-                        self._refresh.notify()
+                    if not self._apply_light(command, kw.pop('after_light')):
+                        continue
                 elif kind == 'firmware_restart':
                     _req('/printer/firmware_restart', 'POST')
                 elif kind == 'refresh':

@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from importlib.util import module_from_spec, spec_from_file_location
 import json
@@ -476,12 +477,111 @@ def check_rapid(r):
                 post_delay_ms=0, post_error='Fixture rejected Pause')
     r.wait(lambda: 'Pause' in r.labels())
     r.tap('Pause')
-    r.run_for(.19)
-    assert r.toast('Pause failed') and not app.toast_modal
+    r.wait(lambda: r.toast('Pause failed') and not app.toast_modal)
     r.configure(post_error=None)
     r.tap('Pause')
     r.wait(lambda: r.count('/printer/print/pause') == 2)
     print('PASS rapid: lamp on/off, capped and stale readback, nozzle steps and A/B/A, Load card, fast Pause retry')
+    check_rapid_busy(r)
+
+
+@contextmanager
+def hold_post_reply(r, path):
+    request = r.moon._req
+    held = threading.Event()
+    release = threading.Event()
+
+    def delayed_reply(url, method='GET', *args, **kw):
+        try:
+            return request(url, method, *args, **kw)
+        finally:
+            if url == path and method == 'POST' and not held.is_set():
+                held.set()
+                release.wait(10)
+
+    r.moon._req = delayed_reply
+    try:
+        yield held
+    finally:
+        r.moon._req = request
+        release.set()
+
+
+def check_rapid_busy(r):
+    app = r.app
+    power = '/machine/device_power/device'
+    gcode = '/printer/gcode/script'
+    moon = app.moon
+    r.configure({'print_stats': {'state': 'standby'}, 'extruder': {'target': 0}}, post_delay_ms=0)
+    r.wait(lambda: app.pstate() == 'standby')
+    r.wait(lambda: app.view == ('done', 'done'))
+    r.tap('Home')
+    r.wait(lambda: app.view == ('browse', 'home'))
+    app.nav('controls')
+    r.wait(lambda: 'PLA 220' in r.labels() and 'Light on' in r.labels())
+
+    # Keep the first POST in flight until all subsequent taps have reached the UI.
+    start = len(r.posts())
+    with hold_post_reply(r, power) as held:
+        r.tap('Light on')
+        r.wait(lambda: held.is_set() and 'Light…' in r.labels())
+        r.tap('Light…')
+        r.wait(lambda: moon.command('light').value is True)
+        r.tap('PLA 220')
+        r.wait(lambda: moon.command(('temperature', 'extruder')) is not None)
+        assert len(r.posts()) == start + 1
+    r.wait(lambda: len(r.posts()) == start + 3 and 'Light on' in r.labels())
+    assert [p.geturl() for p in r.posts()[start:]] == [
+        power + '?device=chamber_light&action=off',
+        power + '?device=chamber_light&action=on',
+        gcode + '?script=M104%20S220',
+    ]
+
+    start = len(r.posts())
+    with hold_post_reply(r, power) as held:
+        r.tap('Light on')
+        r.wait(lambda: held.is_set() and 'Light…' in r.labels())
+        r.configure(light=False)
+        r.tap('Light…')
+        r.wait(lambda: moon.command('light').value is True)
+        r.tap('Light…')
+        r.wait(lambda: moon.command('light').value is False)
+    r.wait(lambda: moon.command('light') is None and 'Light off' in r.labels())
+    assert [p.geturl() for p in r.posts()[start:]] == [power + '?device=chamber_light&action=off']
+    print('PASS rapid in-flight lamp: 2 taps → 2 ordered POSTs, 3 taps → 1 POST, final state follows last tap')
+
+    # The first request could have taken effect despite losing its reply.
+    start = len(r.posts())
+    r.configure(post_disconnect=True)
+    with hold_post_reply(r, power) as held:
+        r.tap('Light off')
+        r.wait(lambda: held.is_set() and 'Light…' in r.labels())
+        r.tap('Light…')
+        r.wait(lambda: moon.command('light').value is False)
+        r.configure(post_disconnect=False)
+    r.wait(lambda: moon.command('light') is None and 'Light off' in r.labels())
+    assert [p.geturl() for p in r.posts()[start:]] == [
+        power + '?device=chamber_light&action=on', power + '?device=chamber_light&action=off',
+    ]
+    print('PASS rapid in-flight lamp after lost reply: follow-up POST sends latest state')
+
+    r.tap('Move')
+    r.wait(lambda: 'Homed: XYZ' in r.labels())
+    start = len(r.posts())
+    with hold_post_reply(r, gcode) as held:
+        r.tap('+1')
+        r.wait(lambda: held.is_set() and 'Moving…' in r.labels())
+        r.tap('+1')
+        r.wait(lambda: r.toast('Wait for the move to finish'))
+        notice = moon.notice
+        r.tap('+1')
+        r.wait(lambda: moon.notice is not notice and r.toast('Wait for the move to finish'))
+        r.run_for(.25)  # Let the banner finish sliding into the captured frame.
+        r.shot('duplicate-jog')
+        assert len(r.posts()) == start + 1
+    r.wait(lambda: 'Moving…' not in r.labels())
+    assert [parse_qs(p.query)['script'][0] for p in r.posts()[start:]] == ['G91', 'G1 X1 F6000', 'G90']
+    print('PASS rapid identical jog: 3 taps → 1 move and 2 wait banners')
 
 
 def check_reconnect(r):
