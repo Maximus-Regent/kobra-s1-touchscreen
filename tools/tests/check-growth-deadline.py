@@ -9,6 +9,7 @@ fake KMS device and a scripted MemAvailable:
   error         Error view in PrintMode, including a NaN deadline: growth waits for browse activation
   adaptive-off  KOBRA_ADAPTIVE_RAM=0: no growth timer, prebuild drains on its own
   shed-failure  a broken cache leaves the UI, later sheds and glyph recovery working
+  away-from-home  finish tint and cache growth after leaving Home before idle confirmation
   all           run each case in a fresh process
 
 Each run also checks hard memory pressure and recovery still gate growth, and that app.log has no traceback.
@@ -33,7 +34,7 @@ from types import SimpleNamespace
 
 from host_app import host_lvgl, stage_app
 
-CASES = ('bridge', 'error', 'adaptive-off', 'shed-failure')
+CASES = ('bridge', 'error', 'adaptive-off', 'shed-failure', 'away-from-home')
 READY = {
     'online': True, 'webhooks': {'state': 'ready'}, 'idle_timeout': {'state': 'Idle'},
     'print_stats': {'state': 'standby'},
@@ -107,8 +108,10 @@ def run(base, case, work):
     os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_HERO_TINT_WORKER='0', KOBRA_INSTANT_NAV='0',
                       KOBRA_CACHE=str(work / 'cache'), KOBRA_MOONRAKER='http://127.0.0.1:1',
                       KOBRA_ADAPTIVE_RAM='0' if case == 'adaptive-off' else '1')
-    if case != 'error':
+    if case not in ('error', 'away-from-home'):
         os.environ['KOBRA_PRINTMODE'] = '0'
+    if case == 'away-from-home':
+        os.environ['KOBRA_HERO_TINT_WORKER'] = '1'
     main, moon, lv = host_lvgl(work)
     if case == 'shed-failure':
         import hero_codec
@@ -184,6 +187,31 @@ def run(base, case, work):
             if until() or time.monotonic() >= end:
                 return
             time.sleep(.005)
+
+    if case == 'away-from-home':
+        import rich_tints
+
+        # No loaded colours in READY. Supply an executable for the readiness
+        # gate so this exercises asynchronous pack preparation without a child.
+        rich_tints.WORKER = Path('/bin/true')
+        hero = app.active_home_hero()
+        assert hero is not None and hero.ok
+        assert app.printmode.lean and app.printmode.idle_since is not None
+        app.nav('settings')
+        assert app.view == main.BROWSE_VIEWS['settings'] and app.printmode.lean
+        app.printmode.idle_since -= 11
+        app.tick()
+        assert not app.printmode.lean
+        pump(7, until=lambda: not app.growth_pending)
+        settled = len(callbacks)
+        pump(1)
+        count = len(callbacks)
+        print(f'away from Home: callbacks={count}, after settling={count - settled}, '
+              f'pending={app.growth_pending}, identity ready={bool(hero.assets.identity)}', flush=True)
+        assert hero.assets.identity and not app.growth_pending and app.growth_files_ready
+        assert 0 < settled <= 16 and count == settled, (settled, count)
+        assert app.view == main.BROWSE_VIEWS['settings']
+        return
 
     if case == 'shed-failure':
         from thumb_cache import FILES_PAGE_SIZE, PIXEL_BYTES, files_cache_name

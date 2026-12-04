@@ -63,11 +63,11 @@ def worker_plan(assets, stream):
     from struct import pack
 
     for index in frame_order(assets.count):
-        bases, layers = assets.frames[index]
+        bases, layers, checksums, _, _ = assets.frame(index)
         for light in (1, 0):
             stream.write(pack('<II', index, light))
             if assets.codec == 'lz4':
-                stream.write(pack('<I', assets.checksums[index][light]))
+                stream.write(pack('<I', checksums[light]))
             path, size = bases[light]
             base = (path, 0, 0, assets.width, assets.height, size)
             for entry in (base, *layers[light]):

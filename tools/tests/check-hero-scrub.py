@@ -90,9 +90,8 @@ def check_frame_storage(raw, encoded, corrupt, checksum):
         baked.parent.mkdir()
         crc = checksum.to_bytes(4, 'little')
         baked.write_bytes(encoded + crc)
-        assets = SimpleNamespace(size=len(raw), frames=[([(bundled, len(encoded))], [(None, None)])],
-                                 encoded_size=len(encoded), identity='fixture', compressed=True, codec='lz4',
-                                 checksums=[(checksum,)], display_layers=None)
+        record = ([(bundled, len(encoded))], [(None, None)], (checksum,), (None,), len(encoded))
+        assets = SimpleNamespace(size=len(raw), frame=(record,).__getitem__, compressed=True, codec='lz4')
         reader = _FrameReader(assets, lambda: True)
         key = (0, False, 0x3778c2, root)
         with patch.object(hero_codec, 'verify_crc', wraps=hero_codec.verify_crc) as verified:

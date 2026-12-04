@@ -1145,7 +1145,7 @@ class App:
         if home:
             if not self.home_reported:
                 self.home_reported = True
-                startup_event('home rendered')
+                startup_event('home rendered', scanout_ns / 1e9 if scanout_ns is not None else None)
                 self.request_update()
             self.home_scanned_out |= scanout_ns is not None
             if self.supervisor_ready is None or self.display_pipeline is None or not self.display_pipeline.atomic:
@@ -3705,6 +3705,8 @@ class App:
             if not hasattr(home, 'rich_tints'):
                 home.rich_tints = RichTints(hero, self.memory_budget.can_grow)
             tints = home.rich_tints
+            if self.current is not home or (not hero.pressed and not hero.motion and not hero.intro_pending):
+                hero.prepare_tint()
             colours = loaded_colours(self.st().get('mmu'))
             active = tints.hero.cache_sig
             if active is not None:

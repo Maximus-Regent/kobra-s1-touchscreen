@@ -22,10 +22,19 @@ bash scripts/verify.sh
 
 # A fresh output directory keeps the artifact set limited to this build.
 mkdir -- "$out"
+sh deploy/build-package.sh app --host-path "$binding_dir" --output-dir "$out"
+
+# Match the update package's interpreter, optimization and invalidation mode.
+# Stage the source timestamps before compiling because tar normalizes them.
+first_install=$(mktemp -d "$out/.first-install.XXXXXX")
+trap 'rm -rf -- "$first_install"' EXIT
+cp -a app/. "$first_install/"
+find "$first_install" -type f -name '*.py' -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
+"${KOBRA_PYTHON311:-python3.11}" -I -m compileall -q -o 0 -s "$first_install" \
+    --invalidation-mode timestamp "$first_install"
 tar --format=ustar --owner=0 --group=0 --numeric-owner --sort=name \
     --mtime="@$SOURCE_DATE_EPOCH" --mode='u=rwX,go=rX' \
-    -cf "$out/kobra-ui-first-install.tar" -C app .
-sh deploy/build-package.sh app --host-path "$binding_dir" --output-dir "$out"
+    -cf "$out/kobra-ui-first-install.tar" -C "$first_install" .
 (
     cd "$out"
     sha256sum kobra-ui-first-install.tar > kobra-ui-first-install.tar.sha256

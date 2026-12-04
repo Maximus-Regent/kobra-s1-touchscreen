@@ -168,7 +168,8 @@ def check_colour(fixture):
     parked = hero.cache_dir / '00ff00'
     parked.mkdir(parents=True)
     # The source marker remains after the on-disk frame is no longer available.
-    assert hero.assets.identity
+    hero.prepare_tint()
+    fixture.until(lambda: hero.assets.identity is not None)
     (parked / 'source').write_text(hero.assets.identity)
     green = update(1, ['ff0000', '00ff00'], 0x00ff00, parked)
     for painted, channel in ((red, 2), (blue, 0), (green, 1)):

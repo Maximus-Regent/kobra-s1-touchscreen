@@ -245,12 +245,13 @@ def check_concurrent_preview_memory(work, moon, thumbs, policy, cache):
 
 
 def check_disk_parked_warmup(main, cache, metadata):
-    hero = SimpleNamespace(cache_sig=None)
+    hero = SimpleNamespace(cache_sig=None, prepare_tint=Mock(), pressed=False, motion=None, intro_pending=None)
     tints = SimpleNamespace(hero=hero, service=Mock(), ready=lambda: False, disk_parked=True,
                             defer_until=time.monotonic() + 30)
     stat = Path(metadata['thumb']).stat()
     files = [{'path': 'plate.gcode', 'modified_ns': stat.st_mtime_ns, 'size': stat.st_size}]
-    app = SimpleNamespace(screens={main.BROWSE_VIEWS['home']: SimpleNamespace(hero3d=hero, rich_tints=tints)},
+    home = SimpleNamespace(hero3d=hero, rich_tints=tints)
+    app = SimpleNamespace(current=None, screens={main.BROWSE_VIEWS['home']: home},
                           st=lambda: {}, growth_previews=None, growth_pending=True,
                           sorted_files=lambda: files, idle_input_pending=lambda: False,
                           memory_budget=SimpleNamespace(growth_blocked_at=None),

@@ -10,11 +10,9 @@ from pathlib import Path
 import re
 import select
 import struct
-import tempfile
 import time
 from pixel_memory import buffer as pixel_buffer
-from rail_cadence import SchedulerSample, TransitionTrace
-from ui_transition import MAX_SLOTS
+from ui_motion import RAIL_MAX_SLOTS
 
 
 class Resources(ct.Structure):
@@ -62,6 +60,8 @@ DRM_ERRORS = (OSError, RuntimeError)
 NATIVE_RAIL = os.environ.get('KOBRA_NATIVE_RAIL', '1') != '0'
 TRACE_RAIL = os.environ.get('KOBRA_RAIL_SCHED_TRACE') == '1'
 _damage_fallback_logged = False
+if TRACE_RAIL:
+    from rail_cadence import SchedulerSample, TransitionTrace
 
 # Keep the descriptor for the process lifetime. Worker and UI threads read
 # independently at offset zero when they need a fresh admission decision.
@@ -180,7 +180,9 @@ class Display:
 
     def remember_console(self):
         path = recovery_path()
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + '.', delete=False) as file:
+        from tempfile import NamedTemporaryFile
+
+        with NamedTemporaryFile(dir=path.parent, prefix=path.name + '.', delete=False) as file:
             staged = Path(file.name)
             try:
                 file.write(struct.pack('=I', self.connector) + bytes(self.original))
@@ -334,7 +336,7 @@ class Transition:
     first_frame_ns: int | None = None
     prepared_slot: int | None = None
     pending_slot: int | None = None
-    trace: TransitionTrace | None = None
+    trace: 'TransitionTrace | None' = None
     commit_batch: tuple | None = None
 
 
@@ -742,7 +744,7 @@ class Scanout:
 
     def _native_rail(self, producer):
         return (NATIVE_RAIL and len(self._pages) == 3 and getattr(self._device, 'native_rail', False)
-                and getattr(producer, 'effect', None) in ('slide', 'fade') and 1 <= producer.slots <= MAX_SLOTS
+                and getattr(producer, 'effect', None) in ('slide', 'fade') and 1 <= producer.slots <= RAIL_MAX_SLOTS
                 and getattr(getattr(producer, 'engine', None), 'transition', None) is not None)
 
     @property
