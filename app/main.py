@@ -4142,7 +4142,7 @@ class App:
             text(o, name or 'Unknown', 60, top + lh('label'), 'caption', TX2, width=cw - 232)
             tx = cw - 164
             text(o, 'Slot %d' % (row['g'] + 1) if gate else 'No slot', tx, top, 'label', TX if gate else BAD, width=124)
-            detail, fg = {'shared': ('Shared spool', WARN), 'mismatch': (loaded + ' loaded', WARN),
+            detail, fg = {'shared': ('Shared slot', WARN), 'mismatch': (loaded + ' loaded', WARN),
                           'empty': ('pick one', BAD)}.get(row['status'],
                           ('Matches', OK) if match == 'match' else ('Color unknown', TX2) if match == 'unknown_color'
                           else ('Check material', TX2))

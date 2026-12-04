@@ -113,6 +113,8 @@ check memory-cache-shed
 check lvgl-refs
 check scroll
 check press-frame
+check screens-layout
+check controls-layout
 run screens "$PYTHON" -B tools/tests/screens.py --output "$out/screens" "${screen_args[@]}"
 if ((smoke)); then
     cat "$out/screens.log"
