@@ -4,18 +4,23 @@ from colorsys import hsv_to_rgb, rgb_to_hsv
 
 import lvgl as lv
 
+from filament_color import dark_tube
 from material_names import MATERIAL_GRADES, material_name
 from moon import MoonError
-from ui_type import (BAD, BG, CIRCLE, DIM, R_CARD, R_CTL, R_IN, S2, S3, TX, TX2, TX3, TX_DISABLED_SUB,
-                     box, fit_lines, icon, lv_color, measure, rgb, ring_of, text, ty)
+from spool_pixels import preview_layers
+from ui_type import (BAD, BG, CIRCLE, DIM, R_CARD, R_CTL, R_IN, S2, S3, SILVER, TX, TX2, TX3, TX_DISABLED_SUB,
+                     box, fit_lines, icon, image_from_dsc, lv_color, measure, mix, rgb, ring_of, text, ty)
 
 
 SWATCHES = (
     0x191B1E, 0xF5F4EF, 0x818892, 0xE7D6B7, 0xA16B47, 0xF3802B,
     0xE53935, 0xFED141, 0x3BA96B, 0x426DD8, 0xA356CC, 0xEB75A7,
 )
+# These canonical grades have exact temperature entries in Rinkhals.
+COMMON_GRADES = ('PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PC')
+GRADES = COMMON_GRADES + tuple(grade for grade in MATERIAL_GRADES if grade not in COMMON_GRADES)
 PAGE_SIZE = 6
-PAGE_COUNT = (len(MATERIAL_GRADES) + PAGE_SIZE - 1) // PAGE_SIZE
+PAGE_COUNT = (len(GRADES) + PAGE_SIZE - 1) // PAGE_SIZE
 TRACK_X, TRACK_W = 116, 324
 RIGHT_X, RIGHT_W = 456, 296
 # The stock binding redeclares PART for the textarea and hides LV_PART_KNOB.
@@ -23,12 +28,15 @@ SLIDER_KNOB = 0x30000
 
 
 def _editable(moon, slot):
-    # The editor can be reviewed independently while the printer API is staged.
-    check = getattr(moon, 'slot_info_editable', None)
-    return check(slot) if check is not None else (False, 'Not ready')
+    # An app-driven view change can close the sheet while the worker is still saving.
+    if (command := moon.command(('slot_info', slot))) is not None and not command.finished:
+        return False, 'Saving…'
+    return moon.slot_info_editable(slot)
 
 
 def _status_lines(reason, width):
+    if '\n' in reason:
+        return reason
     return '\n'.join(fit_lines(reason, width, lambda value: measure(value, 'caption'), 2))
 
 
@@ -75,17 +83,48 @@ def _hex(channels):
     return r << 16 | g << 8 | b
 
 
+def _spool_preview(panel, fallback, color):
+    try:
+        layers = tuple(preview_layers(88))
+    except OSError:
+        disc = fallback(panel, 650, 16, 88, color)
+
+        def tint(color):
+            disc.set_style_bg_color(lv_color(color), 0)
+            disc.set_style_border_color(lv_color(ring_of(color)), 0)
+
+        return tint
+
+    images = []
+    for (dsc, pixels), tint_color in zip(layers, (color, color, TX3, SILVER, None)):
+        image = image_from_dsc(panel, 650, 16, dsc)
+        image._preview_pixels = dsc, pixels
+        if tint_color is not None:
+            image.set_style_image_recolor(lv_color(tint_color), 0)
+            image.set_style_image_recolor_opa(255, 0)
+        images.append(image)
+    body, winding, rim, highlight, _ = images
+    rim.set_style_image_opa(160, 0)
+    highlight.set_style_image_opa(110, 0)
+
+    def tint(color):
+        body.set_style_image_recolor(lv_color(color), 0)
+        winding.set_style_image_recolor(lv_color(mix(color, TX if dark_tube(color) else BG, .6)), 0)
+
+    return tint
+
+
 class Editor:
     def __init__(self, app, slot, gate, region, button, tap, spool, event):
         self.app, self.slot = app, slot
         self.button, self.tap = button, tap
         grade = material_name(gate['mat'])
-        self.material = grade if grade in MATERIAL_GRADES else None
+        self.material = grade if grade in GRADES else None
         self.original = gate['c'], self.material
         self.color = gate['c']
         self.hsv = list(rgb_to_hsv(*(channel / 255 for channel in rgb(self.color))))
         self.command, self.error = None, ''
-        self.page = MATERIAL_GRADES.index(grade) // PAGE_SIZE if self.material else 0
+        self.page = GRADES.index(grade) // PAGE_SIZE if self.material else 0
 
         panel, self.close = app.open_overlay(16, 12, 768, 456, kind='sheet', dismiss=lambda: self.command is None)
         text(panel, f'Edit slot {slot + 1}', 16, 16, 'title')
@@ -97,7 +136,7 @@ class Editor:
             col, row = index % 6, index // 6
             tile = box(panel, 16 + col * 72, 80 + row * 72, 64, 64, bg=S2, r=R_CTL, outline=TX)
             tile.set_style_outline_opa(0, 0)
-            box(tile, 8, 8, 48, 48, bg=color, r=R_IN)
+            box(tile, 8, 8, 48, 48, bg=color, r=R_IN, border=mix(color, TX if dark_tube(color) else BG, .26), bw=1)
             self.swatches[color] = tile
             tap(tile, lambda color=color: self.choose_color(color), S3, accept=self.idle)
 
@@ -130,7 +169,7 @@ class Editor:
             event(slider, lambda _, i=index: self.adjust(i), lv.EVENT_CODE.VALUE_CHANGED)
             self.sliders.append(slider)
 
-        self.spool = spool(panel, 650, 16, 88, self.color)
+        self.tint_preview = _spool_preview(panel, spool, self.color)
         text(panel, 'Preview', RIGHT_X, 35, 'caption', TX2)
         self.hex = text(panel, '', RIGHT_X, 58, 'title', width=180)
         text(panel, 'Material', RIGHT_X, 112, 'label', TX2)
@@ -181,8 +220,7 @@ class Editor:
                 previous.set_style_outline_opa(0, 0)
             if selected := self.swatches.get(self.color):
                 selected.set_style_outline_opa(255, 0)
-            self.spool.set_style_bg_color(lv_color(self.color), 0)
-            self.spool.set_style_border_color(lv_color(ring_of(self.color)), 0)
+            self.tint_preview(self.color)
             self.hex.set_text(f'#{self.color:06X}')
             self.preview_color = self.color
 
@@ -198,7 +236,7 @@ class Editor:
 
     def draw_chips(self, parent, page, material, idle):
         first = page * PAGE_SIZE
-        for index, grade in enumerate(MATERIAL_GRADES[first:first + PAGE_SIZE]):
+        for index, grade in enumerate(GRADES[first:first + PAGE_SIZE]):
             x, y = 4 + index % 3 * 100, 4 + index // 3 * 72
             chip = box(parent, x, y, 96, 64, bg=S2 if idle else DIM, r=R_CARD,
                        outline=TX if material == grade else None)
@@ -216,9 +254,9 @@ class Editor:
              width=160, align='center')
 
     def draw_actions(self, parent, pending, can_save):
-        self.button(parent, 0, 0, 144, 64, 'Cancel', 'dim' if pending else 's2', cb=self.close)
+        self.button(parent, 0, 0, 144, 64, 'Cancel', 'dim' if pending else 's2', cb=None if pending else self.close)
         self.button(parent, 152, 0, 144, 64, 'Saving…' if pending else 'Save',
-                    'busy' if pending else 'pri' if can_save else 'dim', cb=self.save)
+                    'busy' if pending else 'pri' if can_save else 'dim', cb=self.save if can_save else None)
 
     def save(self):
         if not self.idle() or not self.material or (self.color, self.material) == self.original:
@@ -240,6 +278,8 @@ class Editor:
                 self.close()
                 return True
             self.error = self.command.error or 'The printer could not save this slot.'
+            if 'did not confirm' in self.error:
+                self.error = 'The ACE did not confirm the change.\nThe printer may still apply it shortly.'
             moon = self.app.moon
             notice = moon.notice
             if notice is not None and len(notice) > 6 and notice[6] == ('slot_info', self.slot):
@@ -251,14 +291,16 @@ class Editor:
         can_save = allowed and self.material is not None and (self.color, self.material) != self.original
         changed = self.chips.update((self.page, self.material, idle), self.draw_chips, self.page, self.material, idle)
         changed = self.actions.update((not idle, can_save), self.draw_actions, not idle, can_save) or changed
-        status = ('Waiting for printer confirmation…' if not idle else self.error or
+        status = ('Waiting for printer confirmation…\nACE status can take time to update.' if not idle else self.error or
                   (reason if not allowed else 'Choose a material to save.' if not self.material else ''))
         value = idle, status, bool(self.error)
+        if self.status_value is None or self.status_value[0] != idle:
+            for control in (*self.sliders, *self.swatches.values()):
+                (control.add_flag if idle else control.remove_flag)(lv.OBJ_FLAG.CLICKABLE)
+                control.set_style_opa(255 if idle else 140, 0)
         if value != self.status_value:
             self.status_value = value
             self.status.set_text(_status_lines(status, 424))
             self.status.set_style_text_color(lv_color(BAD if value[2] else TX2), 0)
-            for control in (*self.sliders, *self.swatches.values()):
-                (control.add_flag if idle else control.remove_flag)(lv.OBJ_FLAG.CLICKABLE)
             changed = True
         return changed
