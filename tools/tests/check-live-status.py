@@ -48,6 +48,15 @@ class LiveStatusTests(unittest.TestCase):
         new = {'virtual_sdcard': {'progress': .42501}}
         self.assertTrue(_live_status_change(old, new))
 
+    def test_tune_outline_wakes_when_rounded_speed_stays_the_same(self):
+        below = {'gcode_move': {'speed_factor': 1.246}}
+        exact = {'gcode_move': {'speed_factor': 1.25}}
+        above = {'gcode_move': {'speed_factor': 1.254}}
+        self.assertTrue(_live_status_change(below, exact, view='print'))
+        self.assertTrue(_live_status_change(exact, above, view='print'))
+        self.assertFalse(_live_status_change(below, above, view='print'))
+        self.assertFalse(_live_status_change(below, exact, view='home'))
+
     def test_done_bed_wakes_when_truncated_temperature_crosses_cooling_threshold(self):
         old = {'heater_bed': {'temperature': 36.3, 'target': 0}}
         new = {'heater_bed': {'temperature': 35.9, 'target': 0}}

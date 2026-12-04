@@ -62,6 +62,9 @@ Every PR updates the `Unreleased` section.
 
 ### Fixed
 
+- Keep the current print speed visible in Tune, including speeds between presets, and give the Print
+  action a short caption that stays in place while a setting is pending.
+
 - Fit Home print progress and time remaining on two fixed lines with 16 px of card padding.
 - Skip five-second telemetry refreshes on idle browse tabs. Keep the fallback during an active print or on Done.
 - Show the no-preview icon on Print when the file's metadata arrives without a preview.
