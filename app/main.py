@@ -3050,9 +3050,8 @@ class App:
                     hero.suspend()
             elif msg:
                 browse = self.view[0] == 'browse'
+                # Filament's return to Print lives in the rail, outside the banner.
                 x = (248 if self.view[1] == 'start' else 120) if browse else 152
-                if self.view == BROWSE_VIEWS['filament'] and paused_runout(self.st())[0]:
-                    x = 352  # Leave Back to print available after the replacement spool loads.
                 w = 644 - x  # Leave 16 px before the Light pill.
                 holder = box(lv.layer_top(), x, 0, w, 64)
                 t = box(holder, 0, 0, w, TOP_H, bg=BAD_S if err else S3, r=R_CTL)
@@ -3158,10 +3157,13 @@ class App:
         for i, (k, ic, lab) in enumerate(items):
             y = 8 + i * 80 if k != 'settings' else H - 8 - 72
             on = name == k or (k == 'files' and name == 'start')
-            it = box(self.scr, 8, y, 88, 72, bg=S3 if on else None, r=R_CARD)
+            # Reserve the gap above Filament's fixed Print return in every state.
+            h = 64 if name == 'filament' and k == 'controls' else 72
+            inset = 9 + (h - 72) // 2
+            it = box(self.scr, 8, y, 88, h, bg=S3 if on else None, r=R_CARD)
             c = TX if on else TX3
-            icon(it, ic, (88 - IC_L) // 2, 9, IC_L, c)
-            text(it, lab, 0, 9 + IC_L + 4, 'label', c, width=88, align='center')
+            icon(it, ic, (88 - IC_L) // 2, inset, IC_L, c)
+            text(it, lab, 0, inset + IC_L + 4, 'label', c, width=88, align='center')
             tap(it, (lambda k=k: self.nav(k, rail=True)), S2)
             widget_event(it, lambda e, key=BROWSE_VIEWS[k]: self.note_rail_press(e, key), lv.EVENT_CODE.PRESSED)
             for code in (lv.EVENT_CODE.PRESS_LOST, lv.EVENT_CODE.INDEV_RESET):

@@ -146,9 +146,9 @@ def run(work):
         for text in ('Tap Filament, then Load.', 'Spool present', 'not loaded', 'load spool', 'Slot 2 loaded.'):
             expect(text, shown=False)
 
-    def return_target():
+    def rail_target(caption):
         app.scr.update_layout()
-        control = next(label for label in text_objects(app.scr) if label.get_text() == 'Print')
+        control = next(label for label in text_objects(app.scr) if label.get_text() == caption)
         control = control.get_parent()
         assert control.has_flag(lv.OBJ_FLAG.CLICKABLE)
         area = lv.area()
@@ -161,10 +161,14 @@ def run(work):
         version = app.moon.command_version
         contact(.12, x=352, y=428)
         assert app.view == ('browse', 'filament')
-        target = return_target()
+        target = rail_target('Print')
         left, top, right, bottom = target
-        assert right - left >= 64 and bottom - top >= 64
+        assert target == (8, 320, 96, 392)
         assert right <= main.RAIL_W and bottom <= main.ACT_Y  # Clear of slot rows and Print's Resume hold.
+        _, controls_top, _, controls_bottom = rail_target('Controls')
+        _, settings_top, _, _ = rail_target('Settings')
+        assert controls_bottom - controls_top >= 64
+        assert top - controls_bottom == settings_top - bottom == 8
         touch = ((left + right) // 2, top + 1, True)
         pump(.12)
         touch = (136, 428, True)  # Slide across to the Print screen's Resume position.
