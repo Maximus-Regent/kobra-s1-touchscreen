@@ -7,11 +7,10 @@ import os
 import re
 import time
 
+from files_thumb_layout import BAND, HEIGHT, OUTSIDE, RADIUS, WELL, WIDTH, FallbackPaused
 from pixel_memory import buffer as pixel_buffer, fill
 
 
-WIDTH, HEIGHT, BAND, RADIUS = 200, 100, 32, 8
-WELL, OUTSIDE = 0x111316, 0x1C1F24
 VISIBLE = re.compile(rb'[\x09-\xff]')
 TRANSPARENT = re.compile(rb'\x00+')
 PARTIAL = re.compile(rb'[\x01-\xfe]+')
@@ -110,10 +109,6 @@ class LanczosScaler:
             return memoryview(backing)[:w * h * 4]
         finally:
             self.free(context)
-
-
-class FallbackPaused(Exception):
-    """The file page changed or input arrived while a tile was in progress."""
 
 
 def _area_axis(channel, width, height, size, *, horizontal, checkpoint):

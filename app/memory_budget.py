@@ -70,7 +70,7 @@ def register_asset_caches(app, thumbnails, *, home, files):
             app.files_thumbs.shed_unpinned()
 
     def shed_glyphs(_level):
-        if budget.level and app.glyph_warmup.shed():
+        if (budget.level or app.view[0] == 'print') and app.glyph_warmup.shed():
             app.heap_trim.request(after_shed=True)
 
     def hero_cost():

@@ -7,7 +7,6 @@ import logging
 import math
 import os
 from pathlib import Path
-import subprocess
 import time
 import zlib
 from pixel_memory import buffer as pixel_buffer, fill, inflate
@@ -307,6 +306,14 @@ class _FrameReader:
         self.assets = assets
         self.inflater = None
 
+    def boot_base(self, index):
+        a = self.assets
+        base = _Pixels(a.size)
+        (path, size) = a.frames[index][0][False]
+        inflater = _Inflater(size) if a.compressed else None
+        base.load(path, size, inflater, a.codec, a.checksums[index][False])
+        return base
+
     def __call__(self, key):
         a = self.assets
         try:
@@ -547,6 +554,7 @@ class Hero3D:
             return
         if not self._tint_memory(MIN_AVAILABLE_KIB):
             return
+        import subprocess
         from tempfile import TemporaryFile
 
         try:
@@ -583,11 +591,16 @@ class Hero3D:
         import hashlib
 
         try:
-            decoded = _FrameReader(assets)((index, False, None, None))
-        except MemoryError:
+            shown = self.shown
+            if shown is not None and shown.key[:2] == (index, False) and not shown.baked:
+                base = shown.base
+            else:
+                base = _FrameReader(assets).boot_base(index)
+        except (*FRAME_ERRORS, MemoryError):
             return False
-        if decoded.error is not None or hashlib.sha256(decoded.base.view).hexdigest() != receipt.digest:
+        if hashlib.sha256(base.view).hexdigest() != receipt.digest:
             return False
+        decoded = _Frame((index, False, None, None), assets.size, base)
         self.suspend()
         self.frame, self.variant = index, False
         self.shown = decoded

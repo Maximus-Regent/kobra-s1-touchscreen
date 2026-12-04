@@ -65,7 +65,7 @@ from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_cache_name, files_image_source, thumbnail_paths, thumbnail_source
 from ui_events import (FILES_SOURCES_CHANGED, GROWTH_INVALIDATED, GROWTH_READY, LIVE_STATUS, MEMORY_CHANGED,
                        STOCK_PAUSED, WakePipe)
-from files_thumb_pixels import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
+from files_thumb_layout import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
 from ui_motion import (Motion, EasedValue, LinearFill, ScrollSurface, SurfaceMotion,
                        FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
@@ -2508,7 +2508,8 @@ class App:
         budget = self.memory_budget
         was_pressure = self.memory_pressure
         self.memory_pressure = bool(budget.level)
-        if not self.memory_pressure and self.glyph_warmup.recover():
+        lean_print = self.view[0] == 'print' and self.printmode.lean_requested()
+        if not self.memory_pressure and not lean_print and self.glyph_warmup.recover():
             self.request_update()
         if self.memory_pressure or (budget.previous is not None and budget.previous[1] < TINT_CANCEL_KIB):
             home = self.screens.get(BROWSE_VIEWS['home'])
@@ -2617,10 +2618,9 @@ class App:
         cache_lean = self.printmode.lean_requested()
         if not cache_lean:
             self.lean_cache_shed = False
-        if not level:
+        if not level and not cache_lean:
             self.glyph_warmup.recover()
-            if not cache_lean:
-                return
+            return
         if finger or self.modal_open():
             return False
         pipeline = self.display_pipeline
