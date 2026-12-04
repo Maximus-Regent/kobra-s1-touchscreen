@@ -491,7 +491,7 @@ def invalid_metadata_path(f):
 def malformed_versions(f):
     f.client.notice = None
     info, update = '/printer/info', '/machine/update/status'
-    depth = sys.getrecursionlimit() + 1
+    depth = 16384
     nested = b'[' * depth + b']' * depth
     for unreadable in (b'{', nested):
         f.version_replies = {info: unreadable, update: unreadable}
