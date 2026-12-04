@@ -148,6 +148,13 @@ def check_home(main, moon, lv):
     app.moon.state['virtual_sdcard'] = {'progress': .996}
     app.refresh_labels()
     assert check_label('99%\n99h 59m left', 'caption', inset=16) in positions
+    state_position = check_label('Printing', 'label')[:2]
+
+    app.moon.state['print_stats']['state'] = 'paused'
+    app.render()
+    assert check_label('Paused', 'label')[:2] == state_position
+    assert check_label('99%\n99h 59m left', 'caption', inset=16) in positions
+    app.moon.state['print_stats']['state'] = 'printing'
 
     ready = HOST['READY']
     state = app.moon.state
@@ -159,6 +166,7 @@ def check_home(main, moon, lv):
         app.moon.state = {**ready, 'print_stats': heating_job,
                           heater: {'temperature': 24, 'target': target}}
         app.render()
+        assert check_label('Heating', 'label')[:2] == state_position
         assert check_label(caption, 'caption', inset=16) in positions
 
     # The wall-clock phrase belongs to Print's full-width readout.

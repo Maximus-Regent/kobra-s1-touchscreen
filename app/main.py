@@ -50,6 +50,7 @@ else:
     tuned_error = None
 from moon import Moon, filament_allowed, file_revision, gate_has_spool, loaded_gate, parse_hex, paused_runout  # noqa: E402
 from filament_color import colors_match
+from material_names import file_material, material_name, slot_material_labels
 from settings_ui import mount_wifi, refresh_versions
 from boot_handoff import BOOT_VIEW, BootFrame, BootOwnershipError, BootReveal, waiting_for_printer  # noqa: E402
 from boot_handoff import native_image, wait_hero, wait_status
@@ -208,13 +209,6 @@ def short_name(path):
 
 if HOTPATH_TUNING:
     short_name = lru_cache(maxsize=128)(short_name)
-
-
-def file_material(path, m):
-    if m and m.get('tools'):
-        return '+'.join(dict.fromkeys(t['type'] for t in m['tools'] if t['type'])) or ''
-    mm = re.search(r'_(PLA|PETG|ABS|ASA|TPU|PA|PC)[^_]*_\d', os.path.basename(path or ''), re.I)
-    return mm.group(1).upper() if mm else ''
 
 
 # ---------------------------------------------------------------- widget primitives
@@ -3305,7 +3299,7 @@ class App:
         elif present:
             spool(o, 12, (ch - 40) // 2, 40, gate['c'], surface=S, pressed=S2)
             name = color_name(gate['c']) if not gate.get('color_missing') else 'Unknown'
-            title, detail, fg = gate['mat'], name, TX2
+            title, detail, fg = material_name(gate['mat']), name, TX2
             if on:
                 top -= lh('caption') // 2
                 text(o, 'Loaded', 64, top + lh('body_s') + lh('caption'), 'caption', ring or SILVER, width=sw - 76)
@@ -3528,10 +3522,10 @@ class App:
         bar_heating = None
         tx, tw = 160, rw - 176
 
-        def draw_card(parent, fn, m, printing, starting, history, paused, color):
+        def draw_card(parent, fn, m, phase, starting, history, color):
             nonlocal progress_label, progress_bar
             progress_label = progress_bar = None
-            if not fn and not printing:
+            if not fn and not phase:
                 o = box(parent, 0, 0, rw, 160, r=R_CARD, border=S2, bw=HAIR)
                 inset = PAD - HAIR
                 icon(o, 'empty', inset, inset, 48, TXOFF)
@@ -3542,20 +3536,25 @@ class App:
                 return
             o = box(parent, 0, 0, rw, 160, bg=S, r=R_CARD)
             thumb_box(o, 16, 16, 128, 128, m)
-            y = 11 if printing else 14 + lh('label') + 4
-            name = name_text(o, short_name(fn), tx, y, 'body_s', tw, 3)
-            meta_y = name.get_y() + name.get_height() + 4
-            if printing:
-                progress_label = text(o, '', tx, meta_y, 'caption', TX2, width=tw, lines=2)
+            y = 14 + lh('label') + 4
+            if phase:
+                tint = WARN if phase == 'Paused' else color
+                text(o, phase, tx, 12, 'label', tint)
+                name_text(o, short_name(fn), tx, y, 'body_s', tw, 2)
+                progress_label = text(o, '', tx, 88, 'caption', TX2, width=tw, lines=2)
                 progress_label.set_long_mode(lv.LABEL_LONG_MODE.CLIP)  # Only the explicit break between progress and ETA.
-                _, progress_bar = bar(o, tx, 136, tw, 8, WARN if paused else color, track=S3, marker=False,
+                _, progress_bar = bar(o, tx, 136, tw, 8, tint, track=S3, marker=False,
                                       visible=lambda: self.live_motion_visible(view))
                 self.cache.pop('h_p', None)
             else:
+                name = name_text(o, short_name(fn), tx, y, 'body_s', tw, 3)
                 text(o, 'STARTING' if starting else 'LAST PRINT' if history else 'NEWEST FILE', tx, 14, 'label', TX3, ls=1)
-                bits = [dur(m['time']) if m and m.get('time') else '', file_material(fn, m)]
-                text(o, ' · '.join(bit for bit in bits if bit), tx, meta_y, 'caption', TX2, width=tw)
-            tap(o, self.back_to_print if printing else lambda: self.open_start(fn), S2)
+                elapsed = dur(m['time']) if m and m.get('time') else ''
+                prefix = elapsed + ' · ' if elapsed else ''
+                material = file_material(fn, m, fits=lambda s: measure(prefix + s, 'caption') <= tw)
+                text(o, prefix + material if material else elapsed, tx, name.get_y() + name.get_height() + 4,
+                     'caption', TX2, width=tw)
+            tap(o, self.back_to_print if phase else lambda: self.open_start(fn), S2)
 
         def draw_action(parent, fn, printing, starting, history):
             nonlocal start
@@ -3585,11 +3584,11 @@ class App:
                 last = self.started_file
             fn = self.cur_file() if printing else last
             metadata = self.meta(fn) if fn else None
-            paused = ps == 'paused'
+            phase = ('Paused' if ps == 'paused' else 'Heating' if heating else 'Printing') if printing else None
             color = HEAT if heating and self.heating_step() else SILVER
-            key = (fn, metadata, thumbnail_key(metadata), printing, starting, bool(hist), paused, color,
+            key = (fn, metadata, thumbnail_key(metadata), phase, starting, bool(hist), color,
                    self.moon.files_ready)
-            changed = card.update(key, draw_card, fn, metadata, printing, starting, bool(hist), paused, color,
+            changed = card.update(key, draw_card, fn, metadata, phase, starting, bool(hist), color,
                                   before=self.snapshot_widget_changing)
             return action.update((fn, printing, starting, bool(hist)), draw_action,
                                  fn, printing, starting, bool(hist), before=self.snapshot_widget_changing) or changed
@@ -4014,6 +4013,7 @@ class App:
         submit = Region(self.scr, X0, ACT_Y, 440, ACT_H)
         prior_plan = None
         rows = []
+        labels = {}
         known = None
         present = False
 
@@ -4040,7 +4040,7 @@ class App:
                            on_hold=None if in_use else lambda: self.delete_file(path))
 
         def refresh():
-            nonlocal prior_plan, rows, known, present
+            nonlocal prior_plan, rows, labels, known, present
             path, files = self.start_file, self.moon.files
             if known is None or known[0] != path or known[1] is not files:
                 present = bool(path and any(f['path'] == path for f in files))
@@ -4052,6 +4052,7 @@ class App:
             plan = (path, m, gates, mapping, self.overrides.get(path))
             if plan != prior_plan:
                 rows = self.plan(path, m) if m is not None else []
+                labels = slot_material_labels((row['want'] for row in rows), gates)
                 prior_plan = plan
             n = min(4, len(rows))
             cw = CW if n == 1 else (CW - G) // 2
@@ -4063,8 +4064,10 @@ class App:
             for i, region in enumerate(slots):
                 row = rows[i] if i < n else None
                 gate = gates[row['g']] if row and row['g'] is not None else None
-                key = (path, row, gate, cw)
-                if region.update(key, self.start_slot_tile, cw, path, row, gate):
+                want = labels[row['want']] if row else ''
+                loaded = labels[gate['mat']] if gate else '?'
+                key = (path, row, gate, cw, want, loaded)
+                if region.update(key, self.start_slot_tile, cw, path, row, gate, want, loaded):
                     region.obj.set_size(cw + 6, 70)
                     region.obj.set_pos(X0 - 3 + (i % 2) * (cw + G), CHOICE_Y - 3 + (i // 2) * CHOICE_PITCH)
                     changed = True
@@ -4074,8 +4077,8 @@ class App:
             wrapped = heading is not None and '\n' in heading.get_text()
             if heading is not None:
                 hint.obj.set_y(max(120, BODY_Y - 5 + heading.get_height() + 4))
-            changed = hint.update((problem, gates, m is not None, meta_failed, wrapped), self.start_hint,
-                                  m is not None, meta_failed, problem, gates, wrapped) or changed
+            changed = hint.update((problem, gates, labels, m is not None, meta_failed, wrapped), self.start_hint,
+                                  m is not None, meta_failed, problem, gates, labels, wrapped) or changed
             printing = self.printing()
             in_use = printing and self.cur_file() == path
             args = path, in_use, self.moon.command(('delete', path)) is not None
@@ -4111,7 +4114,7 @@ class App:
         self.overlay_scroll = filename_scroll(panel, os.path.basename(path), MOTION)
         button(panel, 24, 224, 592, 64, 'Close', 's2', cb=close)
 
-    def start_slot_tile(self, parent, cw, path, row, gate):
+    def start_slot_tile(self, parent, cw, path, row, gate, want, loaded):
         if row is None:
             return
         match = slot_match(row['want'], row['color'], gate)
@@ -4121,7 +4124,7 @@ class App:
         top = (64 - lh('label') - lh('caption')) // 2
         if match == 'different_color' and row['status'] in ('ok', 'shared'):
             spool(o, 12, (64 - 28) // 2, 28, gate['c'], surface=S, pressed=S2)
-            text(o, 'Slot %d · %s %s' % (row['g'] + 1, color_name(gate['c']), gate['mat']),
+            text(o, 'Slot %d · %s %s' % (row['g'] + 1, color_name(gate['c']), loaded),
                  48, top, 'label', width=cw - 88)
             name = color_name(row['color'])
             caption = 'File: %s · shared spool' % name if bad else 'File color · %s' % name
@@ -4129,17 +4132,19 @@ class App:
         else:
             show_loaded = gate and row['status'] != 'mismatch'
             c = gate['c'] if show_loaded else row['color']
-            material = gate['mat'] if show_loaded else row['want'] or 'Any'
+            material = loaded if show_loaded else want or 'Any'
             name = color_name(c) if not (show_loaded and gate.get('color_missing')) else ''
             spool(o, 16, 16, 32, c if c is not None else SILVER, surface=S, pressed=S2)
             text(o, material, 60, top, 'label', width=cw - 232)
             text(o, name or 'Unknown', 60, top + lh('label'), 'caption', TX2, width=cw - 232)
             tx = cw - 164
             text(o, 'Slot %d' % (row['g'] + 1) if gate else 'No slot', tx, top, 'label', TX if gate else BAD, width=124)
-            detail, fg = {'shared': ('Shared spool', WARN), 'mismatch': ((gate['mat'] if gate else '?') + ' loaded', WARN),
+            detail, fg = {'shared': ('Shared spool', WARN), 'mismatch': (loaded + ' loaded', WARN),
                           'empty': ('pick one', BAD)}.get(row['status'],
                           ('Matches', OK) if match == 'match' else ('Color unknown', TX2) if match == 'unknown_color'
                           else ('Check material', TX2))
+            if row['status'] == 'mismatch' and measure(detail, 'caption') > 124:
+                detail = loaded
             text(o, detail, tx, top + lh('label'), 'caption', fg, width=124)
             if fg == OK:
                 icon(o, 'check', tx + measure(detail, 'caption') + 4,
@@ -4147,18 +4152,19 @@ class App:
         icon(o, 'down', cw - 12 - IC_S, (64 - IC_S) // 2, IC_S, TX2)
         tap(o, lambda: self.pick_slot(path, row), S2)
 
-    def start_hint(self, parent, received, meta_failed, problem, gates, wrapped):
+    def start_hint(self, parent, received, meta_failed, problem, gates, labels, wrapped):
         if not received:
             return
         if problem:
             status = problem['status']
+            want = labels[problem['want']]
             if status == 'empty':
-                why = 'No slot has %s loaded. Load a spool or pick a slot.' % (problem['want'] or 'filament')
+                why = 'No slot has %s loaded. Load a spool or pick a slot.' % (want or 'filament')
             elif status == 'shared':
                 why = 'Colors share slot %d. Tap a row to pick another slot.' % (problem['g'] + 1)
             else:
-                why = 'Slot %d has %s; this file needs %s. Tap the row to pick another slot.' % (
-                    problem['g'] + 1, gates[problem['g']]['mat'], problem['want'])
+                why = 'Slot %d has %s.\nFile needs %s.' % (
+                    problem['g'] + 1, labels[gates[problem['g']]['mat']], want)
             wrap(parent, status_lines(why), 0, 0, 'label', BAD if status == 'empty' else WARN, CW - 272, 2)
         elif meta_failed:
             wrap(parent, status_lines('Couldn’t read this file’s details. Check the slot below.'), 0, 0, 'label', WARN, CW - 272, 2)
@@ -4227,18 +4233,19 @@ class App:
 
     def pick_slot(self, path, row):
         tool = row['t']
-        pnl, close = self.open_overlay(80, 84, 640, 312)
+        pnl, close = self.open_overlay(80, 60, 640, 360)
         ov = self.overlay
-        title = text(pnl, '', 24, 18, 'title', width=592)
-        title_text = None
+        text(pnl, 'Choose filament slot', 24, 18, 'title')
+        request = text(pnl, '', 24, 54, 'caption', TX2, width=592, lines=2)
+        request_text = None
         width = 598
         height = 150
-        viewport = scroll_clip(pnl, 21, 65, width, height)
+        viewport = scroll_clip(pnl, 21, 113, width, height)
         choices = Region(viewport, 0, 0, width, height)
         scroll = self.overlay_scroll = ScrollSurface(viewport, choices.obj, 'x', width)
         first_choices = True
 
-        def draw_choices(parent, gates, selected, want, color):
+        def draw_choices(parent, gates, selected, want, color, labels):
             nonlocal first_choices
             columns = min(4, len(gates))
             bw = 134 if len(gates) > 4 else (592 - G * (columns - 1)) // columns
@@ -4257,7 +4264,7 @@ class App:
                 detail, fg = {'match': ('Matches', OK), 'different_color': ('Color differs', WARN),
                               'mismatch': ('Type differs', WARN), 'empty': ('Empty', TXOFF)}.get(match, ('Check spool', TX2))
                 if g['ok']:
-                    text(o, g['mat'], G, 52 + lh('label'), 'caption', TX2, width=bw - 2 * G, align='center')
+                    text(o, labels[g['mat']], G, 52 + lh('label'), 'caption', TX2, width=bw - 2 * G, align='center')
                     if not g.get('color_missing'):
                         text(o, color_name(g['c']), G, 52 + lh('label') + lh('caption'), 'caption', TX2,
                              width=bw - 2 * G, align='center')
@@ -4273,7 +4280,7 @@ class App:
                     tap(o, lambda i=i: self.choose_slot(path, tool, i, close), S3)
 
         def refresh():
-            nonlocal title_text
+            nonlocal request_text
             present = path == self.start_file and any(f['path'] == path for f in self.moon.files)
             m = self.meta(path) if present else None
             rows = self.plan(path, m) if m is not None else []
@@ -4282,15 +4289,17 @@ class App:
                 self.close_overlay()
                 return True
             want = cur['want']
-            heading = 'Which slot feeds %s %s?' % (color_name(cur['color']), want or 'this filament')
-            if heading != title_text:
-                title.set_text(heading)
-                title_text = heading
             gates = self.gates()
-            return choices.update((gates, cur['g'], want, cur['color']), draw_choices, gates, cur['g'], want, cur['color'])
+            labels = slot_material_labels((want,), gates)
+            heading = 'File needs · %s %s' % (color_name(cur['color']), labels[want] or 'filament')
+            if heading != request_text:
+                request.set_text(heading)
+                request_text = heading
+            args = gates, cur['g'], want, cur['color']
+            return choices.update(args, draw_choices, *args, labels)
 
         self.overlay_update = refresh
-        button(pnl, 24, 224, 592, 64, 'Close', 's2', cb=close)
+        button(pnl, 24, 272, 592, 64, 'Close', 's2', cb=close)
         refresh()
         if self.overlay is ov:
             ov.update_layout()
@@ -4520,7 +4529,7 @@ class App:
             box(parent, 12, 12, 40, 40, r=CIRCLE, border=WARN, bw=3)
         else:
             spool(parent, 12, 12, 40, g['c'], empty=not loaded, surface=S)
-        material = g['mat'] if loaded else 'Empty'
+        material = material_name(g['mat']) if loaded else 'Empty'
         caption = color_name(g['c']) if loaded else 'ran out' if runout else 'put a spool in'
         status = status if loaded else ''
         accented = status in ('Feeding', 'Loaded')
@@ -5265,7 +5274,7 @@ class App:
             text(parent, caption, 72, 2 + lh('title'), 'caption', WARN)
         elif slot:
             spool(parent, 0, 0, 56, slot['c'])
-            text(parent, '%s %s' % (color_name(slot['c']), slot['mat']), 72, 2, 'title', width=184)
+            text(parent, '%s · %s' % (color_name(slot['c']), material_name(slot['mat'])), 72, 2, 'body_s', width=184)
             slot_name = 'Slot %d' % (gate + 1)
             y = 2 + lh('title')
             text(parent, slot_name, 72, y, 'caption', TX2)

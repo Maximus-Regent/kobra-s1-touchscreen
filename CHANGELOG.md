@@ -83,6 +83,8 @@ Every PR updates the `Unreleased` section.
   action a short caption that stays in place while a setting is pending.
 - Clarify live Print progress with a finishing state, a day on overnight estimates, and separate heat-up labels.
   Keep the progress marker inside the bar and use the same percentages on Home and Print.
+- Show Heating, Printing and Paused at a fixed position on Home, and keep material family and grade visible
+  on Home, Filament, Start, the slot picker and Print.
 - Keep rapid Files rail returns animated after the first visible thumbnail batch by refreshing the cached frame from scanout.
 
 - Require 64 MiB of free flash before warming a rich tint pack to leave room for print files and logs.

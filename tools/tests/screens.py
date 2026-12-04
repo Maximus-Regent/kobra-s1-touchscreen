@@ -596,6 +596,36 @@ class Renderer:
         self.app.browse = True
         self.app.nav('controls')
         self.shot('controls-move-locked', 'controls', labels=('Locked during print', 'Home all', 'Motors off', 'Z · Bed'))
+        self.material_cases()
+
+    def material_cases(self):
+        app, moon = self.app, self.app.moon
+        materials = [
+            'Carbon Fiber Reinforced Nylon PA12', 'Polycarbonate High Temperature PC Blend',
+            'PETG High Flow Matte', 'Thermoplastic Polyurethane 95A',
+        ]
+        aliases = ('PA12-CF', 'PC Blend', 'PETG HF', 'TPU 95A')
+        mmu = {**MMU, 'gate': 1, 'filament': 'loaded', 'gate_material': materials}
+        app.done_seen = app.print_seq
+        self.files([JOB])
+        moon._meta[JOB]['tools'] = [
+            {'t': i, 'type': name, 'color': int(color, 16)}
+            for i, (name, color) in enumerate(zip(materials, MMU['gate_color']))
+        ]
+        self.state(printer_state(mmu=mmu))
+        app.nav('home')
+        self.shot('home-long-materials', 'home', labels=aliases)
+        app.nav('filament')
+        self.shot('filament-long-materials', 'filament', labels=aliases)
+        app.open_start(JOB)
+        self.shot('start-long-materials', 'start', labels=aliases)
+        app.pick_slot(JOB, app.plan(JOB, moon.meta(JOB))[1])
+        self.shot('picker-long-materials', 'start', overlay=True,
+                  labels=('Choose filament slot', 'File needs · White PC Blend', *aliases))
+        app.close_overlay()
+        self.state(printer_state('printing', mmu=mmu))
+        app.back_to_print()
+        self.shot('print-long-material', 'print', labels=('PC Blend',))
 
     def thumbnail_cases(self):
         app, moon = self.app, self.app.moon
