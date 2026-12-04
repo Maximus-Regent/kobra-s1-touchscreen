@@ -57,6 +57,8 @@ def register_asset_caches(app, thumbnails, *, home, files):
 
     budget = app.memory_budget
 
+    # LEAN limits speculative work. Active crossfades and glyphs can still
+    # serve the visible screen, so clearing either is reserved for pressure.
     def shed_surfaces(_level):
         if budget.level:
             app.surfaces.clear_copies()
@@ -77,7 +79,7 @@ def register_asset_caches(app, thumbnails, *, home, files):
             app.files_thumbs.shed_unpinned()
 
     def shed_glyphs(_level):
-        if (budget.level or (app.view is not None and app.view[0] == 'print')) and app.glyph_warmup.shed():
+        if budget.level and app.glyph_warmup.shed():
             app.heap_trim.request(after_shed=True)
 
     def hero_cost():
