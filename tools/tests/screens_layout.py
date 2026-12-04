@@ -131,6 +131,26 @@ class Layout:
         value = obj.get_text().strip()
         return bool(value) and not all(0xe000 <= ord(char) <= 0xf8ff for char in value)
 
+    def glyph_descent(self, available):
+        glyph = self.glyph
+        descent = -glyph.ofs_y
+        if descent <= available or glyph.resolved_font not in self.fonts or not glyph.box_w:
+            return descent
+        # Tiny TTF allocates a padded A8 bitmap. Only ink below the clip counts.
+        lv = self.lv
+        bitmap = lv._lvgl.lv_font_get_glyph_bitmap(glyph, lv.ffi.NULL)
+        if bitmap == lv.ffi.NULL:
+            return descent
+        try:
+            buf = lv.ffi.cast('const lv_draw_buf_t *', bitmap)
+            for row in range(glyph.box_h - 1, -1, -1):
+                pixels = lv.ffi.buffer(buf.data + row * buf.header.stride, glyph.box_w)
+                if any(bytes(pixels)):
+                    return descent - (glyph.box_h - 1 - row)
+            return 0
+        finally:
+            lv._lvgl.lv_font_glyph_release_draw_data(glyph)
+
     def label(self, obj, clip, flag):
         lv = self.lv
         value = obj.get_text()
@@ -147,8 +167,9 @@ class Layout:
         if face is None:
             face = lv.font()
             face._pointer = lv.ffi.addressof(lv._lvgl, 'lv_font_montserrat_14')
-            self.fonts[face._pointer] = 14
-        font_size = self.fonts.get(face._pointer, face._pointer.line_height)
+            font_size = 14
+        else:
+            font_size = self.fonts.get(face._pointer, face._pointer.line_height)
         if font_size < MIN_TEXT:
             flag('text size', expected, f'{expected!r} uses {font_size} px (min {MIN_TEXT})', MIN_TEXT - font_size)
         # Measure the intended string even when DOTS modified the visible buffer.
@@ -166,17 +187,18 @@ class Layout:
 
         # Match Round 5's ink bounds so a font's empty ascender/descender space can overhang a container.
         above, below = 0, 0
+        last_baseline = y0 + size.y - face._pointer.base_line
         for char in set(expected) - {'\n', ' '}:
             if lv._lvgl.lv_font_get_glyph_dsc(face._pointer, self.glyph, ord(char), 0):
                 above = max(above, self.glyph.box_h + self.glyph.ofs_y)
-                below = max(below, -self.glyph.ofs_y)
+                below = max(below, self.glyph_descent(clip[3] - last_baseline))
         alignment = style.get('align')
         if alignment == lv.TEXT_ALIGN.RIGHT:
             x0 += width - size.x
         elif alignment == lv.TEXT_ALIGN.CENTER:
             x0 += (width - size.x) // 2
         top = y0 + face._pointer.line_height - face._pointer.base_line - above
-        bottom = y0 + size.y - face._pointer.base_line + below
+        bottom = last_baseline + below
         over = max(clip[0] - x0, x0 + size.x - clip[2], clip[1] - top, bottom - clip[3])
         if over > 0:
             flag('text clipping', expected, f'{expected!r} exceeds its visible container by {over} px', over)
