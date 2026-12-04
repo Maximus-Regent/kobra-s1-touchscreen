@@ -22,6 +22,20 @@ printf '%s  %s\n' 158aa37f65566a85805392d0732a4aace7763605f38aba1413a9b158214dc2
 
 (
     cd "$build_dir"
+    # Keep the private ABI used by tools/tests/screens_ink.py checked against the pinned headers.
+    clang-18 -fsyntax-only -DLV_CONF_INCLUDE_SIMPLE -I . -I lvgl -x c - <<'C'
+#include "src/misc/lv_text_private.h"
+#include "src/core/lv_obj_draw_private.h"
+
+typedef uint32_t (*line_breaker)(const char *, uint32_t, const lv_font_t *, int32_t,
+                                 int32_t, int32_t *, lv_text_flag_t);
+_Static_assert(__builtin_types_compatible_p(__typeof__(&lv_text_get_next_line), line_breaker) &&
+               sizeof(lv_text_flag_t) == sizeof(int), "Update the screens_ink.py line breaker cdef");
+typedef int32_t (*ext_draw_size)(const lv_obj_t *);
+_Static_assert(__builtin_types_compatible_p(__typeof__(&lv_obj_get_ext_draw_size), ext_draw_size),
+               "Update the screens_ink.py ext draw size cdef");
+C
+
     find lvgl/src -name '*.c' ! -path '*/thorvg/*' -print0 |
         nice -n 19 xargs -0 -P 2 -n 1 sh -ec '
             obj=$(printf "%s" "$1" | tr / _)

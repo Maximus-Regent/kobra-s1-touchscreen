@@ -26,6 +26,8 @@ Every PR updates the `Unreleased` section.
 
 - Detect label ink and hit-box collisions in the host screenshot audit. Check clipping using actual
   glyph masks from Inter and the printer’s CJK font, and run both layout checks in the host suite.
+- Audit collisions involving images and decorative boxes, and detect layer widgets covering active
+  controls. Exercise wrapped text and right-edge clipping in the default host fixtures.
 
 ### Changed
 
