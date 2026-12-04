@@ -45,7 +45,7 @@ Pillow, Cairo and librsvg, and it uses `app/fonts/Inter-SemiBold.ttf` for the pr
 ## Host tests
 
 App tests in `tests/` drive the real `App` with in-process fixtures for Moonraker, KMS and memory on Linux
-or WSL. From the repository root on x86-64 Ubuntu 24.04, build the pinned [host LVGL binding](../deploy/build-host-lvgl.sh)
+or WSL. From the repository root on x86-64 Ubuntu 24.04, build the pinned [host LVGL binding](../scripts/build-host-lvgl.sh)
 and host hero codec, and install the test dependencies.
 
 ```sh
@@ -58,7 +58,7 @@ host_tests=$(mktemp -d)
 python3 -m venv "$host_tests/venv"
 export PYTHON="$host_tests/venv/bin/python"
 "$PYTHON" -m pip install --only-binary=:all: cffi==2.0.0 Pillow==12.2.0
-bash deploy/build-host-lvgl.sh "$host_tests/pylv"
+bash scripts/build-host-lvgl.sh "$host_tests/pylv"
 export KOBRA_HOST_LVGL="$host_tests/pylv"
 bash native/hero_codec/build.sh --host-only
 

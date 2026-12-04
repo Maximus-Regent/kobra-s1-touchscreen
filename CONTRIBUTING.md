@@ -39,6 +39,28 @@ reviewed pull request. Nothing is pushed directly to `main`.
 - Attach evidence: host test output, panel screenshots, or perf numbers with their method (see
   [docs/PERFORMANCE.md](docs/PERFORMANCE.md#how-to-measure)).
 
+## Hosted checks
+
+The [Verify workflow](.github/workflows/verify.yml) runs on pull requests and pushes to `main`. It runs
+`bash scripts/verify.sh` and the UX, live status, stock watchdog, Home pack and native transition tests
+on Ubuntu 24.04. Run the same tests locally with `python3 -B tools/tests/run-unit-tests.py` and the
+`check-*.py` commands in the workflow's unit test step. The Home pack tests need Pillow and liblz4.
+The native transition fixtures need CFFI and a C compiler.
+
+Checkout fetches the LFS assets used by verification under `app/` and `docs/media/`. GitHub Actions restores
+the LFS object cache first so Git LFS only downloads missing objects. A cold run downloads the relevant assets
+and saves a new cache after repository verification. The release workflow uses the same LFS cache and shares
+the pinned LVGL binding cache.
+
+The workflow builds and caches the pinned headless LVGL binding and host hero codec, then runs
+`bash tools/tests/run-host-suite.sh --smoke`. The screenshot smoke check reports layout findings and fails on
+rendering errors, tracebacks or unexpected network access. The FFmpeg thumbnail benchmark runs in the full
+local suite. See the [host test guide](tools/README.md#host-tests) for local setup and screenshot comparisons.
+
+Run the longer host resource-growth check from GitHub Actions by manually running Verify with `soak` enabled.
+With the host dependencies in place, run the same check locally with
+`nice -n 19 python3 -B tools/tests/soak.py --check`.
+
 ## Printer safety is a review gate
 
 A PR that sends a new printer command, changes the supervisor's crash or reboot policy, changes scheduling
