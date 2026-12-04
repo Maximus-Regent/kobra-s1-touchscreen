@@ -23,11 +23,13 @@ def controls_tabs(parent, select, tap):
     return tabs
 
 
-def move_status(parent, x, width, printing, homed):
+def move_status(parent, x, width, printing, busy, homed):
     missing = [axis for axis in 'XYZ' if axis.lower() not in homed]
     detail = ''
     if printing:
         title, color = 'Locked during print', TX2
+    elif busy:
+        title, color, detail = 'Homing…', WARN, 'Wait before jogging'
     elif missing:
         if len(missing) == 1:
             title = f'{missing[0]} isn’t homed'

@@ -39,14 +39,14 @@ class JogTile:
         return True
 
 
-def move_jog_rows(parent, width, printing, homed, home_hint, moon, show_busy, jog, tiles, button, tap):
+def move_jog_rows(parent, width, locked, homed, home_hint, moon, show_busy, jog, tiles, button, tap):
     def unavailable():
         (show_busy if moon.busy.get('jog') else home_hint)()
 
     step_width = (width - 108 - 24) // 4
     for index, (axis, name, feed) in enumerate((('X', 'X', 6000), ('Y', 'Y', 6000), ('Z', 'Z · Bed', 600))):
         y = 88 + index * 84
-        enabled = not printing and axis.lower() in homed
+        enabled = not locked and axis.lower() in homed
         text(parent, name, 0, y + ty(36, 'title'), 'title', TX if enabled else TX3, width=96)
         for column, step in enumerate((-10, -1, 1, 10)):
             x = 108 + column * (step_width + 8)
@@ -58,7 +58,7 @@ def move_jog_rows(parent, width, printing, homed, home_hint, moon, show_busy, jo
                                     lambda axis=axis, step=step, feed=feed, key=key: jog(axis, step, feed, key), show_busy)
             else:
                 tile = button(parent, x, y, step_width, 72, label, 'dim', size=22, sub=direction)
-                if not printing:
+                if not locked:
                     tap(tile, unavailable)
 
 

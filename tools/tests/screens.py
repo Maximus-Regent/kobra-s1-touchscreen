@@ -563,6 +563,12 @@ class Renderer:
 
         app.nav('controls')
         self.shot('controls-temperature', 'controls', labels=('Nozzle', 'Bed'))
+        self.contact = 380, 172, 1
+        app.touch.read()
+        self.shot('controls-temperature-off-minus-pressed', 'controls', labels=('Heater off',), frames=1)
+        self.contact = 380, 172, 0
+        app.touch.read()
+        self.pump(3)
         app.ctl_tab = 'move'
         app.render()
         self.shot('controls-move', 'controls', labels=('Home',))
@@ -583,6 +589,10 @@ class Renderer:
         app.dismiss_toast()
         self.state(printer_state(toolhead={'homed_axes': 'xy'}))
         self.shot('controls-move-partial', 'controls', labels=('Z isn’t homed', 'Tap Home all', 'Steps in mm'))
+        moon.busy['move'] = True
+        app.request_update()
+        self.shot('controls-move-homing', 'controls', labels=('Homing…',))
+        moon.busy.pop('move')
         self.state(printer_state())
         app.nav('settings')
         self.shot('settings', 'settings', labels=('Workshop',))
