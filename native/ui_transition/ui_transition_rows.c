@@ -65,9 +65,21 @@ static void copy_span(uint8_t *dst, const uint8_t *src, size_t size)
 /* Copy packed damage rows from the shadow to a scanout page. */
 void fx_copy_damage(uint8_t *dst, const uint8_t *src, unsigned width, unsigned height)
 {
+    if (width * 4 == STRIDE) {
+        copy_span(dst, src, (size_t)height * STRIDE);
+        return;
+    }
     for (unsigned y = 0; y < height; ++y)
         copy_span(dst + y * STRIDE, src + y * STRIDE, width * 4);
 }
+
+#ifdef __ARM_NEON
+static inline uint32x4_t reverse_pixels(const uint32_t *src)
+{
+    uint32x4_t pairs = vrev64q_u32(vld1q_u32(src));
+    return vcombine_u32(vget_high_u32(pairs), vget_low_u32(pairs));
+}
+#endif
 
 /* Rotate XRGB8888 damage into the cached shadow and its writable page. */
 void fx_rotate_damage(uint32_t *page, uint32_t *shadow, const uint32_t *src,
@@ -81,12 +93,30 @@ void fx_rotate_damage(uint32_t *page, uint32_t *shadow, const uint32_t *src,
         uint32_t *cache = shadow + y * dst_stride;
         unsigned x = 0;
 #ifdef __ARM_NEON
-        unsigned lead = ((-(uintptr_t)out) & 15) / sizeof(uint32_t);
+        unsigned lead = ((-(uintptr_t)out) & 31) / sizeof(uint32_t);
         for (; x < width && x < lead; ++x)
             out[x] = cache[x] = in[width - x - 1];
+        /* Work backward through the source in bursts and stream both
+         * destinations forward. Keep sub-vector pixels in the scalar tail. */
+        for (; x + 16 <= width; x += 16) {
+            const uint32_t *block = in + width - x - 16;
+            if (x + 80 <= width)
+                __builtin_prefetch(block - 64);
+            uint32x4_t a = reverse_pixels(block + 12);
+            uint32x4_t b = reverse_pixels(block + 8);
+            uint32x4_t c = reverse_pixels(block + 4);
+            uint32x4_t d = reverse_pixels(block);
+            vst1q_u32(cache + x, a);
+            vst1q_u32(cache + x + 4, b);
+            vst1q_u32(cache + x + 8, c);
+            vst1q_u32(cache + x + 12, d);
+            vst1q_u32(out + x, a);
+            vst1q_u32(out + x + 4, b);
+            vst1q_u32(out + x + 8, c);
+            vst1q_u32(out + x + 12, d);
+        }
         for (; x + 4 <= width; x += 4) {
-            uint32x4_t pairs = vrev64q_u32(vld1q_u32(in + width - x - 4));
-            uint32x4_t pixels = vcombine_u32(vget_high_u32(pairs), vget_low_u32(pairs));
+            uint32x4_t pixels = reverse_pixels(in + width - x - 4);
             vst1q_u32(cache + x, pixels);
             vst1q_u32(out + x, pixels);
         }

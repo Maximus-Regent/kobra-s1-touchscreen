@@ -13,7 +13,7 @@ log = logging.getLogger('ui')
 
 
 class DisplayPipeline:
-    def __init__(self, lv, display, width, height, *, atomic=True, widget_event=None):
+    def __init__(self, lv, display, width, height, *, atomic=True, widget_event=None, touching=None):
         stride = width * 4
         size = stride * height
         sysfs = Path('/sys/class/graphics/fb0')
@@ -40,6 +40,7 @@ class DisplayPipeline:
         self.pixels = ffi.from_buffer('uint8_t[]', self.mapping)
         self.lv, self.display = lv, display
         self.widget_event = widget_event
+        self.touching = touching
         self.scanout = None
         self.atomic = atomic and (width, height) == (800, 480)
         self._retry_at = 0
@@ -109,7 +110,7 @@ class DisplayPipeline:
             return
         self._retry_at = time.monotonic() + 10
         try:
-            self.scanout = Scanout(self.lv.ffi, self.mapping, rotate_xrgb180=True)
+            self.scanout = Scanout(self.lv.ffi, self.mapping, rotate_xrgb180=True, touching=self.touching)
         except (*DRM_ERRORS, AttributeError, ValueError, MemoryError) as error:
             if str(error) != self._last_error:
                 log.warning('Using single-page fbdev: %s', error)

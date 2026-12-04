@@ -47,6 +47,8 @@ Every PR updates the `Unreleased` section.
   Settings, Controls and the start-sheet slot picker. Extended slot catalogs peek past the first four cards.
 - Keep slow Files drags moving through small touch increments while filtering jitter on reversals.
   Reuse the adjacent page and its rendered pixels between gestures to reduce grid repaint work.
+- Keep reading touch reports while a Files tile or scrollable control's press frame is queued in KMS.
+  Defer console framebuffer updates until release and use native copies for full-width KMS damage.
 - Fade the panel backlight on idle dim and wake. The first touch only wakes the display, and late filament runout
   wakes it even when the print was already paused.
 - Bring up the first warm-start view before warming temperature glyphs and starting Moonraker background workers.
