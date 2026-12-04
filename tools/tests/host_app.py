@@ -62,7 +62,7 @@ def host_lvgl(work, touch=None):
 
     import moon
     import main
-    main.HERE = moon.GCODES = str(work)
+    moon.GCODES = str(work)
     main.App.reset_touch_axes = staticmethod(lambda: None)
     main.App.backlight = lambda *_: None
     main.App.reboot = lambda *_args, **_kwargs: None

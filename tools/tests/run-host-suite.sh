@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Run the host regression suite and keep per-check logs and image evidence.
+set -euo pipefail
+if (($#)) && [[ $# != 2 || $1 != --baseline || -z $2 ]]; then
+    echo "Usage: $0 [--baseline GIT_REF]" >&2
+    exit 2
+fi
+cd "$(dirname "$0")/../.."
+
+export PYTHON=${PYTHON:-python3}
+: "${KOBRA_HOST_LVGL:?Set KOBRA_HOST_LVGL to the directory containing the host lvgl package}"
+: "${KOBRA_HOST_SWSCALE:?Set KOBRA_HOST_SWSCALE to the directory containing the host FFmpeg libraries}"
+export KOBRA_HERO_CODEC_LIB=${KOBRA_HERO_CODEC_LIB:-$PWD/native/hero_codec/build/libhero_codec.so}
+
+if [[ ! -d $KOBRA_HOST_LVGL/lvgl ]]; then
+    echo "Missing host LVGL package in $KOBRA_HOST_LVGL" >&2
+    exit 2
+fi
+if [[ ! -r $KOBRA_HOST_SWSCALE/libswscale.so.6 || ! -r $KOBRA_HOST_SWSCALE/libavutil.so.57 ]]; then
+    echo "Missing libswscale.so.6 or libavutil.so.57 in $KOBRA_HOST_SWSCALE" >&2
+    exit 2
+fi
+if [[ ! -r $KOBRA_HERO_CODEC_LIB ]]; then
+    echo "Missing host hero codec. Run bash native/hero_codec/build.sh --host-only" >&2
+    exit 2
+fi
+
+# Child processes can change directories.
+export KOBRA_HOST_LVGL=$(realpath "$KOBRA_HOST_LVGL")
+export KOBRA_HOST_SWSCALE=$(realpath "$KOBRA_HOST_SWSCALE")
+export KOBRA_HERO_CODEC_LIB=$(realpath "$KOBRA_HERO_CODEC_LIB")
+
+out=$(mktemp -d "${TMPDIR:-/tmp}/kobra-host-suite.XXXXXX")
+out=$(realpath "$out")
+echo "Host suite logs and captures at $out"
+SECONDS=0
+pass=0
+failed=()
+
+run() {
+    local name=$1 start=$SECONDS status
+    shift
+    printf 'Running %s\n' "$name"
+    if timeout --kill-after=5s 300s "$@" > "$out/$name.log" 2>&1; then
+        pass=$((pass + 1))
+        printf 'PASS %-25s %4ss\n' "$name" "$((SECONDS - start))"
+    else
+        status=$?
+        failed+=("$name")
+        printf 'FAIL %-25s %4ss (exit %s)\n' "$name" "$((SECONDS - start))" "$status"
+        tail -n 15 "$out/$name.log"
+    fi
+}
+
+check() {
+    local name=$1
+    shift
+    run "$name" "$PYTHON" -B "tools/tests/check-$name.py" "$@"
+}
+
+run verify bash scripts/verify.sh
+ux_path="$PWD/app:$KOBRA_HOST_LVGL"
+run ux-fix1 env PYTHONPATH="$ux_path" "$PYTHON" -B tools/ux/ux-fix1/test_ux.py
+run ux-fix2 env PYTHONPATH="$ux_path" "$PYTHON" -B -m unittest discover -s tools/ux/ux-fix2
+check growth-deadline all
+check wake-boot all
+check command-feedback
+run command-feedback-rapid "$PYTHON" -B tools/tests/check-command-feedback.py --rapid
+run command-feedback-reconnect "$PYTHON" -B tools/tests/check-command-feedback.py --reconnect
+check runout-resume
+check live-status
+check native-transitions
+check surface-motion
+check hero-scrub
+run thumbnails env LD_LIBRARY_PATH="$KOBRA_HOST_SWSCALE${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$PYTHON" -B tools/tests/check-thumbnails.py app "$out/thumbnails" --repeats 4
+check memory-cache-shed
+check scroll
+check press-frame
+run screens "$PYTHON" -B tools/tests/screens.py --output "$out/screens" "$@"
+
+printf '\n%s passed, %s failed in %ss. Logs at %s\n' "$pass" "${#failed[@]}" "$SECONDS" "$out"
+if ((${#failed[@]})); then
+    printf 'Failed checks: %s\n' "${failed[*]}"
+    exit 1
+fi

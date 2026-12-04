@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""Archived reproducer for the pre-fix app. Run tools/tests/check-growth-deadline.py on current builds."""
 import os
 from pathlib import Path
 import runpy

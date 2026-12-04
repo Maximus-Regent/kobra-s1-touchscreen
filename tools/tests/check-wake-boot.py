@@ -41,7 +41,6 @@ def run(base, case, work, status_delay):
     from queued_pointer import INPUT_EVENT, QueuedPointer
     from ui_priority import Foreground
 
-    main.ICONS = str(work / 'assets/lucide-sub.ttf')
     Foreground.set_nice = lambda *_: None
     FIXTURE['fake_kms'](work, bytes(main.W * main.H * 4))
     fbdev = lv.linux_fbdev_create

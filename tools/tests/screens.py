@@ -160,7 +160,6 @@ class Renderer:
         self.main, self.moon, self.lv = main, moon, lv
         self.framebuffer = fixtures.host_lvgl.keep[0]
         self.layout = Layout(lv, main)
-        main.ICONS = str(work / 'assets/lucide-sub.ttf')
         main.App.create_display_pipeline = quiet  # FULL buffer as in design/host/sim.py
 
         def pointer(app):
