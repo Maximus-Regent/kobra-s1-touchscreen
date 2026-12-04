@@ -515,9 +515,15 @@ class Moon:
         preview = self._light_preview
         return preview[1] if preview is not None else 0.0
 
-    def light_pending(self, now):
+    def light_status(self, now):
+        command = self.command('light')
+        if command is not None:
+            return command.value, True
         preview = self._light_preview
-        return self.command('light') or (preview[0] if preview is not None and now < preview[1] else None)
+        if preview is not None:
+            command, deadline = preview
+            return command.value, command.result is None or now < deadline
+        return self.light, False
 
     def set_view(self, view):
         if self._view != view:
@@ -566,9 +572,7 @@ class Moon:
                 events, self._file_events = self._file_events, []
                 light_check, self._light_check = self._light_check, None
             if 'light' in work:
-                confirmed = self._read_light()
-                if light_check is not None:
-                    self._finish_light_check(light_check, confirmed)
+                self._read_light(light_check)
             if 'files' in work or any(not self.apply_file_change(notice) for notice in events):
                 self.refresh_files()
                 self._last_local = time.monotonic()
@@ -812,15 +816,27 @@ class Moon:
             return runout and runout_hold is self.runout_token
         return not runout or loaded
 
-    def _read_light(self):
-        revision = self._light_revision
+    def _read_light(self, command=None):
+        with self._command_lock:
+            preview = self._light_preview
+            if command is not None:
+                if preview is None or preview[0] is not command:
+                    return
+            elif preview is not None or self.command('light') is not None:
+                return  # The latest command owns the next readback.
+            revision = self._light_revision
+        confirmed = None
         try:
             for dev in _req('/machine/device_power/devices')['result']['devices']:
                 if dev['device'] == 'chamber_light' and dev['status'] in ('on', 'off'):
-                    return self._set_light(dev['status'] == 'on', revision=revision)
+                    confirmed = dev['status'] == 'on'
+                    break
         except Exception:
-            if self._light_revision != revision:
-                return self.light
+            pass
+        if command is not None:
+            self._finish_light_check(command, confirmed, revision)
+        elif confirmed is not None:
+            self._set_light(confirmed, revision=revision)
 
     def _read_net(self):
         import subprocess
@@ -1114,6 +1130,8 @@ class Moon:
                 key = kw.get('tag') or kind
         now = time.monotonic()
         with self._command_lock:
+            if kw.get('tag') == 'jog' and 'jog' in self.busy:
+                return None
             previous = self._commands.get(key)
             # For a heater, only the latest queued target can make a tap redundant.
             if previous is not None and (intent is None or intent == previous.value):
@@ -1138,10 +1156,10 @@ class Moon:
         now = time.monotonic()
         with self._command_lock:
             previous = self.command('light')
-            pending = self.light_pending(now)
-            on = kw.get('on', not (self.light if pending is None else pending.value))
+            on = kw.get('on', not self.light_status(now)[0])
             if previous is not None and on == previous.value:
                 return None
+            self._light_revision += 1
             self._light_preview = None
             notice = self.notice
             if notice is not None and len(notice) > 6 and notice[6] == 'light':
@@ -1165,27 +1183,25 @@ class Moon:
             if self._light_followup is command:
                 self._light_followup = None
             on = command.value
-        sent = previous is None or previous.result != on
-        if sent:
-            try:
-                _req('/machine/device_power/device', 'POST',
-                     {'device': 'chamber_light', 'action': 'on' if on else 'off'})
-            except MoonError:
-                # An explicit rejection leaves the last observed state. A lost
-                # reply leaves the outcome unknown, so honor any queued intent.
-                command.result = self.light
-                raise
+        action = 'on' if on else 'off'
+        if previous is None or previous.result != on:
+            _req('/machine/device_power/device', 'POST', {'device': 'chamber_light', 'action': action})
+            log.info('sent light %s', action)
+        else:
+            log.info('skipped light follow-up: already requested %s', action)
         command.result = on
+
+    def _schedule_light_check(self, command):
         with self._command_lock:
             self._light_revision += 1
             if self.command('light') is not command:
-                return sent
-            self._light_preview = command, time.monotonic() + LIGHT_READBACK_GRACE
+                return
+            deadline = time.monotonic() + LIGHT_READBACK_GRACE if command.result is not None else 0.0
+            self._light_preview = command, deadline
         with self._refresh:
             self._light_check = command
             self._refresh_work.add('light')
             self._refresh.notify()
-        return sent
 
     def _finish_command(self, key, command, failed, tag=None):
         with self._command_lock:
@@ -1198,15 +1214,28 @@ class Moon:
             self.command_version += 1
         self.notify()
 
-    def _finish_light_check(self, command, confirmed):
+    def _finish_light_check(self, command, confirmed, revision):
         with self._command_lock:
             preview = self._light_preview
             if preview is None or preview[0] is not command:
                 return
+            if self._light_revision != revision:
+                confirmed = self.light
+            else:
+                # Keep the acknowledged target if the readback itself was lost.
+                observed = command.result if confirmed is None else confirmed
+                if observed is not None:
+                    self.light = observed
+                    self._light_revision += 1
+            notice = self.notice
+            light_notice = notice is not None and len(notice) > 6 and notice[6] == 'light'
+            if confirmed == command.value:
+                if light_notice:
+                    self.notice = None
+            elif notice is None:
+                self.notice = ('Light state unconfirmed', True, time.monotonic(), 'light', None,
+                               'Light state unconfirmed', 'light')
             self._light_preview = None
-            now = time.monotonic()
-            if now < preview[1] and confirmed != command.value:
-                self.notice = ('Light state unconfirmed', True, now, 'light', None, 'Light state unconfirmed', 'light')
             self.command_version += 1
         self.notify()
 
@@ -1317,8 +1346,7 @@ class Moon:
                     if on != kw['on']:
                         raise MoonError('the ACE didn\'t %s' % ('start drying' if kw['on'] else 'stop drying'))
                 elif kind == 'light':
-                    if not self._apply_light(command, kw.pop('after_light')):
-                        continue
+                    self._apply_light(command, kw.pop('after_light'))
                 elif kind == 'firmware_restart':
                     _req('/printer/firmware_restart', 'POST')
                 elif kind == 'refresh':
@@ -1334,13 +1362,16 @@ class Moon:
                     else:
                         _req('/server/files/gcodes/' + urllib.parse.quote(p), 'DELETE')
                     self._schedule_refresh('files')
-                log.info('sent %s %s', kind, kw)
+                if kind != 'light':
+                    log.info('sent %s %s', kind, kw)
                 if kw.get('done'):
                     self.notice = (kw['done'], False, time.monotonic())
             except Exception as e:
                 failed = True
                 self._command_error(key, kind, what, kw, e)
             finally:
+                if kind == 'light':
+                    self._schedule_light_check(command)
                 if priority_job is not None:
                     with self._priority_lock:
                         self.priority_until = time.monotonic() + PRIORITY_STATUS_GRACE

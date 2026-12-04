@@ -2975,7 +2975,7 @@ class App:
             elif not self.dimmed and self.printmode.allow_live(
                     now, immediate=self._wake_pending or attention_changed or pk != self.last_live_pending or
                     self.last_live_commands != self.moon.command_version or
-                    (self.cache.get('tb_l', (None, False))[1] and self.moon.light_pending(now) is None)):
+                    (self.cache.get('tb_l', (None, False))[1] and not self.moon.light_status(now)[1])):
                 self.last_live_pending = pk
                 if not finger:
                     self.last_live_commands = self.moon.command_version
@@ -3227,9 +3227,7 @@ class App:
                     self.setx(key, label, '')
                 else:
                     self.set_formatted(key, label, round(num(temp)), '%d°')
-            pending = self.moon.light_pending(time.monotonic()) if sun is not None else None
-            on = self.moon.light if pending is None else pending.value
-            key = on, pending is not None
+            key = on, pending = self.moon.light_status(time.monotonic()) if sun is not None else (None, False)
             if sun is not None and self.cache.get('tb_l') != key:
                 self.cache['tb_l'] = key
                 self.snapshot_widget_changing(sun)
@@ -4795,18 +4793,23 @@ class App:
                                  sub='Moving…' if moving else direction,
                                  cb=lambda ax=ax, s=s, feed=feed, key=key: self.move_command(
                                      ax, key=key, scripts=['G91', 'G1 %s%d F%d' % (ax, s, feed)],
-                                     after=['G90'], what='Move'))
+                                     after=['G90'], tag='jog', what='Move'))
                     if moving:
                         tap(jog, self.show_jog_busy)
                 else:
                     tile = button(parent, x, y, sw, 72, label, 'dim', size=22, sub=direction)
-                    if hint is not None:
-                        tap(tile, hint)
+                    action = None if printing else self.show_jog_busy if self.moon.busy.get('jog') else hint
+                    if action is not None:
+                        tap(tile, action)
 
     def move_command(self, axis=None, **command):
-        if not self.printing() and not self.moon.busy.get('move') and (axis is None or axis.lower() in self.homed()):
+        homing = self.moon.busy.get('move')
+        if axis is not None and (homing or self.moon.busy.get('jog')):
+            self.show_jog_busy()
+        elif not self.printing() and not homing and (axis is None or axis.lower() in self.homed()):
             self.update_priority(command_pending=True)
-            self.moon.send('gcode', **command)
+            if self.moon.send('gcode', **command) is None and axis is not None:
+                self.show_jog_busy()
 
     def show_jog_busy(self):
         self.moon.notice = ('Wait for the move to finish', False, time.monotonic())
