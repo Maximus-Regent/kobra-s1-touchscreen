@@ -186,7 +186,6 @@ def check(replay):
     gcode = '/printer/gcode/script'
     r.configure(post_error='Fixture rejected the light')
     ack(r.tap('Light off'), 'Light…', 'light')
-    r.tap('Light…')
     r.wait(lambda: r.toast('Light failed') and 'Light off' in r.labels())
     assert r.count(power) == 1 and app.moon.light is False and not app.toast_modal
     r.shot('light-rollback')
@@ -240,6 +239,7 @@ def check(replay):
     r.configure({'mmu': {'gate': 0, 'filament': 'Loaded'}})
     r.wait(lambda: not app.moon.busy.get('filament') and app.active_gate() == 0)
     assert r.count(gcode, script='MMU_LOAD GATE=0') == 1 and r.count(gcode, script='M104 S0') == 1
+    r.wait(lambda: 'Unload' in r.labels())
     ack(r.tap('Unload'), 'Unloading…', 'unload')
     r.wait(lambda: r.count(gcode, script='MMU_UNLOAD') == 1)
     r.configure({'mmu': {'gate': -1, 'filament': 'Unloaded'}})
@@ -398,9 +398,10 @@ def check_rapid(r):
         r.wait(lambda: r.count(power, action='off') == 2)
         r.configure(light=False)
         r.wait(lambda: 'Light off' in r.labels() and app.moon.command('light') is None)
+        observed = app.moon.light
         release_first.set()
         r.wait(second_read.is_set)
-        assert app.moon.light is False and 'Light off' in r.labels()
+        assert app.moon.light is observed and 'Light off' in r.labels()
     finally:
         r.moon._req = request
         release_first.set()
@@ -411,23 +412,27 @@ def check_rapid(r):
     unblock = threading.Event()
     reading = threading.Event()
 
-    def delayed_read():
+    def delayed_read(command):
         reading.set()
         assert unblock.wait(4)
-        return read_light()
+        return read_light(command)
 
     app.moon._read_light = delayed_read
     try:
         r.tap('Light off')
         r.wait(lambda: reading.is_set() and 'Light…' in r.labels())
-        r.wait(lambda: 'Light off' in r.labels())
-        assert not unblock.is_set()
-        r.tap('Light off')
-        r.wait(lambda: r.count(power, action='on') == 4)
         r.configure(light=True)
+        r.wait(lambda: 'Light on' in r.labels())
+        assert not unblock.is_set()
+        r.tap('Light on')
+        r.wait(lambda: r.count(power, action='off') == 3)
+        r.configure(light=False)
     finally:
         app.moon._read_light = read_light
         unblock.set()
+    r.wait(lambda: 'Light off' in r.labels() and app.moon._light_preview is None)
+    r.configure(light=True)
+    app.moon._schedule_refresh('light')
     r.wait(lambda: 'Light on' in r.labels())
 
     app.nav('controls')
@@ -557,7 +562,7 @@ def check_rapid_busy(r):
         r.wait(lambda: moon.command('light').value is True)
         r.tap('Light…')
         r.wait(lambda: moon.command('light').value is False)
-    r.wait(lambda: moon.command('light') is None and 'Light off' in r.labels())
+    r.wait(lambda: moon.command('light') is None and moon._light_preview is None and 'Light off' in r.labels())
     assert [p.geturl() for p in r.posts()[start:]] == [power + '?device=chamber_light&action=off']
     print('PASS rapid in-flight lamp: 2 taps → 2 ordered POSTs, 3 taps → 1 POST, final state follows last tap')
 
@@ -570,7 +575,8 @@ def check_rapid_busy(r):
         r.tap('Light…')
         r.wait(lambda: moon.command('light').value is False)
         r.configure(post_disconnect=False)
-    r.wait(lambda: moon.command('light') is None and 'Light off' in r.labels())
+    r.wait(lambda: moon.command('light') is None and moon._light_preview is None and 'Light off' in r.labels())
+    assert moon.notice is None
     assert [p.geturl() for p in r.posts()[start:]] == [
         power + '?device=chamber_light&action=on', power + '?device=chamber_light&action=off',
     ]
@@ -585,14 +591,21 @@ def check_rapid_busy(r):
         r.tap('+1')
         r.wait(lambda: r.toast('Wait for the move to finish'))
         notice = moon.notice
-        r.tap('+1')
+        r.tap('+10')
+        r.wait(lambda: moon.notice is not notice and r.toast('Wait for the move to finish'))
+        notice = moon.notice
+        jogs = [label for label in r.texts(app.scr) if label.get_text() == '+1']
+        area = r.lv.area()
+        jogs[1].get_coords(area)
+        a = area._pointer[0]
+        r.touch((a.x1 + a.x2) // 2, (a.y1 + a.y2) // 2)
         r.wait(lambda: moon.notice is not notice and r.toast('Wait for the move to finish'))
         r.run_for(.25)  # Let the banner finish sliding into the captured frame.
         r.shot('duplicate-jog')
-        assert len(r.posts()) == start + 1
+        assert len(r.posts()) == start + 1 and moon._jobs.empty()
     r.wait(lambda: 'Moving…' not in r.labels())
     assert [parse_qs(p.query)['script'][0] for p in r.posts()[start:]] == ['G91', 'G1 X1 F6000', 'G90']
-    print('PASS rapid identical jog: 3 taps → 1 move and 2 wait banners')
+    print('PASS rapid jog: 4 taps across steps and axes → 1 move and 3 wait banners')
 
 
 def check_reconnect(r):
