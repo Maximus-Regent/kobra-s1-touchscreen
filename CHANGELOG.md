@@ -51,6 +51,9 @@ Every PR updates the `Unreleased` section.
   refresh eight screen captures, and check documentation media for private metadata during verification.
 - Coalesce Moonraker readings into one live frame, animate progress when it changes, and steady the print ETA.
   Print shows the part fan speed, and pause, resume and completion bypass the live frame delay.
+- Give Files pager arrows separate 64 px touch targets and use an A-to-Z icon for alphabetical sorting.
+- Keep the Start print preview and choice rows in place while filament requirements load.
+- Open the full filename from Start print when the title is shortened.
 
 ### Improved
 

@@ -49,7 +49,7 @@ def main():
     a8 = json.loads((ROOT / "icons.json").read_text(encoding="utf-8"))
     argb = json.loads((ROOT / "icons_argb.json").read_text(encoding="utf-8"))
     assert a8.keys() == argb.keys()
-    assert {"files_48", "unplug_24", "check_16"} <= a8.keys()
+    assert {"files_48", "unplug_24", "check_16", "sort_az_24"} <= a8.keys()
     for size in (24, 28):
         left, right, down = (
             Image.open(previews[f"{name}_{size}"]).getchannel("A") for name in ("back", "fwd", "down"))

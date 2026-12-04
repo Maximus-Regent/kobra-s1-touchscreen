@@ -389,6 +389,7 @@ def readme(fits, sources):
 def main():
     sources = {(name, size): source for name, source in FINAL.items() for size in (24, 28)}
     sources["controls", 28] = "sliders-horizontal-28"
+    sources["sort_az", 24] = "arrow-down-a-z"
     sources.update({(name, 48): source for name, source in EMPTY_STATES.items()})
     sources.update({(name, 16): name for name in ('check', 'circle-alert', 'triangle-alert')})
     sources['log', 24] = 'log'

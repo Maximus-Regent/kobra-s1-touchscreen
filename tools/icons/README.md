@@ -44,7 +44,7 @@ Cairo renders coverage at 16× per axis. A 16×16 box average produces each outp
 | Canvas | Bitmaps | Mean naive | Mean fitted | Reduction |
 | ---: | ---: | ---: | ---: | ---: |
 | 16 | 3 | 0.1705 | 0.1558 | 8.6% |
-| 24 | 54 | 0.0902 | 0.0856 | 5.0% |
+| 24 | 55 | 0.0900 | 0.0855 | 5.0% |
 | 28 | 53 | 0.1668 | 0.1011 | 39.4% |
 | 48 | 6 | 0.1665 | 0.0707 | 57.6% |
 
@@ -128,6 +128,7 @@ Cairo renders coverage at 16× per axis. A 16×16 box average produces each outp
 | `storage` | `hard-drive` | 28 | 0.1665 | 0.0938 | 2.000 | -0.500, +0.000 |
 | `unplug` | `unplug` | 24 | 0.1092 | 0.1092 | 2.000 | +0.000, +0.000 |
 | `unplug` | `unplug` | 28 | 0.1359 | 0.1209 | 2.000 | -0.500, -0.500 |
+| `sort_az` | `arrow-down-a-z` | 24 | 0.0804 | 0.0804 | 2.000 | +0.000, +0.000 |
 | `files` | `folder` | 48 | 0.2148 | 0.0295 | 3.000 | -0.500, +0.500 |
 | `folder-open` | `folder-open` | 48 | 0.1951 | 0.0484 | 3.000 | -0.500, +0.500 |
 | `unplug` | `unplug` | 48 | 0.1210 | 0.0954 | 3.000 | +0.000, -0.500 |
