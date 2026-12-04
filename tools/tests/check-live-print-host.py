@@ -129,13 +129,19 @@ def run(base, work):
     assert app.cur['duration'] == 11, 'The fallback should consume the latest raw duration'
     print('PASS Print fallback: a suppressed reading reaches the UI within the five-second interval')
 
-    assert wells[-1].get_child(0).has_flag(lv.OBJ_FLAG.HIDDEN), 'Loading should show an empty well'
+    assert wells[-1].get_child_count() == 0, 'Loading should show an empty well'
     name = app.cur_file()
     app.moon._meta[name] = {'_revision': (name, 0, 0), 'time': 1750}
     app.moon.meta_ver += 1
     app.moon.notify()
     pump(time.monotonic() + .7)
-    assert not wells[-1].get_child(0).has_flag(lv.OBJ_FLAG.HIDDEN), 'Late metadata should show the no-preview icon'
+    well = wells[-1]
+    placeholder = well.get_child(0)
+    assert placeholder is not None and not placeholder.has_flag(lv.OBJ_FLAG.HIDDEN)
+    label = placeholder.get_child(1)
+    assert lv.ffi.string(lv._lvgl.lv_label_get_text(label._pointer)) == b'No preview'
+    assert all(well.get_child(index).has_flag(lv.OBJ_FLAG.HIDDEN)
+               for index in range(1, well.get_child_count())), 'The real preview must be hidden'
     print('PASS Print thumbnail: late metadata without a preview reveals the placeholder')
 
     def publish(progress, layer, status='printing'):
