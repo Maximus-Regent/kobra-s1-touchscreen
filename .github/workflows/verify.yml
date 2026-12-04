@@ -1,0 +1,113 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      soak:
+        description: Run the longer host resource-growth check
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Repository and host checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      LFS_PATHS: app/**,docs/media/**
+      LFS_CACHE_PREFIX: kobra-lfs-v1-
+    steps:
+      # Use storage outside the checkout so it can be restored before checkout fetches LFS.
+      - name: Restore Git LFS objects
+        id: lfs-cache
+        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ${{ runner.temp }}/kobra-lfs/objects
+          key: ${{ env.LFS_CACHE_PREFIX }}${{ github.sha }}
+          restore-keys: ${{ env.LFS_CACHE_PREFIX }}
+
+      - name: Configure Git LFS
+        run: |
+          git config --global lfs.storage "$RUNNER_TEMP/kobra-lfs"
+          git config --global lfs.fetchinclude "$LFS_PATHS"
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Verify repository
+        run: bash scripts/verify.sh
+
+      - name: Identify the LFS object set
+        id: lfs-key
+        run: |
+          digest=$(git lfs ls-files --long --include="$LFS_PATHS" | LC_ALL=C sort | sha256sum)
+          printf 'key=%s%s\n' "$LFS_CACHE_PREFIX" "${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Save Git LFS objects
+        if: steps.lfs-cache.outputs.cache-matched-key != steps.lfs-key.outputs.key
+        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ${{ runner.temp }}/kobra-lfs/objects
+          key: ${{ steps.lfs-key.outputs.key }}
+
+      - name: Install Python test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/kobra-venv"
+          "$RUNNER_TEMP/kobra-venv/bin/python" -m pip install --only-binary=:all: \
+            cffi==2.0.0 Pillow==12.2.0
+          printf '%s\n' "$RUNNER_TEMP/kobra-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Run unit tests without LVGL
+        run: |
+          python3 -B tools/tests/run-unit-tests.py
+          python3 -B tools/tests/check-live-status.py
+          python3 -B tools/tests/check-stock-watch.py
+          python3 -B tools/tests/check-home-pack.py
+          python3 -B tools/tests/check-native-transitions.py
+          python3 -B tools/tests/check-native-press.py
+
+      - name: Cache host LVGL binding
+        id: host-lvgl
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ${{ runner.temp }}/kobra-host-lvgl
+          key: kobra-host-lvgl-ubuntu24.04-${{ runner.arch }}-${{ hashFiles('scripts/build-host-lvgl.sh') }}
+
+      - name: Build host LVGL binding
+        if: steps.host-lvgl.outputs.cache-hit != 'true'
+        run: bash scripts/build-host-lvgl.sh "$RUNNER_TEMP/kobra-host-lvgl"
+
+      - name: Cache host hero codec
+        id: host-codec
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: native/hero_codec/build/libhero_codec.so
+          key: kobra-host-codec-ubuntu24.04-${{ runner.arch }}-${{ hashFiles('native/hero_codec/build.sh', 'native/hero_codec/fetch-lz4.sh', 'native/hero_codec/hero_codec.c') }}
+
+      - name: Build host hero codec
+        if: steps.host-codec.outputs.cache-hit != 'true'
+        run: bash native/hero_codec/build.sh --host-only
+
+      - name: Run host regressions and screenshot smoke test
+        env:
+          KOBRA_HOST_LVGL: ${{ runner.temp }}/kobra-host-lvgl
+          KOBRA_HERO_CODEC_LIB: ${{ github.workspace }}/native/hero_codec/build/libhero_codec.so
+        run: bash tools/tests/run-host-suite.sh --smoke
+
+      - name: Run optional host soak
+        if: github.event_name == 'workflow_dispatch' && inputs.soak
+        env:
+          KOBRA_HOST_LVGL: ${{ runner.temp }}/kobra-host-lvgl
+          KOBRA_HERO_CODEC_LIB: ${{ github.workspace }}/native/hero_codec/build/libhero_codec.so
+        run: nice -n 19 python3 -B tools/tests/soak.py --check

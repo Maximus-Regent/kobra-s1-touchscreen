@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build the host-only Rinkhals LVGL adapter for the update package smoke import.
+# Build the host-only Rinkhals LVGL binding for package and app checks.
 set -euo pipefail
-binding_dir=${1:?Usage: bash deploy/build-host-lvgl.sh BINDING_DIR}
+binding_dir=${1:?Usage: bash scripts/build-host-lvgl.sh BINDING_DIR}
 build_dir=$(mktemp -d)
 trap 'rm -rf -- "$build_dir"' EXIT
 

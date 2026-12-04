@@ -857,7 +857,7 @@ def compare(output, cases, baseline_ref, current_ref):
     return percentages
 
 
-def failures(current, baseline, max_rss, max_diff, percentages):
+def failures(current, baseline, max_rss, max_diff, percentages, *, smoke=False):
     failed = False
     for case, result in current['cases'].items():
         previous = baseline['cases'][case]['findings'] if baseline else ()
@@ -869,6 +869,9 @@ def failures(current, baseline, max_rss, max_diff, percentages):
             existing = bool(severities) and item['severity'] <= severities[0]
             if existing:
                 severities.popleft()
+            if smoke:
+                print(f'layout {case} {item["check"]}: {item["detail"]}')
+                continue
             prefix = 'existing' if existing else 'FAIL'
             print(f'{prefix} {case} {item["check"]}: {item["detail"]}')
             failed |= not existing
@@ -894,7 +897,9 @@ def failures(current, baseline, max_rss, max_diff, percentages):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--baseline', metavar='GIT_REF', help='compare with a locally available Git ref')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--baseline', metavar='GIT_REF', help='compare with a locally available Git ref')
+    mode.add_argument('--smoke', action='store_true', help='report layout findings without failing on them')
     parser.add_argument('--output', type=Path, help='new output directory (default: unique directory in /tmp)')
     parser.add_argument('--max-rss-mib', type=float, help='fail when the current renderer exceeds this peak RSS')
     parser.add_argument('--max-diff-percent', type=float, help='fail if any case exceeds this pixel change percentage')
@@ -934,7 +939,7 @@ def main():
                                   f'{git.run("rev-parse", "--short", "HEAD")} + working tree')
             print(f'{sum(bool(p) for p in percentages.values())}/{len(percentages)} changed cases · '
                   f'{current["rss_mib"] - baseline["rss_mib"]:+.1f} MiB peak RSS · {output / "contact-sheet.html"}')
-        return failures(current, baseline, args.max_rss_mib, args.max_diff_percent, percentages)
+        return failures(current, baseline, args.max_rss_mib, args.max_diff_percent, percentages, smoke=args.smoke)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         print(f'screens: {error}', file=sys.stderr)
         return 2

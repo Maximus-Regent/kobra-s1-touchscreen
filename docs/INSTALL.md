@@ -374,7 +374,7 @@ temporary directory and fetch public sources. The workflow runs the same build s
 
 ```bash
 host=$(mktemp -d) &&
-bash deploy/build-host-lvgl.sh "$host/binding"
+bash scripts/build-host-lvgl.sh "$host/binding"
 ```
 
 From the verified repo root with `KOBRA_PYTHON311` and `host` set, package the app.
