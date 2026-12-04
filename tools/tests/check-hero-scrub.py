@@ -5,6 +5,7 @@ KOBRA_HOST_LVGL=/path/to/pylv python3 -B tools/tests/check-hero-scrub.py
 KOBRA_HERO_DIR can point to any compatible pack, including a 120-frame fixture.
 """
 import ctypes as c
+import hashlib
 import os
 from pathlib import Path
 import sys
@@ -18,6 +19,7 @@ sys.path[:0] = [os.environ['KOBRA_HOST_LVGL'], str(APP)]
 
 import lvgl as lv
 import hero_codec
+from boot_handoff import BootFrame
 from hero3d import Hero3D, _Pixels
 from hero_layout import HOME_HERO_RECT
 
@@ -213,6 +215,21 @@ def run():
         wait_for(lambda: not hero.variant and hero.timer is None)
         assert hero.ok and len(attempts) == 2 and attempts[1] - attempts[0] >= .25
 
+        # A receipt can reuse the live base or refer to a different boot pose.
+        original = hero.shown
+        for index in (hero.frame, (hero.frame + 1) % hero.assets.count):
+            expected = original if index == original.key[0] else real_decode((index, False, None, None))
+            digest = hashlib.sha256(expected.base.view).hexdigest()
+            assert not hero.adopt_boot_frame(BootFrame(index, 0, '-', '0' * 64))
+            assert hero.adopt_boot_frame(BootFrame(index, 0, '-', digest))
+            assert hero.boot_frozen and not hero.shown.layers and hero.shown.display is None
+            assert hero.shown.base.view == expected.base.view
+            if index == original.key[0]:
+                assert hero.shown.base is original.base
+            hero.frames.decode = real_decode
+            hero.release_boot_frame()
+            wait_for(lambda: not hero.needs_live_frame and hero.timer is None)
+
         def unexpected(key):
             raise RuntimeError('fixture decoder failure')
 
@@ -230,4 +247,4 @@ def run():
 if __name__ == '__main__':
     check_native_codec()
     run()
-    print('Home hero scrub, damage, coast, colour/light switch and memory shed passed')
+    print('Home hero scrub, damage, coast, colour/light switch, boot receipts and memory shed passed')

@@ -7,11 +7,10 @@ import os
 import re
 import time
 
+from files_thumb_layout import BAND, HEIGHT, OUTSIDE, RADIUS, WELL, WIDTH, FallbackPaused, bind_symbol
 from pixel_memory import buffer as pixel_buffer, fill
 
 
-WIDTH, HEIGHT, BAND, RADIUS = 200, 100, 32, 8
-WELL, OUTSIDE = 0x111316, 0x1C1F24
 VISIBLE = re.compile(rb'[\x09-\xff]')
 TRANSPARENT = re.compile(rb'\x00+')
 PARTIAL = re.compile(rb'[\x01-\xfe]+')
@@ -19,16 +18,6 @@ DARK_GAMMA = bytes(round(255 * (value / 255) ** .7) for value in range(256))
 VENDOR_LIB = '/ac_lib/lib/third_lib'
 FALLBACK_CPU_NS = 2_500_000_000
 log = logging.getLogger('ui.files')
-
-
-def bind_symbol(library, name, argtypes, restype):
-    try:
-        symbol = getattr(library, name)
-    except (OSError, AttributeError) as error:
-        raise AttributeError(f'{name}: {error}', name=name) from error
-    symbol.argtypes = argtypes
-    symbol.restype = restype
-    return symbol
 
 
 class LanczosScaler:
@@ -110,10 +99,6 @@ class LanczosScaler:
             return memoryview(backing)[:w * h * 4]
         finally:
             self.free(context)
-
-
-class FallbackPaused(Exception):
-    """The file page changed or input arrived while a tile was in progress."""
 
 
 def _area_axis(channel, width, height, size, *, horizontal, checkpoint):

@@ -1,20 +1,17 @@
 """Background PNG decoding with a bounded cache of display-size LVGL sources."""
-import atexit
-from collections import OrderedDict, deque
+from collections import OrderedDict
 import ctypes as ct
 from dataclasses import dataclass
 from functools import cached_property
 import hashlib
-import json
 import logging
 import mmap
 import os
-import tempfile
 from threading import Lock
 import time
 from types import SimpleNamespace
 
-from files_thumb_pixels import FallbackPaused, HEIGHT, WIDTH, bind_symbol, convert, native_scaler
+from files_thumb_layout import FallbackPaused, HEIGHT, WIDTH, bind_symbol
 from pixel_memory import buffer as pixel_buffer
 from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, available_kib
 
@@ -60,52 +57,6 @@ class PreviewKey:
     @property
     def size(self):
         return self.width * self.height * 4
-
-
-class ThumbnailTrace:
-    """Bounded, opt-in timestamps. Write only after the UI exits."""
-    def __init__(self, path):
-        self.events = deque(maxlen=4096)
-        self.unflushed = deque(maxlen=32)
-        self.flips = {}
-        self.scanout = None
-        self.path = path
-        atexit.register(self.dump)
-
-    def dump(self):
-        with open(self.path, 'w', encoding='utf-8') as output:
-            output.writelines(json.dumps(event) + '\n' for event in self.events.copy())
-
-    def note(self, stage, key, start=None, *, route=None):
-        ns = time.monotonic_ns()
-        self.events.append(dict(ns=ns, stage=stage, key=key, start=start, route=route))
-
-    def publish(self, key, start):
-        self.note('publication', key, start)
-        self.unflushed.append(key)
-
-    def flush(self, scanout):
-        if self.scanout is not scanout:
-            self.flips.clear()
-            self.scanout = scanout
-        if not self.unflushed:
-            return
-        if scanout is None:
-            for key in self.unflushed:
-                self.note('framebuffer', key)
-        else:
-            page = scanout._prepared or scanout._pending
-            if page is None:
-                return
-            self.flips.setdefault(page, []).extend(self.unflushed)
-            for key in self.unflushed:
-                self.note('flush', key)
-        self.unflushed.clear()
-
-    def complete(self, page, timestamp):
-        for key in self.flips.pop(page, ()):
-            self.events.append(dict(ns=timestamp, stage='scanout', key=key))
-
 
 
 class PngImage(ct.Structure):
@@ -159,6 +110,12 @@ class PngDecoder:
         return pixels, png.width, png.height
 
 
+def convert(*args, **kwargs):
+    from files_thumb_pixels import convert as convert_pixels
+
+    return convert_pixels(*args, **kwargs)
+
+
 def lower_worker_priority():
     # On Linux 0 targets this calling thread, preserving the UI's priority.
     os.setpriority(os.PRIO_PROCESS, 0, 19)
@@ -200,7 +157,11 @@ class ThumbnailCache:
         self.failed = OrderedDict()
         self.pending = None
         trace_path = os.environ.get('KOBRA_THUMB_TRACE')
-        self.trace = ThumbnailTrace(trace_path) if trace_path else None
+        self.trace = None
+        if trace_path:
+            from thumb_trace import ThumbnailTrace
+
+            self.trace = ThumbnailTrace(trace_path)
         self.flash = None
         self._reserve_warned = False
         self._memory_warned = False
@@ -611,7 +572,9 @@ class FlashThumbnails:
             total = sum(self._disk.values())
             while total + len(pixels) > FILES_DISK_LIMIT:
                 total -= self._remove(next(iter(self._disk)))
-            with tempfile.NamedTemporaryFile(dir=self.directory, prefix='.files-write-', delete=False) as output:
+            from tempfile import NamedTemporaryFile
+
+            with NamedTemporaryFile(dir=self.directory, prefix='.files-write-', delete=False) as output:
                 temporary = output.name
                 output.write(pixels)
             os.replace(temporary, os.path.join(self.directory, name))
@@ -865,6 +828,8 @@ class FilesThumbnailWindow:
                 self.ready = self.ready | ready
                 on_screen = any(key in ready or key in new_failures for key, _ in active[:count])
                 if on_screen:
+                    if self.trace:
+                        self.trace.note('worker-ready', list(map(files_cache_name, ready)))
                     self.drawn = self._presented = None
                     self._prefetch_at = float('inf')
                     self.ready_revision += 1
@@ -900,19 +865,30 @@ class FilesThumbnailWindow:
                     batch[key] = source, pixels
                 else:
                     misses.append((key, source))
+            if foreground and batch and misses:
+                # Show flash hits while the worker decodes the remaining PNGs.
+                publish(batch, failures)
+                batch = {}
             for key, source in misses:
                 if not wanted_now():
                     delay = min(delay, .15)
                     break
+
+                def wanted_tile():
+                    # Another tile's metadata can replace the window while this
+                    # PNG is decoding. Keep work for the exact source still on screen.
+                    return wanted_now() or (foreground and not self._paused and
+                                            (key, source) in self.visible_entries())
+
                 try:
-                    pixels, primary = self._decode_tile(source, wanted_now, foreground, files_cache_name(key))
+                    pixels, primary = self._decode_tile(source, wanted_tile, foreground, files_cache_name(key))
                 except FallbackPaused:
                     delay = min(delay, .15)
                     break
                 except Exception as error:
                     self._report_error('tile', error, key[0])
                     pixels = None
-                if not wanted_now():
+                if not wanted_tile():
                     delay = min(delay, .15)
                     break
                 if pixels is None:
@@ -968,8 +944,11 @@ class FilesThumbnailWindow:
             return None, False
         if isinstance(sources, str):
             sources = (sources,)
-        if not foreground and native_scaler().scale is None:
-            return None, False
+        if not foreground:
+            from files_thumb_pixels import native_scaler
+
+            if native_scaler().scale is None:
+                return None, False
 
         def admit(kib):
             if not wanted_now():

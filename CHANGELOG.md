@@ -23,6 +23,9 @@ Every PR updates the `Unreleased` section.
   damage in native code to reduce touch-to-screen delay.
 - Bake boot status icons from the touchscreen's shipped icon pack and a fixed loader mask. Rebuild the SSID
   atlas from the shipped Inter font and check the entire boot bundle for drift in the host suite.
+- Defer thumbnail conversion imports until a PNG is needed. Show cached Files tiles while misses decode and
+  keep a visible decode running when another tile's metadata arrives. Release warmed glyphs on the Print screen
+  and reuse or decode only the Home frame pixels needed for boot handoff.
 - Re-render the Home printer hero at 4× supersampling with sharper glass and frame edges, visible build-plate
   grain and a clearer toolhead badge. The 340×428 art shares its layout and 72 angles with the rebaked boot
   player. Both light variants retain live filament colour and the printer's status face. Ship LZ4-HC base frames
