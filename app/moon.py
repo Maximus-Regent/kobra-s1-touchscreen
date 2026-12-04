@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from thumbs import PlatePreviewDeferred, extract_plate_preview
+from thumbs import PLATE_PREVIEW_STAGING, PlatePreviewDeferred, extract_plate_preview
 from moonwire import PING, PONG, TEXT, WebSocket
 from print_tune import PRESET_FACTORS
 from ui_priority import CORE_HEATERS, heaters
@@ -1062,6 +1062,11 @@ class Moon:
 
     def _meta_loop(self):
         _lower_worker_priority()
+        # Only this thread queues plate writes, so startup cleanup cannot race a copy.
+        try:
+            os.unlink(os.path.join(CACHE, PLATE_PREVIEW_STAGING))
+        except OSError:
+            pass
         wait = self._meta_ready.wait
 
         def needs_metadata(revision):

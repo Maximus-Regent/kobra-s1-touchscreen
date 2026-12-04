@@ -13,7 +13,24 @@ sys.path[:0] = [os.environ['KOBRA_HOST_LVGL'], str(APP)]
 
 import hero3d
 from hero3d import Hero3D, _Assets, _FrameReader
+from memory_budget import TINT_START_KIB
 import rich_tints
+import thumb_cache
+
+
+def check_png_reservation():
+    worker_floor_kib = 49 * 1024 + 512
+    remaining = []
+    for workspace_kib in (4608, 9728):
+        for headroom_kib in (worker_floor_kib - 1, TINT_START_KIB - 1, TINT_START_KIB):
+            available = headroom_kib + workspace_kib
+            with patch.object(thumb_cache, 'available_kib', return_value=available):
+                admitted = thumb_cache.admit_tint_safe_png(workspace_kib)
+            if admitted:
+                remaining.append(available - workspace_kib)
+            assert admitted == (headroom_kib == TINT_START_KIB), (workspace_kib, headroom_kib)
+    assert min(remaining) >= worker_floor_kib
+    print(f'PNG admission leaves {min(remaining) / 1024:g} MiB against the 49.5 MiB tint frame floor')
 
 
 def run():
@@ -73,3 +90,4 @@ def run():
 
 if __name__ == '__main__':
     run()
+    check_png_reservation()

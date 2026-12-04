@@ -22,6 +22,7 @@ CACHE_FILE = re.compile(r"[A-Za-z0-9.-]+-[0-9a-f]{16}_-?\d+_\d+x\d+_r\d+_[0-9a-f
 
 
 PLATE_PREVIEW_ATTEMPTS = 3
+PLATE_PREVIEW_STAGING = 'plate-preview.tmp'
 
 
 class PlatePreviewDeferred(Exception):
@@ -88,7 +89,7 @@ def extract_plate_preview(archive, plate, path, wait, validate_plate=None):
         validate_plate = lambda validate: validate(decoder)
 
     directory = os.path.dirname(path)
-    staging = os.path.join(directory, 'plate-preview.tmp')
+    staging = os.path.join(directory, PLATE_PREVIEW_STAGING)
 
     def validate(decoder, entry, width, height):
         if decoder is None:

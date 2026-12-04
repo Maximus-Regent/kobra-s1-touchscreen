@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from files_thumb_layout import FallbackPaused, HEIGHT, WIDTH, bind_symbol
 from pixel_memory import buffer as pixel_buffer
 from kms_display import MEMORY_RECOVER_KIB, MEMORY_SHED_KIB, available_kib
-from memory_budget import TINT_CANCEL_KIB, TINT_RESERVE_KIB
+from memory_budget import TINT_START_KIB
 
 
 MIN_AVAILABLE_KIB = 40 * 1024
@@ -26,9 +26,9 @@ log = logging.getLogger('ui')
 
 
 def admit_tint_safe_png(workspace_kib):
-    # Leave room for a tint child to grow after this sample, even if one
-    # has not started yet. Keep the remaining headroom above its cancel line.
-    return available_kib() >= TINT_CANCEL_KIB + TINT_RESERVE_KIB + workspace_kib
+    # Leave 52 MiB after decode workspace, above the worker's 49.5 MiB
+    # adaptive frame floor (including its zlib workspace).
+    return available_kib() >= TINT_START_KIB + workspace_kib
 
 
 def thumbnail_paths(metadata):
@@ -418,6 +418,8 @@ class ThumbnailCache:
             return self._submit(None, lambda: validate(self.decoder)).result()
         finally:
             self._plate_active = False
+            if self.notify_growth is not None:
+                self.notify_growth()
 
     def enable_files(self, directory, idle, quiet):
         self.flash = FlashThumbnails(directory, self.trace)

@@ -130,6 +130,15 @@ def check_3mf_fallback(work, moon, thumbs):
     assert moon._meta_3mf(path.name, lambda: None) == selected
     assert cached.stat().st_ino == identity
     assert not list(cached.parent.glob('*.tmp'))
+    staging.write_bytes(b'next interrupted copy')
+    client._meta_ready = Event()
+    client._want = SimpleNamespace(get_nowait=Mock(side_effect=StopIteration))
+    with patch.object(moon, '_lower_worker_priority'):
+        try:
+            client._meta_loop()
+        except StopIteration:
+            pass
+    assert not staging.exists()
 
     pack(large.read_bytes())
     fixed = moon._meta_3mf(path.name, lambda: None)
@@ -138,7 +147,7 @@ def check_3mf_fallback(work, moon, thumbs):
     assert Path(fixed['thumb']).read_bytes() == large.read_bytes()
     moon._prune_cache({moon._tag(*fixed['_revision'])})
     assert not cached.exists() and not legacy.exists() and Path(fixed['thumb']).exists()
-    print('3MF preview fallback, flash-free deferral, retry, staging reuse and cache identity passed')
+    print('3MF preview fallback, flash-free deferral, retry, stale staging cleanup and cache identity passed')
 
 
 def check_concurrent_preview_memory(work, moon, thumbs, policy, cache):
@@ -153,7 +162,9 @@ def check_concurrent_preview_memory(work, moon, thumbs, policy, cache):
     tint_running, release_tint = Event(), Event()
     held = {'tint': 0, 'png': 0}
     samples, admitted = [], []
-    initial = policy.TINT_CANCEL_KIB + policy.TINT_RESERVE_KIB + 9728  # Files' 4 MiB source, crop and scratch.
+    files_workspace = 9728  # Files' 4 MiB source, crop and scratch.
+    worker_floor_kib = 49 * 1024 + 512
+    initial = policy.TINT_START_KIB + policy.TINT_RESERVE_KIB + files_workspace
 
     def available():
         return initial - sum(held.values())
@@ -206,18 +217,18 @@ def check_concurrent_preview_memory(work, moon, thumbs, policy, cache):
           patch.object(cache, '_submit', notify_submission),
           ThreadPoolExecutor(max_workers=2) as callers):
         try:
-            tile = cache.submit(decode_tile)
-            assert files_started.wait(5)
             bake = callers.submit(tint)
             assert tint_running.wait(5)
+            tile = cache.submit(decode_tile)
+            assert files_started.wait(5)
             plate = callers.submit(moon._meta_3mf, name, lambda: None, cache.validate_plate)
             assert plate_queued.wait(5) and cache.decode_active()
-            assert admitted == [9728] and not plate.done()
+            assert admitted == [files_workspace] and not plate.done()
             release_files.set()
             assert tile.result(timeout=5)[0] is not None
             assert plate.result(timeout=5)['thumb_w'] == 1024
-            assert admitted == [9728, 4608] and min(samples) >= policy.HARD_KIB
-            with patch.object(thumbs, 'available_kib', return_value=policy.TINT_CANCEL_KIB):
+            assert admitted == [files_workspace, 4608] and min(samples) >= worker_floor_kib
+            with patch.object(thumbs, 'available_kib', return_value=policy.TINT_START_KIB + files_workspace - 1):
                 try:
                     cache.submit(decode_tile).result(timeout=5)
                 except thumbs.FallbackPaused:
