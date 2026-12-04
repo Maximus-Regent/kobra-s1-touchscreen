@@ -68,6 +68,8 @@ Every PR updates the `Unreleased` section.
   action a short caption that stays in place while a setting is pending.
 - Clarify live Print progress with a finishing state, a day on overnight estimates, and separate heat-up labels.
   Keep the progress marker inside the bar and use the same percentages on Home and Print.
+- Show Heating, Printing and Paused at a fixed position on Home, and keep material family and grade visible
+  on Home, Filament, Start, the slot picker and Print.
 
 - Fit Home print progress and time remaining on two fixed lines with 16 px of card padding.
 - Skip five-second telemetry refreshes on idle browse tabs. Keep the fallback during an active print or on Done.
