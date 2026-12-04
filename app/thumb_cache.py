@@ -563,19 +563,19 @@ class FlashThumbnails:
         try:
             with os.scandir(self.directory) as entries:
                 for entry in entries:
-                    if entry.name.startswith('.files-write-') and entry.is_file(follow_symlinks=False):
-                        os.unlink(entry.path)
-                    if entry.name.endswith('.xrgb') and entry.is_file(follow_symlinks=False):
-                        stem = entry.name[:-5]
-                        if len(stem) == 40 and all(c in '0123456789abcdef' for c in stem):
-                            # Older bakes used an unversioned digest as the filename.
-                            try:
-                                os.unlink(entry.path)
-                                continue
-                            except FileNotFoundError:
-                                continue
-                        stat = entry.stat(follow_symlinks=False)
-                        existing.append((stat.st_mtime_ns, entry.name, stat.st_size))
+                    temporary = entry.name.startswith('.files-write-')
+                    if not (temporary or entry.name.endswith('.xrgb')) or not entry.is_file(follow_symlinks=False):
+                        continue
+                    stem = entry.name[:-5]
+                    if temporary or (len(stem) == 40 and all(c in '0123456789abcdef' for c in stem)):
+                        # Partial writes and unversioned bakes are never cache hits.
+                        try:
+                            os.unlink(entry.path)
+                        except OSError:
+                            pass
+                        continue
+                    stat = entry.stat(follow_symlinks=False)
+                    existing.append((stat.st_mtime_ns, entry.name, stat.st_size))
         except FileNotFoundError:
             pass
         self._disk = {name: size for _, name, size in sorted(existing)}
