@@ -3759,7 +3759,8 @@ class App:
             total = len(self.moon.files)
             pages = max(1, (total + FILES_PAGE_SIZE - 1) // FILES_PAGE_SIZE)
             loading = not total and not self.moon.files_ready
-            toolbar = total, self.sort, self.files_page, pages, loading
+            ip = self.moon.net.get('ip') if not total and not loading else None
+            toolbar = total, self.sort, self.files_page, pages, loading, ip
             changed = toolbar != previous
             if changed:
                 self.setx('files_count', count, '%d file%s' % (total, '' if total == 1 else 's'))
@@ -3767,6 +3768,7 @@ class App:
                 self.setx('files_number', number, '%d / %d' % (self.files_page + 1, pages))
                 if not total:
                     self.setx('files_empty_heading', heading, 'Loading files…' if loading else 'No print files yet')
+                    self.setx('files_empty_hint', hint, SLICER_HINT.replace('the printer', ip) if ip else SLICER_HINT)
                     files_hidden(hint, loading)
                 files_hidden(empty, total != 0)
                 files_hidden(count, not total)
@@ -4206,24 +4208,25 @@ class App:
             for i, g in enumerate(gates):
                 o = box(parent, 3 + i * pitch, 3, bw, height - 6, bg=S2 if g['ok'] else DIM, r=R_CARD,
                         outline=TX if i == selected else None)
-                spool(o, (bw - 56) // 2, 12, 56, g['c'] if g['ok'] else None, empty=not g['ok'],
+                spool(o, (bw - 40) // 2, 8, 40, g['c'] if g['ok'] else None, empty=not g['ok'],
                       surface=S2, pressed=S3 if g['ok'] else None)
-                text(o, 'Slot %d' % (i + 1), 0, 68, 'label', TX if g['ok'] else TX3, width=bw, align='center')
+                text(o, 'Slot %d' % (i + 1), 0, 52, 'label', TX if g['ok'] else TX3, width=bw, align='center')
                 match = slot_match(want, color, g)
                 detail, fg = {'match': ('Matches', OK), 'different_color': ('Color differs', WARN),
-                              'mismatch': ('Material differs', WARN), 'empty': ('Empty', TXOFF)}.get(match, ('Check spool', TX2))
+                              'mismatch': ('Type differs', WARN), 'empty': ('Empty', TXOFF)}.get(match, ('Check spool', TX2))
                 if g['ok']:
-                    name = color_name(g['c']) if not g.get('color_missing') else ''
-                    text(o, ' '.join(filter(None, (name, g['mat']))), 4, 68 + lh('label'), 'caption', TX2,
-                         width=bw - 8, align='center')
-                detail_y = 68 + lh('label') + lh('caption')
+                    text(o, g['mat'], G, 52 + lh('label'), 'caption', TX2, width=bw - 2 * G, align='center')
+                    if not g.get('color_missing'):
+                        text(o, color_name(g['c']), G, 52 + lh('label') + lh('caption'), 'caption', TX2,
+                             width=bw - 2 * G, align='center')
+                detail_y = 52 + lh('label') + 2 * lh('caption')
                 if match == 'match':
                     detail_w = measure(detail, 'caption')
                     detail_x = (bw - detail_w - 4 - 16) // 2
                     text(o, detail, detail_x, detail_y, 'caption', fg)
                     icon(o, 'check', detail_x + detail_w + 4, detail_y + (lh('caption') - 16) // 2, 16, fg)
                 else:
-                    text(o, detail, 4, detail_y, 'caption', fg, width=bw - 8, align='center')
+                    text(o, detail, G, detail_y, 'caption', fg, width=bw - 2 * G, align='center')
                 if g['ok']:
                     tap(o, lambda i=i: self.choose_slot(path, tool, i, close), S3)
 
@@ -4521,8 +4524,10 @@ class App:
                 button(parent, 0, 0, bw, ACT_H, 'Load', 'dim', 'load',
                        sub='already loaded' if loaded else 'slot is empty')
             else:
-                sub = 'Unloads slot %d' % (active + 1) if active is not None and active != slot else 'heats nozzle'
-                button(parent, 0, 0, bw, ACT_H, 'Load', 'pri', 'load', sub=sub, cb=lambda: self.filament_op(slot))
+                swap = active is not None and active != slot
+                title = 'Load slot %d' % (slot + 1) if swap else 'Load'
+                sub = 'Slot %d out first' % (active + 1) if swap else 'heats nozzle'
+                button(parent, 0, 0, bw, ACT_H, title, 'pri', 'load', sub=sub, cb=lambda: self.filament_op(slot))
             if not can_unload:
                 button(parent, bw + G, 0, bw, ACT_H, 'Unload', 'dim', 'unload',
                        sub='nothing loaded' if active is None else 'other slot loaded')
