@@ -17,9 +17,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Event, Thread
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import quote, urlencode
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 
@@ -125,6 +127,7 @@ class Renderer:
         self.cases = {}
         self.clock = Clock()
         self.network_attempts = []
+        self.catalogue_trace = []
         self.contact = (0, 0, 0)
 
     def block_network(self, event, _args):
@@ -205,6 +208,8 @@ class Renderer:
         items = [{'path': path, 'modified': EPOCH - 60 * i, 'size': 400_000 + i} for i, path in enumerate(paths)]
         moon.files, moon.files_ready = items, True
         moon.files_loaded = True
+        if hasattr(moon, 'files_failed'):
+            moon.files_failed = moon.files_retrying = False
         moon.files_ver += 1
         moon._by_path = {record['path']: record for record in items}
         moon._meta = {
@@ -548,9 +553,21 @@ class Renderer:
         paths = [record['path'] for record in moon.files]
         self.files([])
         moon.files_ready = moon.files_loaded = False
-        self.shot('print-done-files-pending', 'done', labels=('Print again',))
+        supports_retry = hasattr(moon, 'retry_files')
+        pending = ('Checking for the original file',) if supports_retry else ()
+        self.shot('print-done-files-pending', 'done', labels=('Print again', *pending))
+        if supports_retry:
+            self.assert_rerun_target(enabled=False)
+        seen = app.done_seen
+        self.tap(204, 428)
+        assert app.view[1] == ('done' if supports_retry else 'start')
+        if not supports_retry:
+            self.label('That file is gone')
+            app.done_seen = seen
+            app.render()
+        self.catalogue_trace.append(f'Pending Print again tap → {app.view[1] if supports_retry else "start (file gone)"}')
 
-        def request(path, **_kwargs):
+        def reply(path):
             if path == '/server/files/list':
                 if fail_read:
                     raise OSError('Fixture file list unavailable')
@@ -558,18 +575,35 @@ class Renderer:
             assert path == '/server/history/list', path
             return {'result': {'jobs': []}}
 
-        with patch.object(self.moon, '_req', request), patch.object(moon, '_scan_local_files', quiet):
+        with patch.object(self.moon, '_req', self.catalogue_request('Done', reply)), \
+                patch.object(moon, '_scan_local_files', quiet):
             fail_read = True
             moon.refresh_files()
-            self.shot('print-done-files-failed', 'done', labels=('Print again',))
+            failed = ('Couldn’t check the original file',) if supports_retry else ()
+            self.shot('print-done-files-failed', 'done', labels=('Print again', *failed))
+            if supports_retry:
+                self.assert_rerun_target(enabled=False)
             fail_read = False
             moon.refresh_files()
         self.shot('print-done-missing', 'done', labels=('Original file', 'unavailable'))
+        if supports_retry:
+            self.assert_rerun_target(enabled=False)
+            self.tap(494, 428)
+            assert app.view[1] == 'files'
+            app.done_seen = seen
+            app.render()
         self.files(paths)
         self.shot('print-done-restored', 'done', labels=('Print again',))
+        if supports_retry:
+            self.assert_rerun_target(enabled=True)
+            self.tap(204, 428)
+            assert app.view[1] == 'start' and app.start_file == JOB
+            app.done_seen = seen
+            app.render()
         self.print_live_cases()
         self.thumbnail_cases()
         self.filename_cases()
+        self.catalogue_cases()
 
     def filename_cases(self):
         app = self.app
@@ -614,6 +648,94 @@ class Renderer:
             self.shot(f'filename-duplicate-name-{suffix}', 'start', overlay=True, labels=(path,) if updated else ())
             app.close_overlay()
         self.hold_shots('start', 'delete-duplicate-name', 'Delete')
+
+    def assert_rerun_target(self, *, enabled):
+        # The topic label is nested in the button's text column.
+        action = self.label('Print again').get_parent().get_parent()
+        assert self.layout.rect(action) == (16, 392, 392, 464)
+        assert action.has_flag(self.lv.OBJ_FLAG.CLICKABLE) == enabled
+
+    def catalogue_request(self, scenario, reply):
+        def request(path, method='GET', params=None, **_kwargs):
+            query = '?' + urlencode(params, quote_via=quote) if params else ''
+            self.catalogue_trace.append(f'{scenario} {method} {path}{query}')
+            return reply(path)
+        return request
+
+    def catalogue_cases(self):
+        app, moon = self.app, self.app.moon
+        supports_retry = hasattr(moon, 'retry_files')
+        self.state(printer_state())
+        app._dismiss_done()
+        self.files([])
+        moon.files_ready = moon.files_loaded = False
+        app.nav('files')
+        self.shot('files-catalogue-loading', 'files', labels=('Loading files',))
+        response = None
+        started, release, finished = Event(), Event(), Event()
+
+        def reply(path):
+            if path == '/server/history/list':
+                return {'result': {'jobs': []}}
+            assert path == '/server/files/list', path
+            if response is None:
+                raise self.moon.MoonReplyError('Fixture incomplete file-list reply')
+            if supports_retry and hold_retry:
+                started.set()
+                assert release.wait(5), 'Retry did not complete'
+            return {'result': response}
+
+        hold_retry = False
+        with patch.object(self.moon, '_req', self.catalogue_request('Files', reply)), \
+                patch.object(moon, '_scan_local_files', quiet), patch.object(moon, '_read_net', quiet):
+            moon.refresh_files()
+            expected_failure = ('Couldn’t load files', 'Retry') if supports_retry else ('No print files yet',)
+            self.shot('files-catalogue-failed', 'files', labels=expected_failure)
+            self.state(printer_state(stale=True))
+            self.shot('files-catalogue-offline', 'files',
+                      labels=('Printer connection unavailable',) if supports_retry else ('No print files yet',))
+            if supports_retry:
+                moon.retry_files()
+                assert not moon.files_retrying
+            self.state(printer_state())
+            response = [{'path': JOB.replace('.gcode.3mf', '.gcode'), 'modified': EPOCH, 'size': 400_000}]
+
+            if supports_retry:
+                listing = moon.refresh_files
+
+                def refresh(**kwargs):
+                    listing(**kwargs)
+                    finished.set()
+
+                # Start the real worker only after the host captures the pre-dispatch state.
+                with moon._refresh:
+                    moon._refresh_work.clear()
+                self.tap(452, 384)
+                moon.retry_files()
+                assert moon._refresh_work == {'files_retry'}
+                hold_retry = True
+                start = len(self.catalogue_trace)
+                with patch.object(moon, 'refresh_files', refresh):
+                    moon._background.set()
+                    Thread(target=self.moon.Moon._refresh_loop, args=(moon,), daemon=True).start()
+                    try:
+                        assert started.wait(5), 'Retry never reached the file-list request'
+                        moon.retry_files()
+                        assert not moon._refresh_work
+                        self.shot('files-catalogue-retrying', 'files', labels=('Loading files',))
+                    finally:
+                        release.set()
+                    assert finished.wait(5), 'Retry worker did not publish its result'
+                assert self.catalogue_trace[start:] == ['Files GET /server/files/list?root=gcodes']
+            else:
+                self.shot('files-catalogue-retrying', 'files', labels=expected_failure)
+                moon.refresh_files()
+            self.shot('files-catalogue-recovered', 'files', labels=('Lift handle',))
+
+            response = None
+            moon.refresh_files()
+            self.shot('files-catalogue-retained', 'files',
+                      labels=('Lift handle', 'Load failed', 'Retry') if supports_retry else ('Lift handle',))
 
     def print_live_cases(self):
         self.state(printer_state())
@@ -789,7 +911,8 @@ def render_worker(source, output):
                 (output / path.name).write_bytes(path.read_bytes())
         tracebacks = sum(path.read_text(encoding='utf-8').count('Traceback (most recent call last)')
                          for path in output.glob('app.log*'))
-        data = {'cases': renderer.cases, 'tracebacks': tracebacks, 'network_attempts': renderer.network_attempts}
+        data = {'cases': renderer.cases, 'tracebacks': tracebacks, 'network_attempts': renderer.network_attempts,
+                'catalogue_trace': renderer.catalogue_trace}
         (output / 'audit.json').write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
         rss = {'rss_mib': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024}
         (output / 'metrics.json').write_text(json.dumps(rss, indent=2) + '\n', encoding='utf-8')
