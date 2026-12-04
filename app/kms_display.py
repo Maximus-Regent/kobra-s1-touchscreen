@@ -55,6 +55,7 @@ MEMORY_SHED_KIB = 66 * 1024
 MEMORY_RECOVER_KIB = 70 * 1024
 MIRROR_IDLE = .5
 MIRROR_MAX_AGE = 2.0
+MIRROR_TOUCH_MAX_AGE = 10.0
 MAX_STALE_RECTS = 16
 DRM_ERRORS = (OSError, RuntimeError)
 NATIVE_RAIL = os.environ.get('KOBRA_NATIVE_RAIL', '1') != '0'
@@ -357,6 +358,7 @@ class Scanout:
         if self._copy_damage is None and not _damage_fallback_logged:
             logging.getLogger(__name__).warning('Native KMS damage copy unavailable; using the Python fallback')
             _damage_fallback_logged = True
+        # A truthy token remains stable for one contact so each drag gets its own grace period.
         self._touching = touching
         self._fb0 = self._pixels = None
         self._device = Display()
@@ -369,6 +371,7 @@ class Scanout:
         self._painting_transition = False
         self._mirror_dirty = False
         self._mirror_since = None
+        self._mirror_touch = self._mirror_touch_at = None
         self._shadow_page = None
         self._mirror_at = None
         self._mirror_damage = [FULL_FRAME]
@@ -729,12 +732,14 @@ class Scanout:
         if self._painting_transition:
             return
         now = time.monotonic()
-        deadline = self.flip_deadline if self._pending is not None else self._mirror_deadline
-        if deadline is not None and now >= deadline:
+        mirror = self._mirror_deadline
+        if mirror is not None and now >= mirror:
             if self._pending is not None:
+                # At the touch cap, let the queued shadow reach confirmed scanout.
                 self.wait_idle()
-            else:
-                self._mirror_front()
+            self._mirror_front()
+        elif (deadline := self.flip_deadline) is not None and now >= deadline:
+            self.wait_idle()
         if self._transition is not None:
             if self.native_transition:
                 return  # Native presentation prepares and submits its own pages.
@@ -946,10 +951,20 @@ class Scanout:
 
     @property
     def _mirror_deadline(self):
-        # Leave overdue work armed for release without spinning the event loop
-        # on an expired deadline while a contact is active.
-        if self._mirror_at is not None and (self._touching is None or not self._touching()):
+        if not self._mirror_dirty:
+            return None
+        contact = self._touching() if self._touching is not None else None
+        if not contact:
+            self._mirror_touch = None
             return self._mirror_at
+        if contact is not self._mirror_touch:
+            self._mirror_touch = contact
+            self._mirror_touch_at = time.monotonic() + MIRROR_TOUCH_MAX_AGE
+        # Only arm the cap when the latest frame has cached pixels. This keeps
+        # an overdue mirror from spinning on native transitions or external pages.
+        latest = self._prepared or self._pending or self._front
+        if self._transition is None and not self._damage and latest is not None and latest is self._shadow_page:
+            return self._mirror_touch_at
         return None
 
     def _mirror_front(self, *, shutdown=False):
@@ -969,6 +984,7 @@ class Scanout:
         self._mirror_damage.clear()
         self._mirror_dirty = False
         self._mirror_since = None
+        self._mirror_touch = None
 
     def _copy(self, page, offset, width, height):
         if self._copy_damage is not None:
