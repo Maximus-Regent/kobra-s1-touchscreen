@@ -314,11 +314,12 @@ def _alpha_box(alpha, width, check=lambda: None):
         if y % 16 == 0:
             check()
         row = y * width
-        scan = alpha[row:row + width]
-        edge = VISIBLE.search(scan)
+        # A row view kept by a cancellation traceback would pin the
+        # mapping while convert() tries to close it.
+        edge = VISIBLE.search(alpha, row, row + width)
         if edge is not None:
-            x0 = min(x0, edge.start())
-            x1 = max(x1, width - VISIBLE.search(bytes(scan)[::-1]).start())
+            x0 = min(x0, edge.start() - row)
+            x1 = max(x1, width - VISIBLE.search(bytes(alpha[row:row + width])[::-1]).start())
     return x0, y0, x1, y1
 
 
@@ -430,7 +431,8 @@ def _flatten(pixels, source_width, box, well, check, *, native=None):
             check()
         view[row * row_bytes:(row + 1) * row_bytes] = pixels[yy + x0 * 4:yy + x1 * 4]
     with pixel_buffer(size // 4) as alpha:
-        copy_alpha(memoryview(alpha), view[:size], check)
+        with memoryview(alpha) as alpha_view:
+            copy_alpha(alpha_view, view[:size], check)
         curve = _dark_curve(crop, alpha, x1 - x0, check)
         transparent = well[:3] + (b'\0' if curve is not None else b'\xff')
         for run_number, run in enumerate(TRANSPARENT.finditer(alpha)):
