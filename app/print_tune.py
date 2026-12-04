@@ -4,6 +4,7 @@ import math
 
 SPEED_PRESETS = (50, 75, 100, 125, 150)
 PRESET_FACTORS = frozenset(percent / 100 for percent in SPEED_PRESETS)
+RECEIPT_SECONDS = 6.0  # Match the command error banner's reading window.
 RECEIPTS = {
     'pending': 'Setting %d%%…',
     'failed': 'Couldn’t set %d%%',
@@ -29,7 +30,14 @@ def request_speed(app, percent, close):
     close()
 
 
-def feedback(app, factor):
+def receipt_deadline(app):
+    request = app.speed_request
+    if request is not None and request[0] == app.print_seq and request[2].finished:
+        return request[2].finished_at + RECEIPT_SECONDS
+    return math.inf
+
+
+def feedback(app, factor, now):
     request = app.speed_request
     if request is None:
         return None, ''
@@ -39,10 +47,11 @@ def feedback(app, factor):
         return None, ''
     if not command.finished:
         return percent, 'pending'
-    # POST success acknowledges the request. Only subscription telemetry
-    # can establish the current speed or select a preset. A matching change
-    # in telemetry can also resolve an ambiguous failure such as a lost reply.
-    if factor == percent / 100 and (not command.failed or factor != previous):
+    # A changed live value supersedes the finished receipt, including when
+    # a lost reply was followed by telemetry confirming the requested speed.
+    changed = factor is not None and factor != previous
+    confirmed = not command.failed and factor == percent / 100
+    if changed or confirmed or now >= command.finished_at + RECEIPT_SECONDS:
         app.speed_request = None
         return None, ''
     return percent, 'failed' if command.failed else 'sent'
@@ -58,11 +67,11 @@ def fit_print_caption(button):
     button.subtitle.set_long_mode(lv.LABEL_LONG_MODE.DOTS)
 
 
-def update_print_caption(app, label, state):
+def update_print_caption(app, label, state, now):
     from ui_type import BAD, TX2, lv_color
 
     factor = speed_factor(state)
-    percent, phase = feedback(app, factor)
+    percent, phase = feedback(app, factor, now)
     if phase == 'pending':
         caption = '%d%%…' % percent
     elif phase == 'failed':
@@ -85,10 +94,10 @@ def speed_labels(panel):
     return current, status
 
 
-def update_speed_labels(app, current, status, factor):
+def update_speed_labels(app, current, status, factor, now):
     from ui_type import BAD, TX2, lv_color
 
-    percent, phase = feedback(app, factor)
+    percent, phase = feedback(app, factor, now)
     caption = 'Current unavailable' if factor is None else 'Current %d%%' % round(factor * 100)
     changed = current.get_text() != caption
     if changed:

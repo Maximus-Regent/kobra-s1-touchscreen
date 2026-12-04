@@ -41,6 +41,10 @@ def check(r, *, wire_only=False):
         if not wire_only:
             r.wait(lambda: set(labels).issubset(r.labels(app.overlay)))
 
+    def hidden(label):
+        if not wire_only:
+            r.wait(lambda: label not in r.labels(app.overlay))
+
     def close_tune():
         r.tap('Close', root=app.overlay)
         r.wait(lambda: app.overlay is None)
@@ -107,23 +111,15 @@ def check(r, *, wire_only=False):
             replies[1].set()
             r.wait(lambda: newer.finished)
             assert newer.failed == (outcomes[1] != 'ok')
-            if newer.failed:
-                show('Current %d%%' % confirmed, 'Couldn’t set %d%%' % latest)
-                close_tune()
-                show('Set failed')
-                open_tune()
-                show('Current %d%%' % confirmed, 'Couldn’t set %d%%' % latest)
-                if outcomes[1] == 'lost':
-                    speed(latest)
-                    show('Current %d%%' % latest)
-                    if not wire_only:
-                        assert 'Couldn’t set %d%%' % latest not in r.labels(app.overlay)
+            receipt = ('Couldn’t set %d%%' if newer.failed else 'Sent %d%% · waiting for printer') % latest
+            if confirmed == 95:
+                show('Current 95%', receipt)
             else:
-                show('Current %d%%' % confirmed, 'Sent %d%% · waiting for printer' % latest)
+                hidden(receipt)
+            if outcomes[1] != 'reject':
                 speed(latest)
                 show('Current %d%%' % latest)
-                if not wire_only:
-                    assert 'Sent %d%% · waiting for printer' % latest not in r.labels(app.overlay)
+                hidden(receipt)
             close_tune()
             r.app.dismiss_toast()
             trace[start]['release_ms'] = round((trace[start]['at'] - first_release) * 1000, 1)
@@ -132,8 +128,46 @@ def check(r, *, wire_only=False):
             for reply in replies:
                 reply.set()
             r.moon._req = request
+    if not wire_only:
+        # Reproduce the review probe's 125% → request 150% → external 80%
+        # sequence for both outcomes, then withhold readback entirely.
+        for rejected in (False, True):
+            summary = 'Set failed' if rejected else '150% sent'
+            receipt = 'Couldn’t set 150%' if rejected else 'Sent 150% · waiting for printer'
+            for external in (True, False):
+                speed(125)
+                r.configure(post_delay_ms=300, post_disconnect=False,
+                            post_error='Fixture rejected speed' if rejected else None)
+                open_tune()
+                _, command = select(150)
+                r.wait(lambda: command.finished)
+                show(summary)
+                if external or rejected:
+                    open_tune()
+                    show('Current 125%', receipt)
+                if external:
+                    speed(80)
+                    show('Current 80%')
+                    hidden(receipt)
+                else:
+                    publish = moon._publish_state
+                    moon._publish_state = lambda _state: None
+                    try:
+                        r.wait(lambda: receipt not in r.labels(app.overlay) if rejected
+                               else '125%' in r.labels(), timeout=7)
+                        elapsed = monotonic() - command.finished_at
+                        assert 5.9 <= elapsed <= 6.7, elapsed
+                    finally:
+                        moon._publish_state = publish
+                if app.overlay is not None:
+                    close_tune()
+                show('80%' if external else '125%')
+                hidden(summary)
+                r.app.dismiss_toast()
     assert [p.geturl() for p in r.posts()] == expected
     print('PASS seed 11: 6 request pairs, 12 FIFO POSTs, delayed, lost and rejected replies')
+    if not wire_only:
+        print('PASS sent and failed receipts clear on external speed changes or after six seconds without telemetry')
     return trace
 
 

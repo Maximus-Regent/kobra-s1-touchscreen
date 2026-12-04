@@ -2776,6 +2776,8 @@ class App:
             deadline = self.moon.priority_until
         if now < (light_deadline := self.moon.light_deadline) < deadline:
             deadline = light_deadline
+        if self.view == VIEWS['print'] and now < (tune_deadline := print_tune.receipt_deadline(self)) < deadline:
+            deadline = tune_deadline
         for target, command in self.targets.values():
             if (target > 0 or view == BROWSE_VIEWS['controls']) and now < (due := command.started + 4) < deadline:
                 deadline = due
@@ -2954,6 +2956,7 @@ class App:
             elif not self.dimmed and self.printmode.allow_live(
                     now, immediate=self._wake_pending or attention_changed or pk != self.last_live_pending or
                     self.last_live_commands != self.moon.command_version or
+                    (want == VIEWS['print'] and print_tune.receipt_deadline(self) <= now) or
                     (self.cache.get('tb_l', (None, False))[1] and not self.moon.light_status(now)[1])):
                 self.last_live_pending = pk
                 if not finger:
@@ -5157,7 +5160,7 @@ class App:
             if warm:
                 p = max(0, min(1, actual / target)) if target > 0 else 0
             self.set_formatted('pct', pct, heat_percent(p) if warm else print_percent(p), '%d%%')
-            print_tune.update_print_caption(self, tune.subtitle, st)
+            print_tune.update_print_caption(self, tune.subtitle, st, time.monotonic())
             phase = self.print_seq, starting, name if warm else None, paused, finishing
             # Keep the temperature readout and its bar in the same LEAN refresh during warm-up.
             lean_heating = warm and self.printmode.lean
@@ -5269,7 +5272,7 @@ class App:
 
         def refresh():
             sf = print_tune.speed_factor(self.st())
-            changed = print_tune.update_speed_labels(self, current, status, sf)
+            changed = print_tune.update_speed_labels(self, current, status, sf, time.monotonic())
             for v, region in presets:
                 selected = sf == v / 100
                 waiting = self.moon.command(('speed', v)) is not None

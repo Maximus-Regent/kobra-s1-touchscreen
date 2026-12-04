@@ -293,6 +293,7 @@ def check(replay):
     r.wait(lambda: 'Pause' in r.labels())
 
     r.configure({'gcode_move': {'speed_factor': 1.25}})
+    r.wait(lambda: app.moon.state.get('gcode_move', {}).get('speed_factor') == 1.25)
     r.tap('Tune')
     r.wait(lambda: app.overlay is not None)
     ack(r.tap('75%', root=app.overlay), '75%…', 'print speed')

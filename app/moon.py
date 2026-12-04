@@ -1406,6 +1406,8 @@ class Moon:
     def _finish_command(self, key, command, failed, tag=None):
         with self._command_lock:
             command.failed = failed
+            if isinstance(key, tuple) and key[:1] == ('speed',):
+                command.finished_at = time.monotonic()
             command.finished = True
             if self._commands.get(key) is command:
                 self._commands.pop(key)
