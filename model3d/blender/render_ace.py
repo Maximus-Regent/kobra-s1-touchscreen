@@ -376,17 +376,21 @@ def spool_flanges(color, rough, bevel_mm):
 if (A.lid_t, A.lid_haze) != (0.34, 0.06):
     lid_glass(A.lid_t, A.lid_haze)
 if not A.still:
-    # Optical sizing keeps the lettering and orange badge readable at panel scale.
+    # Optical sizing for the fascia wordmark at panel scale.
     logo = bpy.data.objects["ACE_Logo"]
     logo.location.x -= 0.003
     logo.data.size *= 1.7
     logo.data.offset = 0.00011
-    pro = bpy.data.objects["ACE_LogoPro"].data
-    pro.size *= 1.5
-    pro.offset = 0.00008
+    # Keep the badge inside the flat fascia and give the upright, heavier type room vertically.
     badge = bpy.data.objects["ACE_LogoProBox"]
     badge.scale.x *= 1.45
-    badge.scale.y *= 1.45
+    badge.scale.y *= 1.95
+    pro = bpy.data.objects["ACE_LogoPro"]
+    pro.scale.x *= 0.93
+    pro.data.size *= 2.55
+    pro.data.shear = 0.0
+    pro.data.offset = 0.00028
+    pro.data.materials[0] = C.principled("ACE_BadgeInk", color=C.srgb("#121212"), rough=0.72, spec=0.15)
 bpy.context.view_layer.update()
 
 

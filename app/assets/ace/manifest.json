@@ -313,7 +313,7 @@
   "layers": "bases + NORMAL patch RGB (masks / LEDs / alpha linear)",
   "zlib_growth_pct": -44.9
  },
- "base_bytes": 66984,
+ "base_bytes": 67159,
  "mask_format": "a8-zlib",
  "patch_format": "argb8888-zlib",
  "formats": {
@@ -321,6 +321,6 @@
   "a8-zlib": "zlib(level 9) of the cropped 8-bit mask (w*h bytes); the runtime expands it into the alpha of an ARGB8888 buffer pre-filled with 0xFF, recolour = the colour, recolor_opa 255, ADDITIVE",
   "argb8888-zlib": "zlib(level 9) of the cropped patch as ARGB8888 (B,G,R,A, straight alpha, RGB = 0 where A = 0), blend NORMAL, drawn before the masks"
  },
- "pack_id": "98d8d1fbcd04fff287bf17c349a7d2f2bb5e49b815973d12338c5e1516ade2ad",
+ "pack_id": "aec7474d8a461f9f107d8c806c57ad95577d16f4c39b6bce0636626ccec38b87",
  "packed_from": "../panel-master"
 }

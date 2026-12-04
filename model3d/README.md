@@ -67,8 +67,11 @@ The LZ4 conversion changes only the base frame encoding. Each base frame has a C
 in `frames[*].crc32`. The filament and display layers keep their existing zlib payloads and frame-relative
 coordinates.
 
+The 384×296 panel render uses optically sized fascia lettering. The `PRO` lettering projects to about 6 px
+high before filtering and uses dark matte ink to hold contrast through the RGB666 finish.
+
 To render the ACE at native 4K for media, run this from `model3d/`. The still uses the scene’s filament
-colours and physical winding pitch.
+colours, physical winding pitch and original fascia proportions.
 
 ```sh
 blender -b -P blender/render_ace.py -- --require-gpu --still /path/to/ace-front-4k.png
