@@ -83,6 +83,7 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_BODY
                      font, hero_readout, hsl, icon, image_dsc_from_bin, image_from_dsc, lh, lv_color, measure,
                      middle_ellipsis, mix, name_text, recolor, rgb, ring_of, scroll_clip, set_fill, startup_event,
                      status_lines, text, text_font, ty, wrap)
+from controls_layout import controls_tabs, move_status
 from touch_gesture import Contact
 if PROFILE_STARTUP:
     _startup_profile.append(('imports loaded', time.monotonic()))
@@ -4595,15 +4596,7 @@ class App:
         self.rail()
         x0, w = X0, CW
         self.topbar(x0, 'Controls')
-        tabs = {}
-        track = box(self.scr, X0, BODY_Y, 352, TOP_H, bg=S, r=R_CTL)
-        for i, (k, lab, ic) in enumerate((('heat', 'Temperature', IC['heat']), ('move', 'Move', IC['move']))):
-            b = box(track, 4 + i * 172, 4, 172, 40, bg=S, r=R_IN)
-            ix = (172 - IC_S - 8 - measure(lab, 'label')) // 2
-            glyph = icon(b, ic, ix, 8, IC_S, TX3)
-            label = text(b, lab, ix + IC_S + 8, ty(20, 'label') + 1, 'label', TX3)
-            tap(b, (lambda k=k: (setattr(self, 'ctl_tab', k), self.render())), S2, ext=4)
-            tabs[k] = b, glyph, label
+        tabs = controls_tabs(self.scr, lambda k: (setattr(self, 'ctl_tab', k), self.render()), tap)
 
         height = H - 136
         viewport = scroll_clip(self.scr, x0, 136, w, height)
@@ -4757,28 +4750,24 @@ class App:
         self.set_target(obj, cmd, int(min(tt, cap)), step=d)
 
     def controls_move(self, parent, w, printing, busy, homed, pending):
-        if printing:
-            text(parent, 'Move controls are locked', 0, 28, 'title')
-            text(parent, 'You can move the printer after the print ends.', 0, 60, 'caption', TX2, width=w)
-            return
-        if busy:
+        if busy and not printing:
             text(parent, 'Homing…', 0, 28, 'title')
             text(parent, 'Wait for homing to finish before moving the printer.', 0, 60, 'caption', TX2, width=w)
             return
         bw = (w - 16) // 3
-        home = button(parent, 0, 4, bw, 72, 'Home all', 'n' if homed else 'pri', IC['home'], sub='X Y Z',
-               cb=lambda: self.move_command(script='G28', timeout=180, long=True, tag='move', what='Homing', done='Homed'))
-        hint = outline_flash(home) if homed != 'xyz' else None
-        motors = 'motors_off' in pending
+        home = button(parent, 0, 4, bw, 72, 'Home all', 'dim' if printing else 'n' if homed else 'pri',
+                      IC['home'], sub='X Y Z', cb=None if printing else lambda: self.move_command(
+                          script='G28', timeout=180, long=True, tag='move', what='Homing', done='Homed'))
+        hint = outline_flash(home) if not printing and homed != 'xyz' else None
+        motors = not printing and 'motors_off' in pending
         button(parent, bw + 8, 4, bw, 72, 'Disabling…' if motors else 'Motors off',
-               'busy' if motors else 'n', IC['power'],
-               cb=lambda: self.move_command(key='motors_off', script='M84', what='Motors off', done='Motors off'))
-        text(parent, ('Homed: %s' % homed.upper()) if homed else 'Not homed', 2 * (bw + 8) + 6, 18, 20, 's',
-             TX if homed else WARN, width=bw)
-        text(parent, 'Home first to move' if not homed else 'Steps in mm', 2 * (bw + 8) + 6, 44, 'caption', TX3, width=bw)
+               'dim' if printing else 'busy' if motors else 'n', IC['power'],
+               cb=None if printing else lambda: self.move_command(
+                   key='motors_off', script='M84', what='Motors off', done='Motors off'))
+        move_status(parent, 2 * (bw + 8) + 6, bw, printing, homed)
         for i, (ax, lab, feed) in enumerate((('X', 'X', 6000), ('Y', 'Y', 6000), ('Z', 'Z · Bed', 600))):
             y = 88 + i * 84
-            enabled = ax.lower() in homed
+            enabled = not printing and ax.lower() in homed
             text(parent, lab, 0, y + ty(36, 'title'), 'title', TX if enabled else TX3, width=96)
             sw = (w - 108 - 24) // 4
             for j, s in enumerate((-10, -1, 1, 10)):
@@ -4796,7 +4785,9 @@ class App:
                     if moving:
                         tap(jog, self.show_jog_busy)
                 else:
-                    tap(button(parent, x, y, sw, 72, label, 'dim', size=22, sub=direction), hint)
+                    tile = button(parent, x, y, sw, 72, label, 'dim', size=22, sub=direction)
+                    if hint is not None:
+                        tap(tile, hint)
 
     def move_command(self, axis=None, **command):
         if not self.printing() and not self.moon.busy.get('move') and (axis is None or axis.lower() in self.homed()):

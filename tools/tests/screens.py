@@ -434,6 +434,9 @@ class Renderer:
         app.request_update()
         self.shot('dialog-command-error', 'controls', overlay=True, labels=('OK',))
         app.dismiss_toast()
+        self.state(printer_state(toolhead={'homed_axes': 'xy'}))
+        self.shot('controls-move-partial', 'controls', labels=("Z isn't homed", 'Tap Home all', 'Steps in mm'))
+        self.state(printer_state())
         app.nav('settings')
         self.shot('settings', 'settings', labels=('Workshop',))
         self.settings_cases()
@@ -521,6 +524,11 @@ class Renderer:
             self.pump(180)
         self.state(printer_state('complete'))
         self.shot('print-after-finishing', 'done')
+
+        self.state(printer_state('printing'))
+        self.app.browse = True
+        self.app.nav('controls')
+        self.shot('controls-move-locked', 'controls', labels=('Locked during print', 'Home all', 'Motors off', 'Z · Bed'))
 
 
 def check_assets(app):

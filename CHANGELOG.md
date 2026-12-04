@@ -57,6 +57,7 @@ Every PR updates the `Unreleased` section.
 - Sharpen the orange ACE Pro badge on the Filament screen with taller, heavier lettering.
 - Name both slots in Filament swap actions, give material and color their own lines in the Start slot
   picker, and show the printer's known IP address when Files is empty.
+- Give the Controls tabs distinct 64 px touch targets, explain which axes need homing, and keep the Move layout visible during prints.
 - Reduce startup memory on the host by moving cache wiring and shared drawing helpers out of the main module.
   Check the main module's parser token budget during repository verification.
 - Use the largest supported plate preview in Files, Start and Print, with a larger crop in Home's
