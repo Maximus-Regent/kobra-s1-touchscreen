@@ -20,6 +20,7 @@ import urllib.request
 
 from thumbs import plate_preview
 from moonwire import PING, PONG, TEXT, WebSocket
+from print_tune import PRESET_FACTORS
 from ui_priority import CORE_HEATERS, heaters
 
 BASE = os.environ.get('KOBRA_MOONRAKER', 'http://127.0.0.1:7125')
@@ -146,6 +147,9 @@ def _live_status_change(previous, state, *, view=None):
             if not math.isfinite(current) or not math.isfinite(old):
                 return True
             visible |= round(current * 100) != round(old * 100)
+            if name == 'gcode_move' and view == 'print':
+                # A rounded caption can stay the same as the Tune outline comes or goes.
+                visible |= (current in PRESET_FACTORS) != (old in PRESET_FACTORS)
         elif name == 'mmu_machine':
             current, old = fields.get('unit_0') or {}, before.get('unit_0') or {}
             if not isinstance(current, dict) or not isinstance(old, dict):

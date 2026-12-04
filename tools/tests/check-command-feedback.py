@@ -285,8 +285,8 @@ def check(replay):
 
     r.tap('Tune')
     r.wait(lambda: app.overlay is not None)
-    ack(r.tap('75%', root=app.overlay), 'Setting speed…', 'print speed')
-    r.wait(lambda: r.count(gcode, script='M220 S75') == 1 and 'Setting speed…' not in r.labels())
+    ack(r.tap('75%', root=app.overlay), 'Setting…', 'print speed')
+    r.wait(lambda: r.count(gcode, script='M220 S75') == 1 and 'Setting…' not in r.labels())
 
     pause = '/printer/print/pause'
     ack(r.tap('Pause'), 'Pausing…', 'pause')

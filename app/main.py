@@ -71,6 +71,8 @@ from ui_motion import (Motion, EasedValue, LinearFill, ScrollSurface, SurfaceMot
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
                        PROGRESS_STEP_PX, BANNER_SECONDS, SETTLE, FLICK,
                        BrightnessRamp, BACKLIGHT_DIM_S, BACKLIGHT_WAKE_S, WAKE_FRAME_TIMEOUT_S)
+import print_tune
+from print_tune import SPEED_PRESETS
 import ui_type
 from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_BODY, DARK_RIM, DIM, FW, FX, G, H,
                      HAIR, HEAT, HOTPATH_TUNING, IC, IC_L, IC_S, LIGHT, M, OK, ONPRI, ONPRI2, PAD, PRI, PRI_P,
@@ -114,7 +116,6 @@ BROWSE_VIEWS = {name: ('browse', name) for name in ('home', 'files', 'start', 'f
 BROWSE_TABS = tuple(BROWSE_VIEWS[name] for name in ('home', 'filament', 'files', 'controls', 'settings'))
 COMMAND_PARTS = (BROWSE_VIEWS['controls'], BROWSE_VIEWS['files'], BROWSE_VIEWS['start'], VIEWS['error'])
 PENDING_LABELS = {'pause': 'Pausing…', 'resume': 'Resuming…', 'cancel': 'Stopping…'}
-SPEED_PRESETS = (50, 75, 100, 125, 150)
 EMPTY = {}  # read-only fallback for missing status objects
 GC_YOUNG_THRESHOLD = 1800
 GC_IDLE_THRESHOLD = 700
@@ -5078,7 +5079,9 @@ class App:
                              visible=lambda: self.live_motion_visible(view))
         primary = Region(self.scr, FX, ACT_Y, 240, ACT_H)
         feed = Region(self.scr, 264, ACT_Y, 176, ACT_H)
-        tune = button(self.scr, 448, ACT_Y, 160, ACT_H, 'Tune', 'n', 'tune', sub='Speed 100%', cb=self.tune)
+        tune = button(self.scr, 448, ACT_Y, 160, ACT_H, 'Tune', 'n', 'tune', sub='100%', cb=self.tune)
+        tune.subtitle.set_size(print_tune.CAPTION_WIDTH, lh('caption'))
+        tune.subtitle.set_long_mode(lv.LABEL_LONG_MODE.DOTS)
         stop = Region(self.scr, 616, ACT_Y, 168, ACT_H)
         paused, color = False, SILVER
         eta_minute = None
@@ -5214,7 +5217,7 @@ class App:
             sf = num((st.get('gcode_move') or {}).get('speed_factor'), 1.0) or 1.0
             percent = round(sf * 100)
             setting = any(self.moon.command(('speed', v)) for v in SPEED_PRESETS)
-            self.setx('tune_speed', tune.subtitle, 'Setting speed…' if setting else 'Speed %d%%' % percent)
+            self.setx('tune_speed', tune.subtitle, print_tune.speed_caption(percent, setting))
             phase = self.print_seq, starting, heating is not None, paused
             # Keep the temperature readout and its bar in the same LEAN refresh during warm-up.
             lean_heating = starting and heating is not None and self.printmode.lean
@@ -5318,6 +5321,7 @@ class App:
     def tune(self):
         pnl, close = self.open_overlay(100, 112, 600, 256, kind='sheet')
         text(pnl, 'Print speed', 24, 20, 'title')
+        current = print_tune.current_speed_label(pnl)
         ring = 3  # Leave room for the outline outside the button's hit area.
         presets = [(v, Region(pnl, 24 + i * 112 - ring, 72 - ring, 104 + 2 * ring, 72 + 2 * ring))
                    for i, v in enumerate(SPEED_PRESETS)]
@@ -5329,10 +5333,10 @@ class App:
 
         def refresh():
             factor = (self.st().get('gcode_move') or EMPTY).get('speed_factor')
-            sf = round(num(factor, 1.0) * 100)
-            changed = False
+            sf = num(factor, 1.0)
+            changed = print_tune.update_current_speed(current, sf)
             for v, region in presets:
-                selected = v == sf
+                selected = sf == v / 100
                 waiting = self.moon.command(('speed', v)) is not None
                 changed = region.update((selected, waiting), draw, v, selected, waiting) or changed
             return changed
