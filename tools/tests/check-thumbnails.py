@@ -9,6 +9,7 @@ import argparse
 from collections import defaultdict
 from colorsys import rgb_to_hsv
 from concurrent.futures import ThreadPoolExecutor
+import errno
 import importlib.util
 import json
 import math
@@ -267,6 +268,24 @@ def check_disk_parked_warmup(main, cache, metadata):
     print('Disk-parked tint allowed preview prewarm and startup heap trim')
 
 
+def check_read_only_flash(work, cache):
+    directory = work / 'read-only-thumbnails'
+    directory.mkdir()
+    stale = (directory / '.files-write-interrupted', directory / ('a' * 40 + '.xrgb'))
+    current = directory / f"v{cache.THUMBNAIL_CACHE_VERSION}-{'b' * 40}.xrgb"
+    for path in (*stale, current):
+        path.write_bytes(b'\x00' * 4)
+
+    for error in (PermissionError(errno.EACCES, 'permission denied'), OSError(errno.EROFS, 'read-only flash')):
+        flash = cache.FlashThumbnails(directory, trace=None)
+        with patch.object(cache.os, 'unlink', side_effect=error) as unlink:
+            flash._index_disk()
+        assert {Path(call.args[0]) for call in unlink.call_args_list} == set(stale)
+        assert flash._disk == {current.name: 4}
+        assert bytes(flash.load(current.name, 4)) == current.read_bytes()
+    print('Flash indexing keeps usable thumbnails when stale bakes cannot be unlinked')
+
+
 def run(base, output, repeats, prefetch, native_scaler):
     checks_path = Path(__file__).with_name('check-growth-deadline.py')
     spec = importlib.util.spec_from_file_location('growth_checks', checks_path)
@@ -319,6 +338,7 @@ def run(base, output, repeats, prefetch, native_scaler):
 
         candidate = hasattr(thumbs, 'PreviewKey')
         if candidate:
+            check_read_only_flash(work, thumbs)
             with ZipFile(work / 'plate.gcode.3mf', 'w') as archive:
                 archive.writestr('Metadata/slice_info.config', '<config/>')
                 archive.writestr('Metadata/plate_1.gcode', '; total layer number: 240')

@@ -492,7 +492,7 @@ class Renderer:
         self.shot('dialog-command-error', 'controls', overlay=True, labels=('OK',))
         app.dismiss_toast()
         self.state(printer_state(toolhead={'homed_axes': 'xy'}))
-        self.shot('controls-move-partial', 'controls', labels=("Z isn't homed", 'Tap Home all', 'Steps in mm'))
+        self.shot('controls-move-partial', 'controls', labels=('Z isn’t homed', 'Tap Home all', 'Steps in mm'))
         self.state(printer_state())
         app.nav('settings')
         self.shot('settings', 'settings', labels=('Workshop',))

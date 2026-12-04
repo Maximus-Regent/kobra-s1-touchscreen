@@ -73,7 +73,7 @@ ln -s /usr/lib/x86_64-linux-gnu/libavutil.so.58 "$KOBRA_HOST_SWSCALE/libavutil.s
 |---|---|
 | `KOBRA_HOST_LVGL` | Directory containing the importable `lvgl` package from the pinned build above. |
 | `KOBRA_HOST_SWSCALE` | Directory containing host FFmpeg libraries available under the filenames `libswscale.so.6` and `libavutil.so.57`. Use an ABI-compatible pair for the native thumbnail scaler check. |
-| `KOBRA_HERO_CODEC_LIB` | Optional absolute path to a host `libhero_codec.so`. The suite and its staged App fixtures default to `native/hero_codec/build/libhero_codec.so`. The host codec is required by the shipped LZ4 Home pack since #41. |
+| `KOBRA_HERO_CODEC_LIB` | Optional absolute path to a host `libhero_codec.so`. The suite and its staged App fixtures default to `native/hero_codec/build/libhero_codec.so` and fail at setup if the selected file is missing. |
 
 Run the standard suite with a local main ref and its LFS assets in the local cache. The same commands
 prepare the baseline in a shallow CI checkout.

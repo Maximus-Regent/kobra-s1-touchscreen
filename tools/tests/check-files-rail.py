@@ -202,6 +202,10 @@ def replay(work, base, lvgl):
     app.render()
     lv._lvgl.lv_refr_now(lv.ffi.NULL)
     assert scanout.busy and entry.damage.files_frame is not None
+    with patch.object(app.current, 'files_drag_x', 1):
+        assert not rail.stage_files_capture(app.current, scanout, scanout._pending, app.snapshot_stamp)
+    assert entry.damage.files_frame is None, 'a rejected stage must clear the previous receipt'
+    assert rail.stage_files_capture(app.current, scanout, scanout._pending, app.snapshot_stamp)
     # The kernel has a new touch report one vblank later. The app observes
     # the flip before reading evdev, so touching() alone cannot see this tap.
     lv.tick_inc(round(PERIOD_NS / 1e6))
@@ -213,6 +217,20 @@ def replay(work, base, lvgl):
             scanout.wait_idle()
             write_snapshot.assert_not_called()
         assert entry.dirty and entry.damage.files_frame is None
+
+        app.current.root.invalidate()
+        lv._lvgl.lv_refr_now(lv.ffi.NULL)
+        assert scanout.busy and entry.damage.files_frame is not None
+        # Replay a next flip waiting behind this receipt in the fake KMS queue.
+        prepared = scanout._prepared = scanout._front
+        with (patch.object(main, 'select_fds', side_effect=OSError('input state unavailable')) as poll,
+              patch.object(rail, 'write_snapshot', wraps=rail.write_snapshot) as write_snapshot):
+            scanout.collect_flip()
+            poll.assert_called_once_with([read_fd], [], [], 0)
+            write_snapshot.assert_not_called()
+        assert scanout._pending is prepared and scanout._prepared is None
+        assert entry.dirty and entry.damage.files_frame is None
+        scanout.wait_idle()
     finally:
         del app.pointer.fd
         os.close(read_fd)
