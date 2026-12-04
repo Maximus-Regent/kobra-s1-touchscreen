@@ -14,6 +14,8 @@ Every PR updates the `Unreleased` section.
 
 ### Changed
 
+- Decode the latest Home hero pose on the render tick during a drag and rotate and copy partial KMS
+  damage in native code to reduce touch-to-screen delay.
 - Re-render the Home printer hero at 4× supersampling with sharper glass and frame edges, visible build-plate
   grain and a clearer toolhead badge. The 340×428 art shares its layout and 72 angles with the rebaked boot
   player. Both light variants retain live filament colour and the printer's status face.

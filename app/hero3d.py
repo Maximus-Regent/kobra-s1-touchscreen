@@ -882,26 +882,21 @@ class Hero3D:
     def _frame_key(self):
         return round(self.position) % self.assets.count, bool(self.light()), self.color, self.cache_path
 
-    def _present(self):
+    def _present(self, *, scrub=False):
         if not self.ok or self.image is None or self.boot_frozen:
             return
         key = self._frame_key()
         shown = self.shown.key if self.shown is not None and not self._boot_needs_live_frame else None
-        frame, count, direction = key[0], self.assets.count, self.direction
-        offsets = ()
-        if (self.pressed or self.motion is not None) and self.can_cache():
-            if self.pressed and not self.scrubbing:
-                offsets = (-1, 1)
-            elif direction:
-                offsets = (self.lookahead * direction, direction)
-        neighbours = tuple(((frame + offset) % count, *key[1:]) for offset in offsets)
-        span = (direction * (frame - self.frame)) % count
-
-        def between(candidate):
-            distance = (direction * (candidate - self.frame)) % count
-            return shown is not None and shown[1:] == key[1:] and 0 < distance < span < count / 2
-
-        decoded = self.frames.request(key, shown, neighbours, between)
+        if self.pressed:
+            # Sample the latest drag pose once per render tick. Decoding here
+            # avoids competing with a speculative reader on the single core.
+            if not scrub:
+                if shown != key:
+                    self._start_timer()
+                return
+            decoded = self.frames.read_contact(key) if shown != key else None
+        else:
+            decoded = self._request_frame(key, shown)
         if self.frames.failure is not None:
             self._fail(self.frames.failure)
             return
@@ -912,6 +907,20 @@ class Hero3D:
                 self._fail(decoded.error)
         if self.ok and (self._boot_needs_live_frame or self.shown.key != key):
             self._start_timer()
+
+    def _request_frame(self, key, shown):
+        frame, count, direction = key[0], self.assets.count, self.direction
+        offsets = ()
+        if direction and self.motion is not None and self.can_cache():
+            offsets = (self.lookahead * direction, direction)
+        neighbours = tuple(((frame + offset) % count, *key[1:]) for offset in offsets)
+        span = (direction * (frame - self.frame)) % count
+
+        def between(candidate):
+            distance = (direction * (candidate - self.frame)) % count
+            return shown is not None and shown[1:] == key[1:] and 0 < distance < span < count / 2
+
+        return self.frames.request(key, shown, neighbours, between)
 
     def _publish(self, decoded):
         a = self.assets
@@ -944,7 +953,7 @@ class Hero3D:
 
     def _start_timer(self):
         if self.timer is None:
-            period = FRAME_MS if self.motion is not None else DECODE_POLL_MS
+            period = FRAME_MS if self.pressed or self.motion is not None else DECODE_POLL_MS
             self.timer = lv.timer_create(self._step, period, None)
             if self.timer is not None:
                 self.timer.ready()
@@ -1006,8 +1015,8 @@ class Hero3D:
                         self._boot_return = False
                     elif phase == 'coast':
                         self._settle()
-        self._present()
-        if self.ok and self.motion is None:
+        self._present(scrub=self.pressed)
+        if self.ok and self.motion is None and not self.pressed:
             if not self._boot_needs_live_frame and self.shown.key == self._frame_key():
                 self._stop_timer()
             elif self.timer is not None:
@@ -1027,6 +1036,8 @@ class Hero3D:
             if self.guard() or not self.can_animate():
                 return
             self.interaction(True)
+            self._stop_timer()
+            self.frames.cancel()
             self.touch.get_point(self.point)
             self.press_x = self.point._pointer[0].x
             self.origin = self.position = float(self.frame)

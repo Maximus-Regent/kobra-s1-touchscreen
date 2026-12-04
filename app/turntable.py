@@ -115,6 +115,7 @@ class FrameQueue:
         self.thread = None
         self.closed = False
         self.failure = None
+        self.reading = False
         self.retry_at = 0.0
 
     def request(self, key, shown, neighbours, between):
@@ -150,6 +151,30 @@ class FrameQueue:
                     logging.exception('Could not start the Home decode thread')
             return result
 
+    def read_contact(self, key):
+        """Read one contact pose on the render thread using the same workspace."""
+        with self.changed:
+            cached = self.cache.get(key)
+            if cached is not None:
+                self.cache.move_to_end(key)
+                return cached
+            if (self.reading or self.wanted or self.failure is not None or
+                    time.perf_counter() < self.retry_at):
+                return None
+            self.reading = True
+        try:
+            return self.decode(key)
+        except MemoryError:
+            self.shed(retry_after=.25)
+            return None
+        except Exception as exc:
+            self.failure = exc.with_traceback(None)
+            logging.exception('Home scrub frame read failed')
+            return None
+        finally:
+            with self.changed:
+                self.reading = False
+
     def shed(self, *, retry_after=0):
         with self.changed:
             if retry_after:
@@ -184,6 +209,7 @@ class FrameQueue:
             logging.exception('Home decode thread failed')
             with self.changed:
                 self.failure = exc.with_traceback(None)
+                self.reading = False
 
     def _decode_loop(self):
         try:
@@ -196,7 +222,7 @@ class FrameQueue:
                     key = next((candidate for candidate in self.wanted if candidate not in self.cache
                                 and (candidate == self.demand or candidate not in self.attempted)
                                 and (self.ready is None or candidate != self.ready[0])), None)
-                    if key is not None:
+                    if key is not None and not self.reading:
                         break
                     self.changed.wait()
                 if self.closed:
@@ -206,6 +232,7 @@ class FrameQueue:
                     self.changed.wait(remaining)
                     continue
                 generation = self.generation
+                self.reading = True
                 urgent = key == self.demand
                 if not urgent:
                     self.attempted.add(key)
@@ -213,9 +240,11 @@ class FrameQueue:
                 result = self.decode(key)
             except MemoryError:
                 self.shed(retry_after=.25)
-                continue
+                result = None
             with self.changed:
-                if self.generation == generation and self.wanted and self.wanted[0][1:] == key[1:]:
+                self.reading = False
+                if (result is not None and self.generation == generation and self.wanted and
+                        self.wanted[0][1:] == key[1:]):
                     if urgent or key == self.demand:
                         self.ready = key, result
                     if (self.wanted != (self.demand,) and key in self.wanted and

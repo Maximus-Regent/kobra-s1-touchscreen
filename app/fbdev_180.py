@@ -109,7 +109,7 @@ class DisplayPipeline:
             return
         self._retry_at = time.monotonic() + 10
         try:
-            self.scanout = Scanout(self.lv.ffi, self.mapping)
+            self.scanout = Scanout(self.lv.ffi, self.mapping, rotate_xrgb180=True)
         except (*DRM_ERRORS, AttributeError, ValueError, MemoryError) as error:
             if str(error) != self._last_error:
                 log.warning('Using single-page fbdev: %s', error)

@@ -218,6 +218,43 @@ def exercise_console():
     assert console == b'\x02' * kms.SIZE, 'Shutdown failed to restore the confirmed front'
 
 
+def exercise_partial_damage():
+    ffi = FFI()
+    scanout = kms.Scanout(ffi, bytearray(kms.SIZE), rotate_xrgb180=True)
+    scanout._front = scanout._pages[0][0]
+    target = ffi.new('uint8_t[]', kms.SIZE)
+    shadow = bytes(range(256)) * (kms.SIZE // 256)
+    try:
+        assert scanout._copy_damage is not None
+        ffi.memmove(scanout.shadow_ptr(), shadow, kms.SIZE)
+        x, y, width, height = 103, 45, 337, 428
+        offset = y * kms.STRIDE + x * 4
+        scanout._copy(target, offset, width, height)
+        expected = bytearray(kms.SIZE)
+        for row in range(offset, offset + height * kms.STRIDE, kms.STRIDE):
+            expected[row:row + width * 4] = shadow[row:row + width * 4]
+        assert ffi.buffer(target, kms.SIZE)[:] == expected
+
+        # A packed damage area can arrive with padding on each source row.
+        pitch = (width + 3) * 4
+        source = bytes((i * 47) % 251 for i in range(pitch * height))
+        pixels = ffi.new('uint8_t[]', source)
+        rotated = bytearray(shadow)
+        for y in range(height):
+            row = offset + y * kms.STRIDE
+            src = (height - y - 1) * pitch
+            for x in range(width):
+                start = src + (width - x - 1) * 4
+                rotated[row + x * 4:row + (x + 1) * 4] = source[start:start + 4]
+        assert scanout._rotate_damage is not None
+        writable = scanout.begin_frame()
+        scanout.write(None, pixels, offset, width, height, pitch, last=False)
+        assert ffi.buffer(writable.pixels, kms.SIZE)[:] == rotated
+        assert ffi.buffer(scanout.shadow_ptr(), kms.SIZE)[:] == rotated
+    finally:
+        scanout.close()
+
+
 @contextmanager
 def host_engine():
     with TemporaryDirectory() as directory:
@@ -227,7 +264,9 @@ def host_engine():
         source = ROOT / 'native/ui_transition/ui_transition_rows.c'
         subprocess.run(['cc', '-O3', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC', '-DFX_TEST_DRM',
                         source, '-o', artifacts / 'ui_transition.so'], check=True)
-        with patch('ui_transition.Path', return_value=fixture / 'ui_transition.py'):
+        functions = kms._damage_functions(artifacts / 'ui_transition.so')
+        with (patch('ui_transition.Path', return_value=fixture / 'ui_transition.py'),
+              patch.object(kms, '_damage_functions', return_value=functions)):
             yield Neon()
 
 
@@ -238,13 +277,16 @@ def main():
               patch.object(kms, 'cma_released_kib', return_value=32768),
               patch.object(kms, 'NATIVE_RAIL', True)):
             exercise_console()
+            exercise_partial_damage()
+            with patch.object(kms, '_damage_functions', return_value=(None, None)):
+                exercise_console()
             exercise(engine, 'slide', 7)
             exercise(engine, 'slide', 6)
             exercise(engine, 'fade', 17)
             exercise(engine, 'fade', 17, delay=True)
             exercise(engine, 'fade', 17, deadline=True)
             exercise(engine, 'fade', 17, wake=True)
-    print('PASS six- and seven-slot slides, native fade, late fade, deadline cut, wake cancellation and boot/shutdown mirror')
+    print('PASS six- and seven-slot slides, native fade, late fade, deadline cut, wake cancellation, partial damage and boot/shutdown mirror')
 
 
 if __name__ == '__main__':
