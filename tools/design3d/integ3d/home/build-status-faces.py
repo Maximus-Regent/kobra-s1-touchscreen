@@ -17,9 +17,14 @@ SAMPLES = {'printing': (42, 42, 255), 'heating': (210, 88, 255), 'offline': (0, 
 # Grids near the two perpendicular dimensions of the baked screen quads.
 # The oblique quads shrink in both dimensions, even when their AABB is still tall.
 FOOTPRINTS = ((4, 8), (9, 18), (14, 26), (22, 32), (32, 35), (44, 37), (60, 38))
-# Keep the interpolation grid denser than the projected pixel grid. This
-# leaves room for a coverage ramp without blurring both sides of a fine stem.
-GRIDS = tuple((round(w * 1.5), round(h * 1.5)) for w, h in FOOTPRINTS[:-1]) + (SIZE,)
+FITTED_GRIDS = tuple((round(w * 1.5), round(h * 1.5)) for w, h in FOOTPRINTS[:-2])
+# Split the widest oblique footprint at a projected width of 42 pixels.
+# Narrower quads get more coverage before they reach the existing fitted grids.
+TRANSITION_GRID = (128, 104)
+TRANSITION_WIDTH = 42
+# Static ring width, shape coverage lift, text coverage lift.
+TRANSITIONS = ((9.75, 1.10, 1.62), (9, 1.04, 1.20))
+GRIDS = FITTED_GRIDS + (TRANSITION_GRID,) * len(TRANSITIONS) + (SIZE,)
 HERO = APP / 'hero/kobra_printer/manifest.json'
 FONT_PATH = APP / 'fonts/Inter-ExtraBold.ttf'
 
@@ -38,20 +43,25 @@ def pose_footprints(hero):
     for row in sorted(hero['frames'], key=lambda row: row['index']):
         display = row.get('display')
         if not display:
-            indices.append(len(FOOTPRINTS) - 1)
+            indices.append(len(GRIDS) - 1)
             continue
         quad = display['quad']
         edges = list(zip(quad, quad[1:] + quad[:1]))
         area = abs(sum(x0 * y1 - y0 * x1 for (x0, y0), (x1, y1) in edges)) / 2
         top, right, bottom, left = (math.dist(start, end) for start, end in edges)
         width, height = 2 * area / (left + right), 2 * area / (top + bottom)
-        indices.append(min(range(len(FOOTPRINTS)), key=lambda index:
-                           math.hypot(math.log(FOOTPRINTS[index][0] / width),
-                                      math.log(FOOTPRINTS[index][1] / height))))
+        nearest = min(range(len(FOOTPRINTS)), key=lambda index:
+                      math.hypot(math.log(FOOTPRINTS[index][0] / width),
+                                 math.log(FOOTPRINTS[index][1] / height)))
+        if nearest == len(FITTED_GRIDS) and width >= TRANSITION_WIDTH:
+            nearest += 1
+        elif nearest == len(FOOTPRINTS) - 1:
+            nearest = len(GRIDS) - 1
+        indices.append(nearest)
     return indices
 
 
-def fit_mask(image, footprint, *, text=False, transition=False):
+def fit_mask(image, footprint, *, gain, contrast=1):
     # The bilinear gather interpolates from the texture's first to last texel.
     # Centre those texels at the UV endpoints before averaging their footprints.
     w, h = footprint
@@ -66,14 +76,15 @@ def fit_mask(image, footprint, *, text=False, transition=False):
                  (pad_x, pad_y + image.height))
     mask = padded.resize(footprint, Image.Resampling.HAMMING, box)
     # A modest coverage lift keeps thin strokes visible after the final interpolation.
-    gain = (1.18 if text else 1.08) if transition else (1.32 if text else 1.15)
-    return mask.point([min(255, round(i * gain)) for i in range(256)])
+    # The denser transition grids steepen the text edges around half coverage.
+    offset = (contrast - 1) * 128
+    return mask.point([min(255, max(0, round(i * gain * contrast - offset))) for i in range(256)])
 
 
 def symbol(state, percent=100, *, ring_width=10):
     image, draw = canvas()
     ring = xy(7, 14, 90, 97)
-    pen = ring_width * SCALE
+    pen = round(ring_width * SCALE)
     if state == 'arc':
         pen = 14 * SCALE
         if percent == 100:
@@ -172,11 +183,14 @@ def main():
     with (out / 'faces.bin').open('wb') as file:
         for key, mask in masks.items():
             text = key.startswith(('word/', 'percent/', 'temp/'))
-            # The widest fitted bank is adjacent to the original front face.
-            # Ease the coverage lift and static ring weight there.
-            transition = symbol(key.removeprefix('shape/'), ring_width=9) if key.startswith('shape/') else mask
-            fitted = [fit_mask(mask, size, text=text).tobytes() for size in GRIDS[:-2]]
-            fitted.append(fit_mask(transition, GRIDS[-2], text=text, transition=True).tobytes())
+            fitted = [fit_mask(mask, size, gain=1.32 if text else 1.15).tobytes() for size in FITTED_GRIDS]
+            for width, shape_gain, text_gain in TRANSITIONS:
+                if text:
+                    transition = fit_mask(mask, TRANSITION_GRID, gain=text_gain, contrast=1.2)
+                else:
+                    art = symbol(key.removeprefix('shape/'), ring_width=width) if key.startswith('shape/') else mask
+                    transition = fit_mask(art, TRANSITION_GRID, gain=shape_gain)
+                fitted.append(transition.tobytes())
             data = zlib.compress(b''.join(fitted) + front[key], 6)
             index[key] = file.tell(), len(data)
             file.write(data)
