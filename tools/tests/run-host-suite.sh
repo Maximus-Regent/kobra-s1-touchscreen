@@ -96,6 +96,7 @@ check controls-layout
 check tune-feedback
 check runout-resume
 check moon-fuzz
+check slot-info
 check start-review
 check live-type
 check live-print-host

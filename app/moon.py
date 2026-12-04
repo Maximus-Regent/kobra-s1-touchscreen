@@ -19,6 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from material_names import _GRADES
 import moon_payload as payload
 from thumbs import PLATE_PREVIEW_STAGING, PlatePreviewDeferred, extract_plate_preview
 from moonwire import PING, PONG, TEXT, WebSocket
@@ -81,6 +82,10 @@ def _subscription(view, state):
     objects['idle_timeout'] = ['state']
     objects['heaters'] = ['available_heaters']
     objects['mmu'] = [*objects.get('mmu', ()), 'action']
+    if view == 'filament' and _ace_connected(state):
+        # GoKlipper can panic on unknown objects. Rinkhals builds a populated
+        # Anycubic MMU only after it has discovered the physical filament hub.
+        objects['filament_hub'] = ['filament_hubs']
     for name in heaters(state) or CORE_HEATERS:
         fields = objects.get(name, ())
         if 'target' not in fields:
@@ -187,6 +192,13 @@ PRIORITY_JOBS = {'start', 'filament', 'gcode'}
 PRIORITY_STATUS_GRACE = 1.0                # allow the next status publication to pick up the activity
 OFFLINE_AFTER = 3                         # consecutive failed attempts before the UI says "offline"
 LIGHT_READBACK_GRACE = .35
+SLOT_INFO_PATH = '/printer/filament_hub/set_filament_info'
+SLOT_INFO_FIELDS = {'print_stats': ['state'], 'idle_timeout': ['state'], 'webhooks': ['state'],
+                    'mmu': ['action', 'gate_status', 'gate_color', 'gate_material'],
+                    'mmu_machine': ['unit_0'], 'filament_hub': ['filament_hubs']}
+SLOT_INFO_READ_FIELDS = {'mmu': ['gate_color', 'gate_material'], 'filament_hub': ['filament_hubs']}
+SLOT_INFO_READBACK = 6.0
+SLOT_INFO_INTERVAL = .5
 
 log = logging.getLogger('moon')
 
@@ -208,6 +220,8 @@ class MoonReplyError(OSError):
 
 class Command:
     """A queued or running user action, and its result when the worker finishes."""
+
+    error = None
 
     def __init__(self, started, value=None):
         self.started = started
@@ -262,6 +276,52 @@ def filament_allowed(status, gate, *, slot_hint=None):
     return gate == slot and gate_has_spool(mmu, gate)
 
 
+def _ace_connected(state):
+    unit = (state.get('mmu_machine') or {}).get('unit_0') or {}
+    return unit.get('vendor') == 'Anycubic' and bool((state.get('mmu') or {}).get('gate_status'))
+
+
+def _slot_info_block(state, slot):
+    if payload.integer(slot, 0, 3) is None:
+        return 'Choose a slot from 1 to 4'
+    job = (state.get('print_stats') or {}).get('state')
+    idle = (state.get('idle_timeout') or {}).get('state')
+    if job in ('printing', 'paused') or idle == 'Printing':
+        return 'Finish the print before editing filament'
+    if (job not in ('standby', 'complete', 'cancelled', 'error') or idle not in ('Ready', 'Idle') or
+            (state.get('webhooks') or {}).get('state') != 'ready' or not _ace_connected(state)):
+        return 'Wait for the printer and ACE to be ready'
+    mmu = state.get('mmu') or {}
+    unit = (state.get('mmu_machine') or {}).get('unit_0') or {}
+    hub = (state.get('filament_hub') or {}).get('filament_hubs') or {}
+    info = hub.get('slots', {}).get(slot, {})
+    if mmu.get('action') != 'Idle' or hub.get('status') not in ('ready', None):
+        return 'Wait for the ACE to finish moving'
+    if hub.get('dryer') not in ('stop', None) or unit.get('dryer_status') not in ('stop', '', None):
+        return 'Stop the dryer before editing filament'
+    if info.get('status') in ('empty', 'runout') or not gate_has_spool(mmu, slot):
+        return 'Load a spool into this slot first'
+    if info.get('rfid') == 3:
+        return 'Wait for the ACE to read this spool’s RFID tag'
+    if info.get('rfid') == 2 or info.get('source') == 1:
+        return 'This spool’s RFID tag controls its colour and material'
+    if (hub.get('status') != 'ready' or hub.get('dryer') != 'stop' or info.get('status') != 'ready'
+            or info.get('rfid') not in (0, 1) or info.get('source') is None):
+        return 'Wait for the ACE to report this spool'
+    return ''
+
+
+def _slot_info_matches(state, slot, rgb, material):
+    info = ((state.get('filament_hub') or {}).get('filament_hubs') or {}).get('slots', {}).get(slot, {})
+    mmu = state.get('mmu') or {}
+    colors = mmu.get('gate_color') or []
+    materials = mmu.get('gate_material') or []
+    expected = int.from_bytes(bytes(rgb), 'big')
+    return (info.get('status') == 'ready' and info.get('rgb') == rgb and info.get('material') == material
+            and slot < len(colors) and parse_hex(colors[slot]) == expected
+            and slot < len(materials) and materials[slot] == material)
+
+
 def _error_message(body):
     message = payload.mapping(payload.mapping(body).get('error')).get('message')
     return payload.text(message, 300)
@@ -282,11 +342,16 @@ def _command_reply(path, method, body):
     raise MoonReplyError('Invalid printer acknowledgement')
 
 
-def _req(path, method='GET', params=None, timeout=6):
+def _req(path, method='GET', params=None, timeout=6, *, json_body=None):
     url = BASE + path
     if params:
         url += '?' + urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
-    r = urllib.request.Request(url, method=method, data=b'' if method == 'POST' else None)
+    data = b'' if method == 'POST' else None
+    headers = {}
+    if json_body is not None:
+        data = json.dumps(json_body, separators=(',', ':')).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+    r = urllib.request.Request(url, method=method, data=data, headers=headers)
     try:
         with urllib.request.urlopen(r, timeout=timeout) as resp:
             limit = 2 * 1024 * 1024 if path == '/server/files/metadata' else 64 * 1024 if method != 'GET' else None
@@ -549,6 +614,7 @@ class Moon:
         self.command_version = 0
         self._commands = {}
         self._command_lock = threading.Lock()
+        self._ace_motion_lock = threading.Lock()
         self._runout = None        # (slot, spool present, observed unloaded, recovery token)
         self._fed_runout = None    # token from a verified Load command
         self._unfed_runout = None  # verified Unload waiting for subscription telemetry
@@ -1321,6 +1387,21 @@ class Moon:
     def command(self, key):
         return self._commands.get(key)
 
+    def slot_info_editable(self, slot: int) -> tuple[bool, str]:
+        state = self.state
+        if not state.get('online') or state.get('stale'):
+            return False, 'Wait for the printer to reconnect'
+        if self.busy.get('filament') or self.busy.get('dryer'):
+            return False, 'Wait for the ACE to finish its current action'
+        reason = _slot_info_block(state, slot)
+        return not reason, reason
+
+    def set_slot_info(self, slot: int, rgb: tuple[int, int, int], material: str) -> Command:
+        # An invalid index still completes through the command error path.
+        slot = payload.integer(slot, 0, 3)
+        return self.send('slot_info', key=('slot_info', slot), slot=slot,
+                         rgb=payload.rgb_channels(rgb), material=material, what='Saving filament')
+
     def send(self, kind, *, key=None, intent=None, **kw):
         if kind == 'light':
             return self._queue_light(kw)
@@ -1338,7 +1419,7 @@ class Moon:
             previous = self._commands.get(key)
             # For a heater, only the latest queued target can make a tap redundant.
             if previous is not None and (intent is None or intent == previous.value):
-                return None
+                return previous if kind == 'slot_info' else None
             notice = self.notice
             if notice is not None and len(notice) > 6 and notice[6] == key:
                 self.notice = None
@@ -1469,6 +1550,57 @@ class Moon:
     def _gcode(self, script, timeout=30):
         _req('/printer/gcode/script', 'POST', {'script': script}, timeout=timeout)
 
+    def _slot_info_status(self, fields, timeout):
+        return _merge_status({}, payload.mapping(self._query(fields, timeout=timeout)), fields)
+
+    def _apply_slot_info(self, slot, rgb, material):
+        if slot is None:
+            raise MoonError('Choose a slot from 1 to 4')
+        if rgb is None:
+            raise MoonError('Choose a valid filament colour')
+        if not isinstance(material, str) or material not in _GRADES:
+            raise MoonError('Choose a known filament material')
+        if not self._ace_motion_lock.acquire(blocking=False):
+            raise MoonError('Wait for the ACE to finish moving')
+        try:
+            editable, reason = self.slot_info_editable(slot)
+            if not editable:
+                raise MoonError(reason)
+            self._write_slot_info(slot, rgb, material)
+        finally:
+            self._ace_motion_lock.release()
+
+    def _write_slot_info(self, slot, rgb, material):
+        try:
+            state = self._slot_info_status(SLOT_INFO_FIELDS, timeout=2)
+        except (MoonError, OSError, KeyError, TypeError, ValueError, RecursionError) as error:
+            raise MoonError('Could not check the current ACE slot') from error
+        reason = _slot_info_block(state, slot)
+        if reason:
+            raise MoonError(reason)
+        if _slot_info_matches(state, slot, rgb, material):
+            return
+        try:
+            _req(SLOT_INFO_PATH, 'POST', timeout=2, json_body={
+                'id': 0, 'index': slot, 'color': dict(zip('RGB', rgb)), 'type': material,
+            })
+        except MoonError as error:
+            raise MoonError('The printer rejected the filament settings') from error
+        except OSError:
+            # The request may have been applied before its acknowledgement was lost.
+            # Always use readback and never send the write again automatically.
+            pass
+        deadline = time.monotonic() + SLOT_INFO_READBACK
+        while (left := deadline - time.monotonic()) > 0:
+            try:
+                state = self._slot_info_status(SLOT_INFO_READ_FIELDS, timeout=min(left, 1))
+                if _slot_info_matches(state, slot, rgb, material):
+                    return
+            except (MoonError, OSError, KeyError, TypeError, ValueError, RecursionError):
+                pass
+            time.sleep(min(SLOT_INFO_INTERVAL, max(0, deadline - time.monotonic())))
+        raise MoonError('The ACE did not confirm the new colour and material')
+
     def _set_ttg(self, ttg):
         """Tool-to-slot map for the next print. Rinkhals ignores a bad or too-early map silently, so
         only send it when it differs, then read it back."""
@@ -1488,28 +1620,29 @@ class Moon:
     def _filament(self, gate, cool, recovering=False):
         """MMU_LOAD / MMU_UNLOAD heat the nozzle themselves and report success even when they fail,
         so check the result from the ACE state, and cool the nozzle afterwards if it was off."""
-        status = self._query({'print_stats': PAUSE_STATS, 'mmu': ['gate', 'gate_status', 'reason_for_pause']})
-        if (not filament_allowed(status, gate, slot_hint=getattr(self, 'runout_slot', None)) or
-                recovering != (status['print_stats']['state'] == 'paused')):
-            raise MoonError('Filament controls are locked for this print state')
-        try:
-            self._gcode(('MMU_LOAD GATE=%d' % gate) if gate is not None else 'MMU_UNLOAD', timeout=420)
-        finally:
-            if cool:
-                try:
-                    self._gcode('M104 S0', timeout=15)
-                except Exception as e:
-                    log.error('cool after filament op: %s', e)
-        mmu = payload.mapping(self._query({'mmu': ['gate', 'filament']}).get('mmu'))
-        g = mmu.get('gate')
-        filament = (payload.text(mmu.get('filament'), 32) or '').casefold()
-        # A missing filament reading cannot confirm a feed from the gate alone.
-        if type(g) is not int or not filament:
-            raise MoonReplyError('Invalid filament readback')
-        if gate is not None and (g != gate or filament != 'loaded'):
-            raise MoonError('the filament didn\'t reach the toolhead (check the spool and the ACE)')
-        if gate is None and isinstance(g, int) and g >= 0:
-            raise MoonError('slot %d is still in the toolhead' % (g + 1))
+        with self._ace_motion_lock:
+            status = self._query({'print_stats': PAUSE_STATS, 'mmu': ['gate', 'gate_status', 'reason_for_pause']})
+            if (not filament_allowed(status, gate, slot_hint=getattr(self, 'runout_slot', None)) or
+                    recovering != (status['print_stats']['state'] == 'paused')):
+                raise MoonError('Filament controls are locked for this print state')
+            try:
+                self._gcode(('MMU_LOAD GATE=%d' % gate) if gate is not None else 'MMU_UNLOAD', timeout=420)
+            finally:
+                if cool:
+                    try:
+                        self._gcode('M104 S0', timeout=15)
+                    except Exception as e:
+                        log.error('cool after filament op: %s', e)
+            mmu = payload.mapping(self._query({'mmu': ['gate', 'filament']}).get('mmu'))
+            g = mmu.get('gate')
+            filament = (payload.text(mmu.get('filament'), 32) or '').casefold()
+            # A missing filament reading cannot confirm a feed from the gate alone.
+            if type(g) is not int or not filament:
+                raise MoonReplyError('Invalid filament readback')
+            if gate is not None and (g != gate or filament != 'loaded'):
+                raise MoonError('the filament didn\'t reach the toolhead (check the spool and the ACE)')
+            if gate is None and isinstance(g, int) and g >= 0:
+                raise MoonError('slot %d is still in the toolhead' % (g + 1))
 
     def _job_loop(self, q):
         _lower_worker_priority()
@@ -1548,6 +1681,8 @@ class Moon:
                         elif gate == recovery[0]:
                             self._fed_runout = recovery[3]
                             self._unfed_runout = None
+                elif kind == 'slot_info':
+                    self._apply_slot_info(kw['slot'], kw['rgb'], kw['material'])
                 elif kind == 'versions':
                     self._read_versions()
                 elif kind == 'dryer':
@@ -1583,6 +1718,8 @@ class Moon:
                     self.notice = (kw['done'], False, time.monotonic())
             except Exception as e:
                 failed = True
+                if kind == 'slot_info':
+                    command.error = str(e) if isinstance(e, MoonError) else 'Could not save the filament settings'
                 if kind == 'light' and not isinstance(e, MoonError):
                     with self._command_lock:
                         self._light_ack = None

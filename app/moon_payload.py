@@ -80,6 +80,41 @@ def _dryer(value):
             'dryer_remaining': bounded(value.get('dryer_remaining'), 0, MAX_DURATION)}
 
 
+def _ace_unit(value):
+    value = mapping(value)
+    unit = _dryer(value)
+    unit['vendor'] = text(value.get('vendor'), 32)
+    return unit
+
+
+def rgb_channels(value):
+    if isinstance(value, (list, tuple)) and len(value) == 3:
+        if all(integer(channel, 0, 255) is not None for channel in value):
+            return tuple(value)
+    return None
+
+
+def ace_hub(value):
+    """Normalize just the first ACE's physical slot state, keyed by slot index."""
+    for hub in array(value)[:MAX_GATES]:
+        if integer(mapping(hub).get('id'), 0, 0) == 0:
+            slots = {}
+            for slot in array(hub.get('slots'))[:4]:
+                slot = mapping(slot)
+                index = integer(slot.get('index'), 0, 3)
+                if index is not None:
+                    slots[index] = {
+                        'status': text(slot.get('status'), 16),
+                        'rfid': integer(slot.get('rfid', 0), 0, 3),
+                        'source': integer(slot.get('source', 0), 0, 3),
+                        'rgb': rgb_channels(slot.get('color')),
+                        'material': text(slot.get('type'), 32),
+                    }
+            return {'status': text(hub.get('status'), 16), 'slots': slots,
+                    'dryer': text(mapping(hub.get('dryer_status')).get('status'), 16)}
+    return {}
+
+
 def _layers(value):
     return {name: integer(value.get(name), 0, 1_000_000) for name in ('current_layer', 'total_layer')}
 
@@ -113,7 +148,8 @@ _STATUS_FIELDS = {
             'gate_material': lambda v: [text(m, 32) for m in array(v)[:MAX_GATES]],
             'ttg_map': _tool_map,
             'reason_for_pause': pause_text},
-    'mmu_machine': {'unit_0': lambda v: _dryer(mapping(v))},
+    'mmu_machine': {'unit_0': _ace_unit},
+    'filament_hub': {'filament_hubs': ace_hub},
 }
 
 
