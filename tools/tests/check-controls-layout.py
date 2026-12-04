@@ -251,7 +251,7 @@ def replay(r, baseline):
             touch_tile(r, bounds)
         r.wait(lambda: len(r.posts()) == previous + len(expected))
         r.wait(lambda: not app.moon.command('motors_off') and not app.moon.busy.get('move')
-               and 'Moving…' not in r.labels())
+               and 'Motors off' in r.labels() and 'Moving…' not in r.labels())
         assert app.homed() == 'xyz'
         actual = [(post.path, parse_qs(post.query)) for post in r.posts()[previous:]]
         assert actual == [(GCODE, {'script': [script]}) for script in expected], actual

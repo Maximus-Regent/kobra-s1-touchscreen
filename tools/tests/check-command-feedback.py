@@ -231,7 +231,7 @@ def check(replay):
     r.tap('Move')
     r.wait(lambda: 'Homed: XYZ' in r.labels())
     ack(r.tap('Home all'), 'Homing…', 'home axes')
-    r.wait(lambda: r.count(gcode, script='G28') == 1 and 'Home all' in r.labels())
+    r.wait(lambda: r.count(gcode, script='G28') == 1 and 'Homed: XYZ' in r.labels())
     ack(r.tap('Motors off'), 'Disabling…', 'motors off')
     r.wait(lambda: r.count(gcode, script='M84') == 1 and 'Motors off' in r.labels())
     ack(r.tap('+10'), 'Moving…', 'jog')
