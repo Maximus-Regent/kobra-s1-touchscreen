@@ -54,6 +54,7 @@ def psi_avg10():
 
 def register_asset_caches(app, thumbnails, *, home, files):
     """Register the optional assets owned by the current app."""
+    from file_title import clear_title_layouts
     from files_motion import grid_cost_kib
     import spool_pixels
 
@@ -76,6 +77,7 @@ def register_asset_caches(app, thumbnails, *, home, files):
                         screen.files_drag_surface._pointer in app.surfaces.motion.tracks):
                     return False
                 app.clear_files_preview(screen)
+            clear_title_layouts(app)
             if app.view != files:
                 app.files_thumbs.request({}, 0)
             app.files_thumbs.shed_unpinned()
