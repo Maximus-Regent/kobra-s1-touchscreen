@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise warm start and dim/wake using the host LVGL and simulated KMS.
-
-Use an app copy on WSL's Linux filesystem with --app. Slow reads from /mnt/c
-can stall the host loop long enough to skip the timed ramp's intermediate levels.
-"""
+"""Exercise warm start and dim/wake using the host LVGL and simulated KMS."""
 
 import argparse
 import os
@@ -38,15 +34,24 @@ def run(base, case, work, status_delay):
                       KOBRA_ICON_FMT='A8', KOBRA_DIM_AFTER='180')
     fixture_entered = time.monotonic()
     main, moon, lv = FIXTURE['host_lvgl'](work)
+    import ui_motion
     from queued_pointer import INPUT_EVENT, QueuedPointer
     from ui_priority import Foreground
 
     Foreground.set_nice = lambda *_: None
     FIXTURE['fake_kms'](work, bytes(main.W * main.H * 4))
     fbdev = lv.linux_fbdev_create
+    tick_ms = time.monotonic_ns() // 1_000_000
+    if case != 'warm':
+        # Drive LVGL and its PWM easing from the same clock. Time spent on
+        # font and asset reads between input steps must not consume the ramp.
+        ui_motion.time = SimpleNamespace(monotonic=lambda: tick_ms / 1000)
 
     def display():
-        lv.tick_set_cb(lambda: (time.monotonic_ns() // 1_000_000) & 0xffffffff)
+        if case == 'warm':
+            lv.tick_set_cb(lambda: (time.monotonic_ns() // 1_000_000) & 0xffffffff)
+        else:
+            lv.tick_set_cb(lambda: tick_ms & 0xffffffff)
         return fbdev()
 
     lv.linux_fbdev_create = display
@@ -84,6 +89,8 @@ def run(base, case, work, status_delay):
         return app.pointer.reports.queue or select([rx], [], [], 0)[0]
 
     def input_step():
+        nonlocal tick_ms
+        tick_ms += ui_motion.BACKLIGHT_STEP_MS
         lv.timer_handler()
         app.display_pipeline.present(wait_all=True)
         if not app.press_frame_pending() and input_queued():

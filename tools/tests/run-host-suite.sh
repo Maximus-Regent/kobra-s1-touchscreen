@@ -35,6 +35,7 @@ out=$(realpath "$out")
 echo "Host suite logs and captures at $out"
 SECONDS=0
 pass=0
+skip=0
 failed=()
 
 run() {
@@ -42,8 +43,13 @@ run() {
     shift
     printf 'Running %s\n' "$name"
     if timeout --kill-after=5s 300s "$@" > "$out/$name.log" 2>&1; then
-        pass=$((pass + 1))
-        printf 'PASS %-25s %4ss\n' "$name" "$((SECONDS - start))"
+        if grep '^SKIP ' "$out/$name.log"; then
+            skip=$((skip + 1))
+            printf 'SKIP %-25s %4ss\n' "$name" "$((SECONDS - start))"
+        else
+            pass=$((pass + 1))
+            printf 'PASS %-25s %4ss\n' "$name" "$((SECONDS - start))"
+        fi
     else
         status=$?
         failed+=("$name")
@@ -64,14 +70,21 @@ run ux-fix1 env PYTHONPATH="$ux_path" "$PYTHON" -B tools/ux/ux-fix1/test_ux.py
 run ux-fix2 env PYTHONPATH="$ux_path" "$PYTHON" -B -m unittest discover -s tools/ux/ux-fix2
 check growth-deadline all
 check wake-boot all
+check boot-handoff
 check command-feedback
 run command-feedback-rapid "$PYTHON" -B tools/tests/check-command-feedback.py --rapid
 run command-feedback-reconnect "$PYTHON" -B tools/tests/check-command-feedback.py --reconnect
 check runout-resume
 check live-status
+check live-type
+check live-print-host
 check native-transitions
+check native-press
+check stock-watch
 check surface-motion
 check hero-scrub
+check home-pack
+check ace-pack
 run thumbnails env LD_LIBRARY_PATH="$KOBRA_HOST_SWSCALE${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
     "$PYTHON" -B tools/tests/check-thumbnails.py app "$out/thumbnails" --repeats 4
 check memory-cache-shed
@@ -79,7 +92,7 @@ check scroll
 check press-frame
 run screens "$PYTHON" -B tools/tests/screens.py --output "$out/screens" "$@"
 
-printf '\n%s passed, %s failed in %ss. Logs at %s\n' "$pass" "${#failed[@]}" "$SECONDS" "$out"
+printf '\n%s passed, %s skipped, %s failed in %ss. Logs at %s\n' "$pass" "$skip" "${#failed[@]}" "$SECONDS" "$out"
 if ((${#failed[@]})); then
     printf 'Failed checks: %s\n' "${failed[*]}"
     exit 1
