@@ -228,6 +228,7 @@ def check_concurrent_preview_memory(work, moon, thumbs, policy, cache):
             assert tile.result(timeout=5)[0] is not None
             assert plate.result(timeout=5)['thumb_w'] == 1024
             assert admitted == [files_workspace, 4608] and min(samples) >= worker_floor_kib
+            # The refused request catches a lowered gate even if admitted samples stay at 52 MiB.
             with patch.object(thumbs, 'available_kib', return_value=policy.TINT_START_KIB + files_workspace - 1):
                 try:
                     cache.submit(decode_tile).result(timeout=5)
@@ -547,7 +548,7 @@ def run(base, output, repeats, prefetch, native_scaler):
             app.last_touch = time.monotonic() - main.IDLE_TOUCH_GAP
             home = app.screens[main.BROWSE_VIEWS['home']]
             ready_tints = SimpleNamespace(hero=SimpleNamespace(cache_sig=None), service=FixtureMoon.quiet,
-                                          ready=lambda: True)
+                                          ready=lambda: True, disk_parked=False)
             with patch.object(home, 'rich_tints', ready_tints, create=True):
                 app.warm_rich_previews()
             assert cache.waiting, 'Idle warm-up did not queue a Start preview'
