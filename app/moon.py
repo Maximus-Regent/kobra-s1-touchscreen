@@ -432,6 +432,7 @@ class Moon:
         self._light_revision = 0
         self.files = []            # [{'path','modified','size'}], newest first
         self.files_ready = False
+        self.files_loaded = False  # At least one successful Moonraker file-list read.
         self.cache_dir = CACHE
         self._by_path = {}
         self._files_lock = threading.Lock()
@@ -884,16 +885,19 @@ class Moon:
         """Blocking - call from a worker thread (or use send('refresh'))."""
         self._last_files = time.monotonic()
         with self._files_lock:
+            loaded = self.files_loaded
             try:
                 out = {f['path']: {k: f.get(k, 0) for k in ('path', 'modified', 'size')}
                        for f in _req('/server/files/list', params={'root': 'gcodes'})['result']}
+                loaded = True
             except Exception as e:
                 log.warning('files: %s', e)
                 out = dict(self._by_path)  # Keep the last good catalog on a failed read.
             self._scan_local_files(out)
             self._publish_files(out)
-            if not self.files_ready:
+            if not self.files_ready or loaded != self.files_loaded:
                 self.files_ready = True
+                self.files_loaded = loaded
                 self.files_ver += 1
                 self.notify()
         self.refresh_history()

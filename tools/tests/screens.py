@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 
@@ -184,6 +185,7 @@ class Renderer:
         moon = self.app.moon
         items = [{'path': path, 'modified': EPOCH - 60 * i, 'size': 400_000 + i} for i, path in enumerate(paths)]
         moon.files, moon.files_ready = items, True
+        moon.files_loaded = True
         moon.files_ver += 1
         moon._by_path = {record['path']: record for record in items}
         moon._meta = {
@@ -454,12 +456,44 @@ class Renderer:
         runout = self.shot('print-runout', 'print')
         app.resume_warning = (1, True)
         app.render()
-        guarded = self.shot('print-runout-with-thumbnail', 'print', labels=('Slot 2 still empty',))
-        right_column = (528, 216, 784, 332)
-        if runout.crop(right_column).tobytes() != guarded.crop(right_column).tobytes():
-            raise RuntimeError('The runout resume warning shifted the filament or progress readout')
+        name = 'print-runout-with-thumbnail'
+        guarded = self.shot(name, 'print', labels=('Slot 2 · still empty',))
+        well = (528, 72, 784, 208)
+        if runout.crop(well).tobytes() != guarded.crop(well).tobytes():
+            self.cases[name]['findings'].append({'check': 'scenario layout', 'subject': 'Runout preview',
+                                                 'severity': 1, 'detail': 'Runout warning altered the preview well'})
         self.state(printer_state('complete'))
-        self.shot('print-done', 'done')
+        self.shot('print-done', 'done', labels=('Print again',))
+        for name, temp, label in (
+            ('cooling', 35.8, 'Bed 36° · Cooling to 35° for removal'),
+            ('just-above', 35.1, 'Bed 35° · Cooling to 35° for removal'),
+            ('at-threshold', 35.0, 'Bed 35° · Ready to remove'),
+            ('ready', 34.6, 'Bed 35° · Ready to remove'),
+        ):
+            self.state(printer_state('complete', heater_bed={'temperature': temp, 'target': 0}))
+            self.shot(f'print-done-{name}', 'done', labels=(label,))
+        paths = [record['path'] for record in moon.files]
+        self.files([])
+        moon.files_ready = moon.files_loaded = False
+        self.shot('print-done-files-pending', 'done', labels=('Print again',))
+
+        def request(path, **_kwargs):
+            if path == '/server/files/list':
+                if fail_read:
+                    raise OSError('Fixture file list unavailable')
+                return {'result': []}
+            assert path == '/server/history/list', path
+            return {'result': {'jobs': []}}
+
+        with patch.object(self.moon, '_req', request), patch.object(moon, '_scan_local_files', quiet):
+            fail_read = True
+            moon.refresh_files()
+            self.shot('print-done-files-failed', 'done', labels=('Print again',))
+            fail_read = False
+            moon.refresh_files()
+        self.shot('print-done-missing', 'done', labels=('Original file', 'unavailable'))
+        self.files(paths)
+        self.shot('print-done-restored', 'done', labels=('Print again',))
 
 
 def check_assets(app):
