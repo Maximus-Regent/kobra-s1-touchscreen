@@ -36,7 +36,8 @@ Every PR updates the `Unreleased` section.
 
 ### Improved
 
-- Reduce peak startup memory during Python compilation by keeping adaptive cache callbacks outside the main module.
+- Reduce startup memory on the host by moving cache wiring and shared drawing helpers out of the main module.
+  Check the main module's parser token budget during repository verification.
 - Use the largest supported plate preview in Files, Start and Print, with a larger crop in Home's
   Newest file card. Cache final-size pixels and read ahead while Files is idle. On Print, the runout
   resume warning takes the thumbnail's place when it is active.
