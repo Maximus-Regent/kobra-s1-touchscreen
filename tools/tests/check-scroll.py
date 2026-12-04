@@ -276,7 +276,9 @@ def run(base, work, baseline, shots):
         app.files_cache_lean = True
         app.files_thumbs._memory_gate = 'admitted'
         app.render()
-        advance(40)
+        # Thumbnail lookup never completes in this fixture. Let the visible
+        # wells settle through their grace period before saving the drag reference.
+        advance(220)
         assert page.files_preview is None
         # Idle admission can reopen after the last Files data refresh.
         app.files_cache_lean = False

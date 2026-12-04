@@ -162,7 +162,14 @@ def run(base, work, clock):
     assert app.cur['duration'] == 11, 'The fallback should consume the latest raw duration'
     print('PASS Print fallback: a suppressed reading reaches the UI within the five-second interval')
 
-    assert wells[-1].get_child_count() == 0, 'Loading should show an empty well'
+    pending = wells[-1]
+    if hasattr(main, 'draw_preview'):
+        labels = [child for index in range(pending.get_child_count())
+                  if isinstance(child := pending.get_child(index), lv.label)
+                  and not child.has_flag(lv.OBJ_FLAG.HIDDEN)]
+        assert [label.get_text() for label in labels] == ['Loading preview\u2026']
+    else:
+        assert pending.get_child_count() == 0, 'Loading should show an empty well'
     name = app.cur_file()
     app.moon._meta[name] = {'_revision': (name, 0, 0), 'time': 1750}
     app.moon.meta_ver += 1
