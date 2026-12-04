@@ -28,14 +28,17 @@ The printer timings below are estimates pending hardware validation.
   wsl -d Ubuntu-24.04 --cd ~
   ```
 
-- **Ubuntu/Debian, including WSL.** Install Git, Git LFS, Python 3, and the OpenSSH client. Bash, GNU tar and
-  GNU coreutils are expected. Skip installation if you already have the tools.
+- **Ubuntu/Debian, including WSL.** Install the OpenSSH client for either install path. A prebuilt package
+  uses the system's `sha256sum`. Building from source also needs Git, Git LFS, Python 3, Bash and GNU tar.
 
   ```sh
-  sudo apt update && sudo apt install git git-lfs python3 openssh-client
+  sudo apt update && sudo apt install openssh-client
   ```
 
-- **macOS.** With [Homebrew](https://brew.sh/) installed, run the following. Use the built-in SSH client.
+  For a source build, also run `sudo apt install git git-lfs python3`.
+
+- **macOS.** A prebuilt package uses the built-in SSH client and `shasum`. For a source build, install the
+  build tools with [Homebrew](https://brew.sh/).
 
   ```sh
   brew install git git-lfs python coreutils gnu-tar
@@ -80,6 +83,27 @@ the tested version in [step 1](#install-rinkhals-if-needed). Continue when the v
 
 ## 3. Download and prepare the first-install archive (about 3 minutes)
 
+### Option: download a prebuilt package
+
+Available once the maintainers publish a release with packages. On the [Releases page](https://github.com/Maximus-Regent/kobra-s1-touchscreen/releases),
+open the release for your firmware and Rinkhals versions, record its tag, and download
+**`kobra-ui-first-install.tar`** and **`kobra-ui-first-install.tar.sha256`** to the same directory.
+If the release assets are unavailable, [build from a Git checkout](#build-from-a-git-checkout).
+
+On Windows, open `/mnt/c/Users/<your-Windows-user>/Downloads` in WSL to reach your browser downloads.
+Verify the archive from the download directory on Linux or WSL.
+
+```sh
+sha256sum -c kobra-ui-first-install.tar.sha256
+```
+
+On macOS, run `shasum -a 256 -c kobra-ui-first-install.tar.sha256`. Continue to
+[step 4](#4-copy-and-enable-the-app-about-3-minutes) from the same directory only after the check prints
+`kobra-ui-first-install.tar: OK`. If the check fails, download both files again from the same release.
+The checksum detects download corruption. Verify the authenticity of the release separately.
+
+### Build from a Git checkout
+
 The clone below installs the current `main` branch. A public checkout needs no GitHub sign-in. If the
 repository is private, [authenticate first](#if-the-repository-is-private). Use the same terminal for each block.
 
@@ -104,17 +128,15 @@ and documentation images checked by `scripts/verify.sh`.
 git rev-parse HEAD &&
 git lfs pull --include='app/**,docs/media/**' --exclude='' &&
 bash scripts/verify.sh &&
-"$(command -v gtar || command -v tar)" --owner=0 --group=0 -cf kobra-ui-first-install.tar -C app .
+commit_time=$(git log -1 --format=%ct) &&
+LC_ALL=C "$(command -v gtar || command -v tar)" --format=ustar --owner=0 --group=0 --numeric-owner \
+  --sort=name --mtime="@$commit_time" --mode='u=rwX,go=rX' -cf kobra-ui-first-install.tar -C app .
 ```
 
 You should see successful app manifest, native binary, Python compile and image checks followed by a
 `kobra-ui-first-install.tar` file in the checkout. The first install uses the checked-in Python sources and
 ARM binaries. The printer runs them with its bundled Rinkhals runtime. See [Updating](#updating) for the
 separate update package.
-
-If a release has a **`kobra-ui-first-install.tar`** asset with its matching **`kobra-ui-first-install.tar.sha256`**,
-download both to the same directory, run `sha256sum -c kobra-ui-first-install.tar.sha256` there, and continue
-from that directory. The first-install asset is optional. Use the clone instructions when it is absent.
 
 ### If the repository is private
 
@@ -221,7 +243,9 @@ CFFI setup, LVGL build, package checks and sidecar verification. Clang and curl 
 
 Keep the current app enabled and running. The transactional updater checks for it and needs space to back it up.
 Use a trusted release's **`kobra-ui-<stamp>.tar`** and matching **`.tar.sha256`**, plus the `deploy/` scripts
-from that same Git tag. If the release has no update package, build one using
+from that same Git tag. Pass the downloaded sidecar to `sha256sum -c` (Linux or WSL) or
+`shasum -a 256 -c` (macOS) from the download directory and wait for `OK` before uploading.
+If the release has no update package, build one using
 [Build an update package](#build-an-update-package). The first-install archive uses a different format.
 
 Use [Deploy and rollback](DEPLOY.md#2-deploy) for the exact upload, deploy and status commands. It stages
@@ -336,41 +360,21 @@ update_work=$(mktemp -d)
 curl -fsSL https://astral.sh/uv/install.sh -o "$update_work/install-uv.sh" &&
 UV_UNMANAGED_INSTALL="$update_work/uv" sh "$update_work/install-uv.sh" &&
 export UV_PYTHON_INSTALL_DIR="$update_work/python" UV_CACHE_DIR="$update_work/cache" &&
-"$update_work/uv/uv" python install 3.11 --no-bin &&
-"$update_work/uv/uv" venv --python 3.11 --managed-python "$update_work/venv" &&
+"$update_work/uv/uv" python install 3.11.18 --no-bin &&
+"$update_work/uv/uv" venv --python 3.11.18 --managed-python "$update_work/venv" &&
 export KOBRA_PYTHON311="$update_work/venv/bin/python" &&
-"$update_work/uv/uv" pip install --python "$KOBRA_PYTHON311" cffi &&
+"$update_work/uv/uv" pip install --python "$KOBRA_PYTHON311" cffi==2.0.0 pycparser==2.23 &&
 "$KOBRA_PYTHON311" -c 'import ssl, cffi, sys; assert sys.version_info[:2] == (3, 11)'
 ```
 
 The smoke import needs **a host-native copy of the Rinkhals binding**, consisting of `lvgl/__init__.py`
 and a same-architecture shared library beside it. The unusual `lvgl-arm-linux-uclibc.so` filename is what
 the binding looks for. Build the library from the pinned sources below. These commands use a fresh
-temporary directory and fetch public sources. They run entirely off-printer.
+temporary directory and fetch public sources. The workflow runs the same build script.
 
 ```bash
-host=$(mktemp -d)
-(
-set -euo pipefail
-mkdir -p "$host/binding/lvgl" "$host/obj"
-git init -q "$host/lvgl"
-git -C "$host/lvgl" fetch -q --depth 1 https://github.com/jbatonnet/lvgl.git b9fafb836e1645d5936d48f34be0991d68c40d03
-git -C "$host/lvgl" checkout -q --detach FETCH_HEAD
-curl -fsSL 'https://raw.githubusercontent.com/jbatonnet/lv_port_linux/82904b3c672ac03ea7e03e34d05ee174b3052307/lv_conf.h' |
-  sed -E 's/(#define LV_USE_(VECTOR_GRAPHIC|THORVG_INTERNAL|LOTTIE))[[:blank:]].*/\1 0/' > "$host/lv_conf.h"
-curl -fsSL 'https://raw.githubusercontent.com/rinkhals-community/Rinkhals/20261123_01_test/files/3-rinkhals/opt/rinkhals/ui/lvgl/__init__.py' \
-  -o "$host/binding/lvgl/__init__.py"
-printf '%s  %s\n' 158aa37f65566a85805392d0732a4aace7763605f38aba1413a9b158214dc2a8 \
-  "$host/binding/lvgl/__init__.py" | sha256sum -c -
-cd "$host"
-find lvgl/src -name '*.c' ! -path '*/thorvg/*' -print0 |
-  nice -n 19 xargs -0 -P 2 -n 1 sh -ec '
-    obj=$(printf "%s" "$1" | tr / _)
-    clang-18 -O2 -fPIC -Wno-implicit-function-declaration -DLV_CONF_INCLUDE_SIMPLE \
-      -I . -I lvgl -c "$1" -o "obj/$obj.o"
-  ' sh
-clang-18 -shared -o binding/lvgl/lvgl-arm-linux-uclibc.so obj/*.o -lpthread -lm
-)
+host=$(mktemp -d) &&
+bash deploy/build-host-lvgl.sh "$host/binding"
 ```
 
 From the verified repo root with `KOBRA_PYTHON311` and `host` set, package the app.
@@ -387,13 +391,24 @@ graphics, ThorVG and Lottie for the smoke import on the host.
 
 ### Maintainer release recipe
 
-1. Use a clean checkout of the approved release tag with the LFS assets from step 3. Run `bash scripts/verify.sh`.
-2. Create the first-install asset using the GNU tar command in [step 3](#3-download-and-prepare-the-first-install-archive-about-3-minutes),
-   then generate its sidecar
-   with `sha256sum kobra-ui-first-install.tar > kobra-ui-first-install.tar.sha256`.
-3. Run the verified update build above. In `dist/`, run `sha256sum -c ./*.tar.sha256`. From the repo root,
-   run `sha256sum -c kobra-ui-first-install.tar.sha256`.
-4. After the owner validates first install, cold boot, update rollback and stock recovery on the printer, attach
-   both tar files and their sidecars to the corresponding GitHub Release. Identify the tag, the tested firmware
-   and Rinkhals versions, and which archive serves first install versus update. The tag's checkout supplies
-   the matching `deploy/` scripts.
+The **Build release packages** workflow uploads both tar files and their SHA-256 sidecars under the run's
+Artifacts. Run it manually from Actions or build from a pushed `v*` tag. Changes to packaging tooling in
+pull requests also run the build and artifact upload. Artifacts are retained for 7 days on pull requests
+and 30 days on manual and tag runs.
+
+To reproduce a workflow build locally, check out the commit used by its checkout step, fetch the LFS
+assets from step 3, and use the CPython and host LVGL setup above. Choose a fresh output directory and run:
+
+```sh
+bash deploy/build-release.sh "$host/binding" dist &&
+(cd dist && sha256sum -c ./*.tar.sha256)
+```
+
+The release build uses the commit time for both archives and the update package's bytecode. Download and
+unzip both workflow artifacts, then run their sidecars against the local tar files to compare the builds.
+
+For tag pushes, maintainers can set the repository Actions variable `RELEASE_DRAFTS_ENABLED` to `true` to
+create a draft release titled with the tag, using GitHub-generated notes and both tars and sidecars.
+Review the assets and validate first install, cold boot, update rollback and stock recovery on the
+printer before publishing. Add the tested firmware and Rinkhals versions to the release notes.
+The tag supplies the matching `deploy/` scripts.

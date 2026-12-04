@@ -200,7 +200,9 @@ setup, Windows/macOS/Linux requirements, updates and recovery, see the [full ins
    ```sh
    git rev-parse HEAD &&
    bash scripts/verify.sh &&
-   "$(command -v gtar || command -v tar)" --owner=0 --group=0 -cf kobra-ui-first-install.tar -C app .
+   commit_time=$(git log -1 --format=%ct) &&
+   LC_ALL=C "$(command -v gtar || command -v tar)" --format=ustar --owner=0 --group=0 --numeric-owner \
+     --sort=name --mtime="@$commit_time" --mode='u=rwX,go=rX' -cf kobra-ui-first-install.tar -C app .
    ```
 
 5. **Copy and enable Kobra screen (3 min).** Run the two blocks in
