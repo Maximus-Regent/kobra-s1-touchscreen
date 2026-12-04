@@ -157,9 +157,13 @@ class Layout:
             own_clip = self.draw_rect(obj, self.rect(obj)) if wrap else rect
             clip = intersect(own_clip, clip)
             x0, y0, x1, y1 = ink.rect
-            over = max(clip[0] - x0, clip[1] - y0, x1 - clip[2], y1 - clip[3])
-            if over > 0:
-                flag('text clipping', expected, f'{expected!r} exceeds its visible container by {over} px', over)
+            edges = zip(('left', 'top', 'right', 'bottom'),
+                        (clip[0] - x0, clip[1] - y0, x1 - clip[2], y1 - clip[3]))
+            clipped = {edge: pixels for edge, pixels in edges if pixels > 0}
+            if clipped:
+                detail = ', '.join(f'{pixels} px {edge}' for edge, pixels in clipped.items())
+                flag('text clipping', expected, f'{expected!r} clips at its visible container ({detail})',
+                     max(clipped.values()), clipped=clipped)
         return ink, clip
 
     def is_control(self, obj):
@@ -239,13 +243,16 @@ class Layout:
             mask = Ink([(rect, mask)])
         return Widget(path, f'{kind} at ({rect[0]}, {rect[1]})', intersect(rect, clip), kind, mask)
 
-    def allow_overlap(self, first, second, reason):
-        """Document an intentional overlap between two specific live widgets."""
+    def allow_overlap(self, first, second, reason, *, within=None):
+        """Allow two live widgets to overlap, optionally only inside a live region.
+
+        within() returns absolute LVGL bounds at audit time, after layout settles.
+        """
         assert reason.strip() and len(reason.splitlines()) == 1, 'Provide one line explaining the overlap'
         pair = frozenset((first._pointer, second._pointer))
         if pair in self.overlap_exemptions:
             return
-        self.overlap_exemptions[pair] = reason
+        self.overlap_exemptions[pair] = reason, within
         for obj in (first, second):
             self.main.widget_event(obj, lambda _: self.overlap_exemptions.pop(pair, None),
                                    self.lv.EVENT_CODE.DELETE)
@@ -260,17 +267,21 @@ class Layout:
                 (b in first.path and second.kind != 'image')):
             return
         common = intersect(first.rect, second.rect)
-        if min(dimensions(common)) <= 0 or frozenset((a, b)) in self.overlap_exemptions:
+        if min(dimensions(common)) <= 0:
+            return
+        exemption = self.overlap_exemptions.get(frozenset((a, b)))
+        if exemption and exemption[1] is None:
             return
         if first.mask is not None:
             common = first.mask.overlap_rect(second.mask, common)
         elif second.mask is not None:
             common = second.mask.overlap_rect(None, common)
-        if common is not None:
-            names = sorted((first.name, second.name))
-            flag('layer overlap' if cross_layer else 'widget overlap', ' / '.join(names),
-                 f'{first.name!r} {first.kind} overlaps {second.name!r} {second.kind} at {common}',
-                 min(dimensions(common)))
+        if common is None or (exemption and intersect(common, exemption[1]()) == common):
+            return
+        names = sorted((first.name, second.name))
+        flag('layer overlap' if cross_layer else 'widget overlap', ' / '.join(names),
+             f'{first.name!r} {first.kind} overlaps {second.name!r} {second.kind} at {common}',
+             min(dimensions(common)))
 
     def overlaps(self, entries, flag):
         for first, second in combinations(entries, 2):
@@ -278,6 +289,7 @@ class Layout:
                 self.overlap(first, second, flag)
 
     def layer_overlaps(self, entries, controls, flag):
+        """A non-modal layer may cover decoration but must leave screen targets clear."""
         layer_controls = {entry.path[-1]: entry.rect for entry in entries if entry.kind == 'hit box'}
         for entry in entries:
             # Report a layer control once if its hit box already includes this painted child.
@@ -357,8 +369,8 @@ class Layout:
         findings = []
         observed = []
 
-        def flag(check, subject, detail, severity=1):
-            findings.append(dict(check=check, subject=subject, detail=detail, severity=severity))
+        def flag(check, subject, detail, severity=1, **context):
+            findings.append(dict(check=check, subject=subject, detail=detail, severity=severity, **context))
 
         layer = self.lv.layer_top()
         modal = app.modal_open()
@@ -387,7 +399,9 @@ class Layout:
                     name = self.control_name(obj, rect)
                     self.touch(name, hit_box, flag)
                     entries.append(Widget(path, name, hit_box, 'hit box'))
-                elif (len(path) > 1 and (root is layer or not self.is_control(obj)) and
+                # The screen backdrop owns its children. A painted top-layer
+                # root can obscure unrelated targets on the screen below it.
+                elif ((root is layer or (obj is not root and not self.is_control(obj))) and
                       (paint := self.painted(obj, path, rect, clip))):
                     entries.append(paint)
             self.overlaps(entries, flag)

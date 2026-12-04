@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageChops
 
-from screens import ROOT, SIZE, Renderer
+from screens import ACCENTED_JOB, POINTED_HEBREW_JOB, ROOT, SIZE, Renderer
 
 
 def shot(renderer, rect=None):
@@ -47,8 +47,9 @@ def outcomes(samples, label, *, rounding_allowance=0):
     assert bad == 0 and extra <= rounding_allowance, (label, samples)
 
 
-def check_vertical(renderer, roles, value, *, fallback=False):
-    from ui_type import BG, T, box, text, font
+def check_vertical(renderer, roles, value, *, filename=False):
+    from filename_text import script
+    from ui_type import BG, box, name_text, text
 
     lv, layout = renderer.lv, renderer.layout
     background = box(lv.layer_top(), 100, 60, 600, 180, bg=BG)
@@ -60,18 +61,58 @@ def check_vertical(renderer, roles, value, *, fallback=False):
     for role in roles:
         parent.set_pos(0, 0)
         parent.set_height(180)
-        label = text(parent, value, 20, 40, role)
+        label = (name_text(parent, value, 20, 40, role, 550, 1) if filename
+                 else text(parent, value, 20, 40, role))
         background.update_layout()
         label_y = label.get_y()
         reference = shot(renderer, region)
         assert ImageChops.difference(blank, reference).getbbox(), (role, value)
-        descriptor = lv.ffi.new('lv_font_glyph_dsc_t *')
-        face = font(T[role][0], 'cjk' if fallback else T[role][1])._pointer
-        for char in value:
-            if char.isspace():
-                continue
-            assert lv._lvgl.lv_font_get_glyph_dsc(face, descriptor, ord(char), 0), char
-            assert not descriptor.is_placeholder, char
+
+        def clipped_by(container):
+            checks = []
+            layout.label(label, layout.rect(container), lambda check, *_, **_details: checks.append(check),
+                         check_glyphs=True)
+            assert 'missing glyph' not in checks, (value, checks)
+            return 'text clipping' in checks
+
+        native_clip = clipped_by(parent)
+        if filename:
+            # Verify that the app used a real fallback glyph, including for
+            # the shaped Arabic text, before testing the bounds of its ink.
+            face = layout.ink.draw.font
+            descriptor = lv.ffi.new('lv_font_glyph_dsc_t *')
+            fallback_glyphs = [char for char in label.get_text() if script(char)]
+            assert fallback_glyphs, (role, value, label.get_text())
+            for char in fallback_glyphs:
+                assert lv._lvgl.lv_font_get_glyph_dsc(face, descriptor, ord(char), 0), char
+                assert not descriptor.is_placeholder and descriptor.resolved_font != face, char
+
+            # Compare the app's CLIP mode with the same line drawn with overhang.
+            # Use that unclipped reference for the parent-edge sweep, even when
+            # the app's own label already cuts off part of an accent.
+            height = label.get_height()
+            assert label.get_long_mode() == lv.LABEL_LONG_MODE.CLIP.value
+            renderer.main.widget_event(label, lambda event: event.set_ext_draw_size(40),
+                                       lv.EVENT_CODE.REFR_EXT_DRAW_SIZE)
+            label.refresh_ext_draw_size()
+            label.set_long_mode(lv.LABEL_LONG_MODE.WRAP)
+            unclipped = shot(renderer, region)
+            lost = ImageChops.difference(reference, unclipped).getbbox()
+            assert native_clip == bool(lost), (role, value, native_clip, lost)
+            if lost:
+                print(f'{role} filename {value!r} clips at its own edge, pixels at {lost} within {region}')
+
+            # Also inject own-height clipping for each face.
+            label.set_long_mode(lv.LABEL_LONG_MODE.CLIP)
+            label.set_height(height // 2)
+            background.update_layout()
+            assert ImageChops.difference(reference, shot(renderer, region)).getbbox(), (role, value)
+            assert clipped_by(parent), f'Missed vertical clipping inside filename label {value!r}'
+            label.set_height(height)
+            label.set_long_mode(lv.LABEL_LONG_MODE.WRAP)
+            reference = unclipped
+        else:
+            assert not native_clip, (role, value)
 
         # Move only the parent's edge across ink. Keep the label stationary in the framebuffer.
         for edge in ('top', 'bottom'):
@@ -82,14 +123,12 @@ def check_vertical(renderer, roles, value, *, fallback=False):
                 parent.set_height(bottom - top or 1)
                 label.set_y(label_y - top)
                 background.update_layout()
-                checks = []
-                layout.label(label, layout.rect(parent), lambda check, *_: checks.append(check))
+                found = clipped_by(parent)
                 actual = shot(renderer, region)
                 lost = ImageChops.difference(reference, actual).getbbox() is not None
-                found = 'text clipping' in checks
                 samples[lost, found] += 1
                 if lost != found:
-                    mismatches.append((role, edge, distance, checks))
+                    mismatches.append((role, edge, distance))
         label.delete()
     background.delete()
     if mismatches:
@@ -126,7 +165,7 @@ def check_wrapped(renderer):
             setter(distance)
             background.update_layout()
             checks = []
-            layout.label(label, layout.rect(parent), lambda check, *_: checks.append(check))
+            layout.label(label, layout.rect(parent), lambda check, *_, **_details: checks.append(check))
             lost = ImageChops.difference(reference, shot(renderer, region)).getbbox() is not None
             samples[lost, 'text clipping' in checks] += 1
         setter(size)
@@ -140,7 +179,7 @@ def check_wrapped(renderer):
         label.set_width(width)
         background.update_layout()
         actual = ink_pixels(blank, shot(renderer, region))
-        ink, _ = layout.label(label, region, lambda *_: None)
+        ink, _ = layout.label(label, region, lambda *_, **_details: None)
         assert ink is not None and actual.tobytes() == ink.crop(region).tobytes(), (
             f'wrapped ink disagrees with framebuffer at label width {width}', actual.getbbox(), ink.rect)
         lines.add(label.get_height())
@@ -358,6 +397,13 @@ def check_layer_overlap(renderer, app):
     assert not findings()
     toast.delete()
 
+    layer = lv.layer_top()
+    layer.set_style_bg_color(lv.color_hex(S2), 0)
+    layer.set_style_bg_opa(255, 0)
+    assert ImageChops.difference(base, shot(renderer, region)).getbbox(), 'Expected top-layer root paint'
+    assert [item['check'] for item in findings()] == ['layer overlap']
+    print('top-layer root paint vs active screen target: detected')
+
     app.overlay = box(lv.layer_top(), 0, 0, *SIZE, bg=BG, opa=160)
     renderer.main.tap(app.overlay, lambda: None)
     panel = box(app.overlay, 140, 100, 220, 120, bg=S)
@@ -371,7 +417,40 @@ def check_layer_overlap(renderer, app):
     print('modal scrim vs inactive screen: 0/2 false positives')
     app.overlay.delete()
     app.overlay = None
+    layer.set_style_bg_opa(0, 0)
     screen.delete()
+
+
+def check_file_footer(renderer, app):
+    lv, layout = renderer.lv, renderer.layout
+    tile = renderer.app.make_file_tile(app.scr, 0)
+    tile.set_pos(200, 200)
+    tile.remove_flag(lv.OBJ_FLAG.HIDDEN)
+    art = tile.preview
+    art.remove_flag(lv.OBJ_FLAG.HIDDEN)
+    width, height = renderer.main.FILES_THUMB_W, renderer.main.FILES_THUMB_H
+    pixels = lv.ffi.new('uint8_t[]', bytes([255]) * (width * height))
+    source = lv.ffi.new('lv_image_dsc_t *')
+    header = source.header
+    header.magic, header.cf = 0x19, lv.COLOR_FORMAT.A8.value
+    header.w, header.h, header.stride = width, height, width
+    source.data, source.data_size = pixels, width * height
+    lv._lvgl.lv_image_set_src(art._pointer, source)
+    chip_region = tile.chip.obj
+    renderer.app.draw_file_chip(chip_region, 'fixture.gcode', {'time': 120}, None, False)
+
+    def overlaps():
+        _, findings, _ = layout.check(app, shot(renderer))
+        return [item for item in findings if item['check'] == 'widget overlap']
+
+    assert not overlaps(), 'The chip belongs in the thumbnail footer'
+    chip_region.set_y(56)
+    findings = overlaps()
+    for expected in ('image', 'decorative box'):
+        assert any(item['detail'].startswith(f"'{expected} at (208, 208)'") and
+                   'ink' in item['detail'] for item in findings), (expected, findings)
+    print('Files chip: permitted within the footer, reported against the well and art above it')
+    tile.delete()
 
 
 def check_overlaps(renderer):
@@ -383,6 +462,7 @@ def check_overlaps(renderer):
         check_overlap(renderer, app)
         check_painted_overlap(renderer, app)
         check_layer_overlap(renderer, app)
+        check_file_footer(renderer, app)
     finally:
         lv.screen_load(renderer.app.scr)
         app.scr.delete()
@@ -412,16 +492,20 @@ def main():
                                '((()))|', 'Qqg', 'Tiếng Việt')
         for script, lines in cases.items():
             outcomes(sum((check_vertical(renderer, roles, line) for line in lines), Counter()), script)
+        for name, value in (('Arabic', ACCENTED_JOB), ('Hebrew', POINTED_HEBREW_JOB.removesuffix('.gcode'))):
+            outcomes(check_vertical(renderer, roles, value, filename=True), f'{name} filename fallback')
         # The firmware font is optional on the host. Use a bundled glyph above the
         # app's CJK threshold to exercise the alternate-face path on every CI run.
         ui_type.CJK = str(args.cjk_font or Path(ui_type.HERE) / 'fonts' / 'Inter-Medium.ttf')
         if args.cjk_font:
-            outcomes(check_vertical(renderer, roles, '中文測試長文件', fallback=True), 'Han')
+            outcomes(check_vertical(renderer, roles, '中文測試長文件'), 'Han')
             # LVGL rounds two alpha fringe pixels to the background color in this fixture.
-            outcomes(check_vertical(renderer, roles, 'のテキストがすぎます', fallback=True),
+            outcomes(check_vertical(renderer, roles, 'のテキストがすぎます'),
                      'Kana', rounding_allowance=2)
+            outcomes(check_vertical(renderer, roles, '測試スプール', filename=True),
+                     'CJK filename fallback')
         else:
-            outcomes(check_vertical(renderer, roles, '🄰 Clear', fallback=True), 'alternate Tiny TTF face')
+            outcomes(check_vertical(renderer, roles, '🄰 Clear'), 'alternate Tiny TTF face')
 
 
 if __name__ == '__main__':
