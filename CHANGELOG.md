@@ -28,6 +28,8 @@ Every PR updates the `Unreleased` section.
   glyph masks from Inter and the printer’s CJK font, and run both layout checks in the host suite.
 - Audit collisions involving images and decorative boxes, and detect layer widgets covering active
   controls. Exercise wrapped text and right-edge clipping in the default host fixtures.
+- Check paint on the top-layer root, bound the Files chip exemption to the thumbnail footer,
+  and verify vertical clipping with the bundled filename fonts.
 
 ### Changed
 

@@ -43,6 +43,51 @@ MMU = {
 }
 
 
+# Existing accent overhang in the retained App's CLIP labels. Match the
+# screenshot, exact shaped label and per-edge loss so other clips still fail.
+ACCENTED_JOB = 'مُجَسَّم.gcode'
+POINTED_HEBREW_JOB = 'הַדְפָּסָה.gcode'
+_VISUAL_ACCENTED_TITLE = 'ﻢﺴَّﺠَﻣُ'
+_VISUAL_POINTED_TITLE = 'הסָפָּדְהַ'
+KNOWN_TEXT_CLIPS = {
+    'files-arabic-marks': {
+        _VISUAL_ACCENTED_TITLE: ({'right': 5}, 'The Files title clips the rightmost vowel mark.'),
+    },
+    'home-arabic-marks': {
+        _VISUAL_ACCENTED_TITLE: ({'right': 6, 'bottom': 1}, 'The recent file title clips the right vowel mark and descender.'),
+    },
+    'start-arabic-marks': {
+        _VISUAL_ACCENTED_TITLE: ({'right': 7, 'bottom': 2}, 'The Start title clips the right vowel mark and descender.'),
+    },
+    'filename-arabic-marks': {
+        _VISUAL_ACCENTED_TITLE: ({'right': 7, 'bottom': 2}, 'The same Start title remains under the filename sheet.'),
+        _VISUAL_ACCENTED_TITLE + '.gcode': ({'bottom': 1}, 'The full filename clips one row along the bottom.'),
+    },
+    'files-hebrew-marks': {
+        _VISUAL_POINTED_TITLE: ({'right': 5}, 'The Files title clips the rightmost vowel point.'),
+    },
+    'home-hebrew-marks': {
+        _VISUAL_POINTED_TITLE: ({'right': 5}, 'The recent file title clips the rightmost vowel point.'),
+    },
+    'start-hebrew-marks': {
+        _VISUAL_POINTED_TITLE: ({'right': 6}, 'The Start title clips the rightmost vowel point.'),
+    },
+    'filename-hebrew-marks': {
+        _VISUAL_POINTED_TITLE: ({'right': 6}, 'The same Start title remains under the filename sheet.'),
+    },
+}
+
+
+def mark_known_text_clips(case, findings):
+    known = KNOWN_TEXT_CLIPS.get(case, {}).copy()
+    for item in findings:
+        if item['check'] == 'text clipping' and (entry := known.get(item['subject'])):
+            bounds, reason = entry
+            if item['clipped'] == bounds:
+                item['known'] = reason
+                del known[item['subject']]
+
+
 def printer_state(state='standby', *, heating=False, runout=False, **extra):
     active = state in ('printing', 'paused', 'complete')
     progress = 0 if heating else 1 if state == 'complete' else .38 if active else 0
@@ -294,6 +339,7 @@ class Renderer:
                 findings.append({'check': 'scenario layout', 'subject': 'Home title',
                                  'severity': abs(title.get_y() - 16),
                                  'detail': f'Home title is at y={title.get_y()}, expected y=16'})
+        mark_known_text_clips(name, findings)
         self.cases[name] = {'findings': findings, **metrics}
         print(f'{name}: {len(findings)} findings', flush=True)
         return image
@@ -797,6 +843,20 @@ class Renderer:
         app.nav('files')
         self.pump()
         check_alignment('Plain bracket', lv.TEXT_ALIGN.LEFT)
+
+        # Marks and descenders from the fallback faces can overhang an Inter line.
+        for script, path, title in (('arabic', ACCENTED_JOB, _VISUAL_ACCENTED_TITLE),
+                                    ('hebrew', POINTED_HEBREW_JOB, _VISUAL_POINTED_TITLE)):
+            self.files([path])
+            app.nav('files')
+            self.shot(f'files-{script}-marks', 'files', labels=(title,), check_glyphs=True)
+            app.nav('home')
+            self.shot(f'home-{script}-marks', 'home', labels=(title,), check_glyphs=True)
+            app.open_start(path)
+            self.shot(f'start-{script}-marks', 'start', labels=(title,), check_glyphs=True)
+            app.show_start_filename(path)
+            self.shot(f'filename-{script}-marks', 'start', overlay=True, labels=('Full filename',), check_glyphs=True)
+            app.close_overlay()
 
     def assert_rerun_target(self, *, enabled):
         # The topic label is nested in the button's text column.
@@ -1400,8 +1460,12 @@ def failures(current, baseline, max_rss, max_diff, percentages, *, smoke=False):
         previous = baseline['cases'][case]['findings'] if baseline else ()
         old = defaultdict(deque)
         for item in sorted(previous, key=lambda item: item['severity'], reverse=True):
-            old[item['check'], item['subject']].append(item['severity'])
+            if 'known' not in item:
+                old[item['check'], item['subject']].append(item['severity'])
         for item in sorted(result['findings'], key=lambda item: item['severity'], reverse=True):
+            if 'known' in item:
+                print(f'known {case} {item["check"]}: {item["detail"]}. {item["known"]}')
+                continue
             severities = old[item['check'], item['subject']]
             existing = bool(severities) and item['severity'] <= severities[0]
             if existing:

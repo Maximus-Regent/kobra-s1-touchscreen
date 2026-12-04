@@ -105,7 +105,7 @@ The Moonraker fuzz check takes about 50 s with a fixed seed. Run `tools/tests/ch
 `--seed` and `--cases` for longer runs.
 The UX tests run here because importing `App` needs host LVGL. `scripts/verify.sh` can still run with plain Python.
 With `--baseline`, the screenshot check reports existing layout findings and fails on new or worse ones.
-Omit it for a current-checkout audit that fails on every layout finding.
+Omit it for a current-checkout audit that fails on every unacknowledged layout finding.
 To cover native surface snapshots, have `clang-18`, `build/lv_conf.h` and `lvgl/src/` alongside the
 binding directory, or set `KOBRA_HOST_SNAPSHOT` to a compatible host companion library.
 The pinned build above stages the binding only, so the runner reports surface motion as SKIP when the
@@ -176,24 +176,29 @@ views when those states take over from Home. Each Home browse state is captured 
 The audit checks text fit and truncation, 18 px text, 64×64 px touch targets and 16 px top-bar gaps.
 Overlap checks cover glyph ink, active hit boxes, images and decorative boxes. The audit uses alpha
 for untransformed A8 and ARGB8888 images with source-sized bounds and widget bounds for other images.
-It compares non-modal layer widgets with active screen controls, and still checks layout inside a modal
-while its scrim blocks the background. Declare intentional overlaps between specific widgets with
-`Layout.allow_overlap` and a one-line reason. Existing app compositions are registered in
-`tests/screens_composition.py`.
+It compares the top layer's own paint, descendant paint and hit boxes with active screen controls.
+A non-modal toast may cover decoration but must leave unrelated targets clear. A modal may cover
+the screen because it blocks background touches, and the audit still checks layout inside the modal.
+Declare intentional overlaps between specific widgets with `Layout.allow_overlap` and a one-line reason.
+The Files metadata chip may intersect its own well and art only inside the reserved footer.
+App compositions are registered in `tests/screens_composition.py`. Missing hooks fail during setup.
 
 `audit.json` records layout findings, fixture labels, tracebacks and unexpected network attempts.
 `metrics.json` records peak host RSS, which can vary between runs. A baseline run exits 1 on new or worse
-findings or on a traceback. Without a baseline it exits 1 on any finding or traceback. Pixel
+findings or on a traceback. Without a baseline it exits 1 on any unacknowledged finding or traceback.
+The known Arabic and Hebrew title clips remain visible in the log and audit JSON, scoped to individual fixture
+labels and their measured edge loss. Pixel
 changes are reported for review. Add `--max-diff-percent 0` to require pixel-identical frames or
 `--max-rss-mib N` to enforce a host RSS budget. Render and setup failures exit 2. Host RSS does not measure
 printer memory or scanout performance.
 
-Inter covers Latin, Greek and Cyrillic. The printer's optional Noto Sans Hans covers Han and Kana.
-Missing glyphs (such as Arabic, Thai, Hangul and Runic) are placeholders and are outside the ink clipping check.
-The default framebuffer fixtures cover vertical clipping, wrapped text across label widths and clipping edges,
-overlaps, and a Controls minute change. Host replays can use `tests/replay_pixels.py` to ignore the clock when
-measuring settle or stale pixels. Run the extended sweeps with the printer font available locally to check
-CJK alongside the bundled faces.
+Inter covers Latin, Greek and Cyrillic. The framebuffer fixtures check vertical clipping with the
+bundled Arabic and Hebrew filename fallback faces. Pass the printer's Noto Sans Hans for Han, Kana and
+mixed CJK filenames. Thai has no shipped fallback face. The app replaces unsupported characters in
+filenames, so the original glyphs are outside the clipping check.
+The fixtures also cover wrapped text across label widths and clipping edges, overlaps, and a Controls
+minute change. Host replays can use `tests/replay_pixels.py` to ignore the clock when measuring settle
+or stale pixels.
 
 ```sh
 "${PYTHON:-python3}" -B tools/tests/check-screens-layout.py --sweep --cjk-font /path/to/NotoSansHans-Medium.otf
