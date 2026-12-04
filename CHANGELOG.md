@@ -35,7 +35,7 @@ Every PR updates the `Unreleased` section.
   errors in Files and let users retry the file-list read while keeping available files visible.
 - Fit Home status-face strokes to each turntable pose and finish the ACE artwork with pixel-aligned
   badge lettering and frame-anchored RGB666 noise.
-
+- Explain low-resolution source thumbnails and show loading feedback for slow Files, Start and Print previews.
 - Show command banner text on its first frame, reduce Tune and Wi-Fi sheet redraws, and start waking the
   backlight as soon as the current frame is ready.
 - Prepare Filament's ACE image inputs during idle when memory allows, and redraw distant bay LEDs separately.

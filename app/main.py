@@ -69,8 +69,7 @@ from stock_ui import mark_home_ready
 from thumb_cache import FILES_PAGE_SIZE, VISIBLE_WORK_KIB, ThumbnailCache, files_cache_name, files_image_source, thumbnail_paths, thumbnail_source
 from ui_events import (FILES_SOURCES_CHANGED, GROWTH_INVALIDATED, GROWTH_READY, LIVE_STATUS, MEMORY_CHANGED,
                        STOCK_PAUSED, WakePipe)
-from files_thumb_layout import (BAND as FILES_THUMB_BAND, HEIGHT as FILES_THUMB_H,
-                                WELL as FILES_WELL, WIDTH as FILES_THUMB_W)
+from files_thumb_layout import HEIGHT as FILES_THUMB_H, WELL as FILES_WELL, WIDTH as FILES_THUMB_W
 from ui_motion import (Motion, EasedValue, LinearFill, ScrollSurface, SurfaceMotion,
                        FRAME_MS, PANEL_PERIOD_S, PRESS_OUT, HOLD_SECONDS,
                        HOLD_HEIGHT_PX, HOLD_INSET_PX, HOLD_BOTTOM_PX,
@@ -85,7 +84,7 @@ from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_RIM,
                      TX, TX2, TX3, TX_DISABLED_SUB, TXOFF, W, WARN, WELL, X0,
                      GlyphWarmup, _fonts, accent, baseline, box, color_dist, color_name, fit_lines,
                      font, hero_readout, hsl, icon, image_dsc_from_bin, image_from_dsc, lh, lv_color, measure,
-                     mix, name_text, preview_placeholder, recolor, ring_of, scroll_clip,
+                     mix, name_text, recolor, ring_of, scroll_clip,
                      set_fill, startup_event,
                      status_lines, text, ty, wrap)
 from controls_layout import controls_tabs, move_status
@@ -100,6 +99,7 @@ from file_title import clear_title_layouts, directory_context, refresh_file_titl
 from files_motion import (clear_grid_image, files_painted, init_preview,
                           make_grid, move_grids, prepare_preview, promote_preview, reuse_preview, snap_grids,
                           warm_preview)
+from thumbnail_ui import draw_preview, file_preview_status, update_file_preview
 if PROFILE_STARTUP:
     _startup_profile.append(('imports loaded', time.monotonic()))
 
@@ -762,31 +762,11 @@ def thumbnail_key(metadata):
     return thumbnail_paths(metadata or EMPTY)
 
 
-def draw_thumbnail(o, w, h, m, small, bg=WELL, r=R_IN, outside=S, band=0):
-    if m is None:
-        return
-    placeholder = preview_placeholder(o, w, h - band)
-    source = thumbnail_source(m)
-    if source and _thumb_cache is not None:
-        if PROFILE_STARTUP:
-            before = time.monotonic()
-        files_hidden(placeholder, True)
-        im = lv.image(o)
-        attached = _thumb_cache.apply(im, *source, w, h, radius=r, background=bg, outside=outside,
-                                      band=band, placeholder=placeholder,
-                                      before_publish=lambda: _thumb_cache.before_publish(o))
-        if PROFILE_STARTUP:
-            startup_event('thumbnail cache request %.1fms' % ((time.monotonic() - before) * 1000))
-        if attached:
-            im.center()
-        else:
-            delete_widgets(im)
-            files_hidden(placeholder, False)
-
-
-def thumb_box(p, x, y, w, h, m, small=False, bg=WELL, r=R_IN, outside=S, band=0):
+def thumb_box(p, x, y, w, h, m, small=False, bg=WELL, r=R_IN, outside=S, band=0, *, waiting_for=None):
     holder = box(p, x, y, w, h, bg=bg, r=r)
-    draw_thumbnail(holder, w, h, m, small, bg, r, outside, band)
+    draw_preview(p, holder, w, h, m, _thumb_cache, widget_event, bg=bg, radius=r, outside=outside,
+                 band=band, waiting_for=waiting_for, profile=startup_event if PROFILE_STARTUP else None,
+                 delete_widgets=delete_widgets)
     return holder
 
 
@@ -3809,8 +3789,8 @@ class App:
         preview = box(tile, 8, 8, FILES_THUMB_W, FILES_THUMB_H, bg=FILES_WELL, r=8)
         tile.preview = lv.image(preview)
         tile.preview.remove_flag(lv.OBJ_FLAG.CLICKABLE)
-        tile.no_image = preview_placeholder(preview, FILES_THUMB_W, FILES_THUMB_H - FILES_THUMB_BAND)
-        files_hidden(tile.no_image, True)
+        tile.preview_status = file_preview_status(self, preview, grid, widget_event)
+        tile.no_image = tile.preview_status.placeholder
         tile.preview_source = None
         tile.preview_pixels = None
         files_hidden(tile.preview, True)
@@ -3851,15 +3831,13 @@ class App:
             if trace is not None and pixels is not None and self.current.key == self.view:
                 trace.publish(files_cache_name(key), start)
             changed = True
+        sources = thumbnail_key(metadata)
+        unavailable = key is not None and (
+            (not sources and (metadata is not None or self.moon.prefetch_settled((key,)))) or
+            bool(sources) and self.files_thumbs.failures.get(key) == sources)
+        changed = update_file_preview(tile.preview_status, key, metadata, sources, pixels, unavailable) or changed
         if path is None:
             return changed
-        sources = thumbnail_key(metadata)
-        unavailable = (not sources and (metadata is not None or self.moon.prefetch_settled((key,))) or
-                       bool(sources) and self.files_thumbs.failures.get(key) == sources)
-        hidden = pixels is not None or not unavailable
-        if hidden != tile.no_image.has_flag(lv.OBJ_FLAG.HIDDEN):
-            files_hidden(tile.no_image, hidden)
-            changed = True
         deleting = self.moon.command(('delete', path)) is not None
         plan = (key, metadata, gates, mapping, self.overrides.get(path), deleting)
         if plan == tile.file_plan:
@@ -3967,7 +3945,7 @@ class App:
 
         def draw_thumb(parent, path, m):
             if path:
-                thumb_box(parent, 0, 0, 256, PREVIEW_H, m, r=R_CARD, outside=BG)
+                thumb_box(parent, 0, 0, 256, PREVIEW_H, m, r=R_CARD, outside=BG, waiting_for=path)
 
         def draw_delete(parent, path, in_use, deleting):
             if path:
@@ -5028,8 +5006,8 @@ class App:
         eta = ''
         bar_phase = None
 
-        def draw_thumb(parent, metadata):
-            thumb_box(parent, 0, 0, 256, 136, metadata, r=R_CARD, outside=BG)
+        def draw_thumb(parent, fn, metadata):
+            thumb_box(parent, 0, 0, 256, 136, metadata, r=R_CARD, outside=BG, waiting_for=fn)
 
         def refresh():
             nonlocal paused, color
@@ -5050,7 +5028,7 @@ class App:
             changed = title.update((fn, now_paused, acc), self.print_title, fn, now_paused, acc,
                                    motion=swap)
             changed = thumb.update((fn, thumbnail_key(metadata), metadata is not None),
-                                   draw_thumb, metadata) or changed
+                                   draw_thumb, fn, metadata) or changed
             if phase_changed:
                 paused = now_paused
                 tint_readout(TX3 if paused else TX)

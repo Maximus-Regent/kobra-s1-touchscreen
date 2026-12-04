@@ -70,6 +70,24 @@ def check_cancel():
     else:
         raise AssertionError('Area scaler ignored cancellation')
 
+    # With the Python helper, cancel at each checkpoint through alpha
+    # scanning, flattening and resampling, including while mmap views exist.
+    sw = sh = 64
+    raw = bytes((16, 22, 30, 0, 16, 22, 30, 128, 16, 22, 30, 255)) * (sw * sh // 3)
+    raw += bytes((16, 22, 30, 128))
+    with patch.object(pixels, 'native_pixels', return_value=None):
+        for stop in range(300):
+            progress = iter(range(stop + 1))
+            try:
+                pixels.convert(raw, sw, sh, width=40, height=32, band=0, visible=lambda: True,
+                               checkpoint=lambda: next(progress) < stop)
+            except pixels.FallbackPaused:
+                continue
+            assert stop > 32
+            break
+        else:
+            raise AssertionError('Thumbnail did not reach the end of the cancellation sweep')
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)

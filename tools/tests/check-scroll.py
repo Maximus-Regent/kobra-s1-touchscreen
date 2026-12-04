@@ -12,6 +12,7 @@ from statistics import median
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 
 HERE = Path(__file__).resolve().parent
@@ -80,6 +81,11 @@ def run(base, work, baseline, shots):
             pass
 
         _subscribe = _initial_status = _refresh_loop = _job_loop = _meta_loop = quiet
+
+        def prefetch_settled(self, _revisions):
+            # This fixture has no preview sources. Keep the wells settled
+            # while the test compares drag and landing frames byte for byte.
+            return True
 
         def send(self, kind, **fields):
             if kind != 'versions':
@@ -275,9 +281,12 @@ def run(base, work, baseline, shots):
         app.clear_files_preview(page)
         app.files_cache_lean = True
         app.files_thumbs._memory_gate = 'admitted'
-        app.render()
-        advance(40)
-        assert page.files_preview is None
+        # Hold the simulated lean profile until this phase ends. The real
+        # idle tick otherwise restores growth based on the host's memory.
+        with patch.object(app, 'set_files_cache_lean'):
+            app.render()
+            advance(40)
+            assert page.files_preview is None
         # Idle admission can reopen after the last Files data refresh.
         app.files_cache_lean = False
         app.tick()

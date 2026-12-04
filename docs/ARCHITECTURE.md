@@ -196,7 +196,10 @@ after the visible thumbnail batch reaches scanout and the display has been quiet
 Input cancels speculative work at decode and conversion checkpoints.
 A 16 MiB flash LRU serves final-size grid and preview pixels, with mapped pages faulted in on the
 worker. Preview residency is capped at 4 MiB. LEAN or adaptive pressure drops off-page tiles and
-unpinned previews. Wells stay plain during loading and show the unavailable icon for absent or failed previews.
+unpinned previews. Files, Start and Print show a loading caption after a 200 ms grace period.
+A ready preview whose source is at most 32 px on each axis gets a low-resolution caption. The
+caption sits outside the subject and the image remains at native size. Absent or failed previews
+show the unavailable treatment.
 
 ## Boot and handoff
 
