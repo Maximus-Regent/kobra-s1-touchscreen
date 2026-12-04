@@ -496,6 +496,14 @@ def icon(p, name, x, y, size=IC_S, color=TX):
     return o
 
 
+def preview_placeholder(parent, width, art_height):
+    height = IC_S + G + lh('caption')
+    group = box(parent, 0, (art_height - height) // 2, width, height)
+    icon(group, 'image-off', (width - IC_S) // 2, 0, IC_S, TX3)
+    text(group, 'No preview', 0, IC_S + G, 'caption', TX2, width=width, align='center')
+    return group
+
+
 def recolor(o, c):
     """Change an icon's colour (bitmap: image_recolor; font fallback: its label)."""
     o.set_style_image_recolor(lv.color_hex(c), 0)

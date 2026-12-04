@@ -75,6 +75,18 @@ def make_thumbnails(directory):
     return paths
 
 
+def make_dark_thumbnail(path):
+    image = Image.new('RGBA', (320, 200))
+    draw = ImageDraw.Draw(image)
+    draw.polygon([(24, 83), (181, 21), (293, 104), (130, 184)], fill='#212121')
+    for x in range(100, 238, 20):
+        for y in range(64, 141, 18):
+            if abs((x - 165) / 96) + abs((y - 105) / 50) < 1:
+                draw.ellipse((x, y, x + 9, y + 6), fill=(0, 0, 0, 0))
+    image.save(path)
+    return str(path)
+
+
 class Clock:
     """Synthetic elapsed time drives the Python state machine and LVGL together."""
 
@@ -127,8 +139,9 @@ class Renderer:
         spec.loader.exec_module(fixtures)
         fixtures.stage_app(work, source / 'app')
         self.thumbnails = make_thumbnails(work)
+        self.dark_thumbnail = make_dark_thumbnail(work / 'dark.png')
         for key in tuple(os.environ):
-            if key.startswith('KOBRA_') and key not in ('KOBRA_HOST_LVGL', 'KOBRA_HERO_CODEC_LIB'):
+            if key.startswith('KOBRA_') and key not in ('KOBRA_HOST_LVGL', 'KOBRA_HOST_SWSCALE', 'KOBRA_HERO_CODEC_LIB'):
                 del os.environ[key]
         os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_HERO_TINT_WORKER='0', KOBRA_INSTANT_NAV='0',
                           KOBRA_CACHE=str(work / 'cache'), KOBRA_MOONRAKER='http://127.0.0.1:1',
@@ -162,6 +175,11 @@ class Renderer:
 
         import concurrent.futures
         import thumb_cache
+        if vendor := os.environ.get('KOBRA_HOST_SWSCALE'):
+            import files_thumb_pixels
+            files_thumb_pixels.VENDOR_LIB = vendor
+            assert files_thumb_pixels.native_scaler().scale is not None
+
         # Current thumb_cache imports the executor lazily; older baselines bind it at import.
         concurrent.futures.ThreadPoolExecutor = InlineExecutor
         thumb_cache.ThreadPoolExecutor = InlineExecutor
@@ -546,6 +564,7 @@ class Renderer:
         self.files(paths)
         self.shot('print-done-restored', 'done', labels=('Print again',))
         self.print_live_cases()
+        self.thumbnail_cases()
 
     def print_live_cases(self):
         self.state(printer_state())
@@ -577,6 +596,23 @@ class Renderer:
         self.app.browse = True
         self.app.nav('controls')
         self.shot('controls-move-locked', 'controls', labels=('Locked during print', 'Home all', 'Motors off', 'Z · Bed'))
+
+    def thumbnail_cases(self):
+        app, moon = self.app, self.app.moon
+        app.done_seen = app.print_seq
+        self.state(printer_state())
+        dark, missing = 'Dark vent.gcode.3mf', 'No thumbnail.gcode.3mf'
+        self.files([dark, missing])
+        moon._meta[dark]['thumb'] = self.dark_thumbnail
+        moon._meta[missing].pop('thumb')
+        app.nav('files')
+        self.shot('files-thumbnail-states', 'files', labels=('No preview',))
+
+        self.state(printer_state('printing'))
+        self.shot('print-thumbnail-loading', 'print')
+        moon._meta[JOB] = {'_revision': (JOB, 0, 0)}
+        app.render()
+        self.shot('print-thumbnail-unavailable', 'print', labels=('No preview',))
 
 
 def check_assets(app):

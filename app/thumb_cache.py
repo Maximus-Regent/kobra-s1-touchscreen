@@ -489,12 +489,14 @@ FILES_ADMIT_KIB = MIN_AVAILABLE_KIB
 FILES_PAUSE_KIB = 32 * 1024
 FILES_EVICT_KIB = 24 * 1024
 FILES_MEMORY_CHECK_S = 5.0
+THUMBNAIL_CACHE_VERSION = 5
 files_log = logging.getLogger('ui.files')
 
 
 def files_cache_name(key):
-    digest = hashlib.blake2s(repr((3, key)).encode('utf-8', 'surrogatepass'), digest_size=20).hexdigest()
-    return digest + '.xrgb'
+    digest = hashlib.blake2s(repr((THUMBNAIL_CACHE_VERSION, key)).encode('utf-8', 'surrogatepass'),
+                            digest_size=20).hexdigest()
+    return f'v{THUMBNAIL_CACHE_VERSION}-{digest}.xrgb'
 
 
 def map_pixels(path, size=PIXEL_BYTES):
@@ -542,6 +544,14 @@ class FlashThumbnails:
                     if entry.name.startswith('.files-write-') and entry.is_file(follow_symlinks=False):
                         os.unlink(entry.path)
                     if entry.name.endswith('.xrgb') and entry.is_file(follow_symlinks=False):
+                        stem = entry.name[:-5]
+                        if len(stem) == 40 and all(c in '0123456789abcdef' for c in stem):
+                            # Older bakes used an unversioned digest as the filename.
+                            try:
+                                os.unlink(entry.path)
+                                continue
+                            except FileNotFoundError:
+                                continue
                         stat = entry.stat(follow_symlinks=False)
                         existing.append((stat.st_mtime_ns, entry.name, stat.st_size))
         except FileNotFoundError:
