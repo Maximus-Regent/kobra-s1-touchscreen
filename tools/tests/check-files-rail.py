@@ -202,6 +202,10 @@ def replay(work, base, lvgl):
     app.render()
     lv._lvgl.lv_refr_now(lv.ffi.NULL)
     assert scanout.busy and entry.damage.files_frame is not None
+    with patch.object(app.current, 'files_drag_x', 1):
+        assert not rail.stage_files_capture(app.current, scanout, scanout._pending, app.snapshot_stamp)
+    assert entry.damage.files_frame is None, 'a rejected stage must clear the previous receipt'
+    assert rail.stage_files_capture(app.current, scanout, scanout._pending, app.snapshot_stamp)
     # The kernel has a new touch report one vblank later. The app observes
     # the flip before reading evdev, so touching() alone cannot see this tap.
     lv.tick_inc(round(PERIOD_NS / 1e6))

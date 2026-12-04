@@ -250,12 +250,13 @@ class RailSnapshots:
             self.renderer.add_widget_bounds(damage, widget)
 
     def stage_files_capture(self, screen, backend, page, stamp):
-        if self.active is not screen or self.backend is not backend or self.transition is not None:
-            return False
         entry = self.entries.get(screen.key)
         if entry is None or entry.screen is not screen or entry.damage is None:
             return False
         damage = entry.damage
+        damage.files_frame = None
+        if self.active is not screen or self.backend is not backend or self.transition is not None:
+            return False
         needs_recapture = (damage.blocked == 'damage-pixel-limit' or
                            screen.snapshot_revision != entry.revision + damage.updates)
         if not needs_recapture or screen.files_drag_x:
