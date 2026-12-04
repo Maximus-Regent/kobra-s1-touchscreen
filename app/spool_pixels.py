@@ -39,6 +39,24 @@ def spool_masks():
     return data
 
 
+def preview_layers(size):
+    """Return sheet-owned spool masks and fixed hub art for LVGL to tint."""
+    n = size * size
+    offset = _offsets[size]
+    mask = memoryview(spool_masks())[offset:offset + SPOOL_PLANES * n]
+    hub = bytearray(mask[6 * n:])
+    hub[0::4], hub[2::4] = hub[2::4], hub[0::4]  # RGBA to LVGL's BGRA byte order.
+    for plane in (2, 1, 4, 5, None):  # Body, winding, rim, rim highlight, fixed hub.
+        pixels = hub if plane is None else mask[plane * n:(plane + 1) * n].tobytes()
+        stride = size * (4 if plane is None else 1)
+        buf = lv.ffi.new('uint8_t[]', bytes(pixels))
+        dsc = lv.ffi.new('lv_image_dsc_t *')
+        dsc.header.magic, dsc.header.cf = 0x19, 0x10 if plane is None else 0x0E
+        dsc.header.w, dsc.header.h, dsc.header.stride = size, size, stride
+        dsc.data_size, dsc.data = len(pixels), buf
+        yield dsc, buf
+
+
 @lru_cache(maxsize=1)
 def native_recolor():
     lib = library()

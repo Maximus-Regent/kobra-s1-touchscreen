@@ -3026,6 +3026,8 @@ class App:
                     self.moon.notice = None
                     n = None
         short_error = n[5] if n is not None and len(n) > 5 else None
+        if self.overlay is not None and short_error and n[3] == 'slot_info':
+            return
         if short_error and len(n) > 7 and n[7]:
             raw = n[0].partition(': ')[2]
             if error_copy(raw, None, None)[0] is not None:
@@ -4137,7 +4139,7 @@ class App:
         else:
             button(parent, 0, 0, 440, ACT_H, 'Start print', 'pri', 'play', cb=lambda: self.start_print(path, rows))
 
-    def open_overlay(self, x, y, w, h, *, kind='dialog'):
+    def open_overlay(self, x, y, w, h, *, kind='dialog', dismiss=None):
         self.close_overlay()
         self.surfaces.clear_exit()
         settle_presses()
@@ -4152,7 +4154,7 @@ class App:
                 self.close_overlay()
                 self.render_pending = True
 
-        tap(ov, close, mix(BG, TX, .10))
+        tap(ov, close, mix(BG, TX, .10), accept=dismiss)
         self.surfaces.enter(pnl, kind)
         MOTION.request_frame()
         return pnl, close
@@ -4286,6 +4288,7 @@ class App:
 
     def scr_filament(self):
         from ace_widget import AceWidget
+        from filament_edit import install
 
         self.rail()
         x0, w = X0, CW
@@ -4318,7 +4321,7 @@ class App:
             target.set_style_radius(R_CTL, 0)
             tap(target, cb, TX, press_opa=46)
 
-        ace = AceWidget(root, RAIL_W, TOP_Y + TOP_H, None, safe(lambda slot: select_slot(slot - 1)),
+        ace = AceWidget(root, RAIL_W, TOP_Y + TOP_H + G, None, safe(lambda slot: select_slot(slot - 1)),
                         widget_event=widget_event, delete_widgets=delete_widgets, on_present=presented,
                         bind_target=bind_bay, warm=getattr(self, 'ace_warm_pack', None))
         view.snapshot_busy = lambda: ace.pending
@@ -4328,7 +4331,7 @@ class App:
             row.obj.set_style_outline_opa(0, 0)
             tap(row.obj, lambda i=i: select_slot(i), S2, accept=lambda: selectable)
             rows.append(row)
-        detail = Region(root, 120, 358, 400, 24)
+        detail = Region(root, 120, 362, 400, 24)
         dryer_width = 264
         dryer_status = box(root, x0 + w - dryer_width, 357, dryer_width, 26)
         dryer_glyph = icon(dryer_status, 'dry', 0, 1, IC_S, TX3)
@@ -4454,6 +4457,7 @@ class App:
                 dryer_label.set_style_text_color(lv_color(color), 0)
 
         view.parts.append(refresh)
+        install(self, view, Region, button, tap, plain_spool, widget_event)
         view.upd.append(live)
 
     def update_filament_progress(self, button):

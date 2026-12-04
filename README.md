@@ -22,6 +22,10 @@ pre-rendered, photoreal turntable of the printer, tinted live with the filament 
 Filament screen shows the ACE Pro with every spool in its real colour. The app keeps the printer safe. It runs
 lean while a print is active, never blocks Klipper, and hands back to the stock screen with a single long-press.
 
+To update an untagged spool, select its slot on Filament and tap **Edit**. Choose a colour and one of PLA, PETG, ABS,
+ASA, TPU or PC, then save. The sheet closes when the printer confirms the change.
+[Filament editor preview](docs/media/screens/filament-editor/default.png)
+
 It runs on [Rinkhals](https://github.com/rinkhals-community/Rinkhals), the open custom firmware layer for Anycubic
 printers, next to the stock Klipper/Moonraker stack. The stock firmware stays untouched.
 
