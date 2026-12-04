@@ -68,8 +68,7 @@ All are off by default, and the supervisor restores the previous values on exit.
 ### Reserve the panel
 
 Arrange access before connecting. Prepare the host tests, candidate and timing runner first. Hold the panel
-for hardware-only checks, and run paired candidates with the same sampler and fixture. The lease rules
-come from the Wave 3 sweep `REPORT.md` and its companion `PANEL-ACCESS.md`.
+for hardware-only checks, and run paired candidates with the same sampler and fixture.
 
 1. Queue one line per session in `/tmp/panel.next` as `<session> <unix-timestamp>`. Wait for your line to
    reach the front. Poll at most once every 45 s, using one SSH call per check to read the owner and the first
@@ -90,16 +89,15 @@ come from the Wave 3 sweep `REPORT.md` and its companion `PANEL-ACCESS.md`.
 Work from the deployed app directory while the printer is idle and the deployed app still owns the screen.
 The guard's hold commands are documented in the merged retirement layer
 [#18](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/18).
-The refresh procedure comes from `PANEL-ACCESS.md`.
 
 1. Run `python -I -B reboot_guard.py hold-check` before each takeover. The hold lasts 45 minutes from arming.
    Use the recorded arm time to determine the time remaining. The command reports whether the hold is active.
-2. For a missing hold, run `python -I -B reboot_guard.py hold-arm`, then repeat `hold-check`. If a flag
-   exists and the check identifies it as expired or invalid, remove only `.no-auto-reboot` before arming.
-   Confirm expiry before removing a hold someone else armed.
-3. If your active hold has less than 15 minutes left, refresh it in one SSH call. Check it, remove
-   `.no-auto-reboot`, arm it, then check it again. If another contributor's active hold has too little time
-   left, wait for expiry before replacing it. Start the takeover only after the final check succeeds.
+2. If a hold has less than 15 minutes left, defer the takeover until it can be refreshed after expiry.
+   Only refresh a hold you armed. If someone else armed it, coordinate with them before taking the panel.
+3. To arm or refresh a hold, use one SSH call. Run `python -I -B reboot_guard.py hold-check` first.
+   If it reports a missing or expired hold, remove the flag only if it is your own expired `.no-auto-reboot`.
+   Once the flag is absent, run `python -I -B reboot_guard.py hold-arm` and repeat `hold-check`. Start the
+   takeover only with a confirmed active hold and enough time remaining.
 4. Log each arm and refresh, then leave the final hold to expire on its own.
 
 ### During the test
@@ -127,8 +125,11 @@ surface effects. A list such as `banner,swap` enables only those effects. The de
 
 These are tracked for 1.0.
 
-- **Panel follow-up.** The Wave 3 sweep measured the paired build and found regressions in Files drag cadence,
-  hero scrub latency, startup time and simulated Print RSS. Recheck the fixes with the same workload.
+- **Panel follow-up.** The Wave 3 snapshot recorded regressions in Files drag cadence, hero scrub latency,
+  startup time and simulated Print RSS. Panel rechecks against the sweep workload are pending for
+  Files drag [#43](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/43),
+  hero scrub [#53](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/53),
+  and startup and Print RSS [#42](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/42).
   Buffered short taps and fade cadence still need dedicated runs.
   [Wave 3 panel results](PERFORMANCE.md#wave-3-panel-results)
 - **Supervised real print**: start, pause, resume, stop, complete and a second start, with the stock UI paused

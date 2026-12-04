@@ -6,38 +6,37 @@ Optical latency from the finger to the driver is outside this measurement.
 
 ## Wave 3 panel results
 
-The Wave 3 panel sweep's `REPORT.md` and `evidence-summary.txt` compare A, the pre-Wave-3 deployment
-(`baf6c19`), with B, merged main through [#23](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/23)
-(`7d53c2b`). Both used the same isolated Moonraker fixture per workload. The primary and warmed rail tests
+This table is a snapshot of the Wave 3 panel sweep at `7d53c2b` (B) against the pre-Wave-3 deployment
+`baf6c19` (A). Both used the same isolated Moonraker fixture per workload. The primary and warmed rail tests
 used three interleaved runs per arm. Values are median [min–max] unless shown as counts. The separate candidate
 arms below cover changes that landed after the main comparison.
 
-| Panel metric | A · pre-Wave-3 | B · main | Budget and verdict |
+| Panel metric | A · pre-Wave-3 | B · `7d53c2b` | Budget and verdict |
 |---|---:|---:|---|
 | Home idle UI CPU | 4.03 [3.68–4.05]% | 0.55 [0.50–0.67]% | ≈0.6% median · pass |
 | Simulated Print UI CPU | 3.42 [3.39–3.42]% | 2.19 [2.19–2.23]% | Improved |
 | Rail press to visible feedback | 9.8 [8.6–49.2] ms | 14.0 [8.1–30.9] ms | ≈17 ms median · pass, 4.2 ms slower |
 | Rail release to settled, completed native slides | 97.8 [90.3–161.1] ms | 101.6 [89.4–160.4] ms | ≈100 ms median · slight regression |
 | Flip interval, completed native slides | 13.120 [13.091–13.147] ms | 13.120 [13.085–13.156] ms | One vblank · pass on all completed slides |
-| Files changed frames during drag | 22.18 [3.71–25.96] fps | 11.11 [0–18.58] fps | Regression · fix in progress |
+| Files changed frames during drag | 22.18 [3.71–25.96] fps | 11.11 [0–18.58] fps | Regression. Follow-up: [#43](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/43), panel recheck pending |
 | Files tracking displacement error | 52.75 [43–105] px | 20.0 [15–120] px | Improved, including input delay |
-| Home hero touch to matched pose scanout | 58.9 [22.8–163.5] ms | 90.0 [20.6–187.3] ms | Regression · fix in progress |
+| Home hero touch to matched pose scanout | 58.9 [22.8–163.5] ms | 90.0 [20.6–187.3] ms | Regression. Follow-up: [#53](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/53), panel recheck pending |
 | First Files page, thumbnail request to scanout | Unmeasured | 604.2 [596.3–649.5] ms | 80 ms target missed |
-| Launch to input dispatch | 8.66 [8.64–8.67] s | 9.60 [9.43–9.74] s | Regression · fix in progress |
+| Launch to input dispatch | 8.66 [8.64–8.67] s | 9.60 [9.43–9.74] s | Regression. Follow-up: [#42](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/42), panel recheck pending |
 | Startup RSS high-water mark at dispatch | 35.76 [35.68–35.76] MiB | 36.29 [36.28–36.33] MiB | ≈38 MiB at dispatch · pass |
 | Settled Home RSS | 44.52 [44.51–44.52] MiB | 43.13 [43.12–43.15] MiB | Improved |
-| Simulated Print RSS | 35.96 [35.95–35.96] MiB | 37.47 [37.47–37.50] MiB | Regression · fix in progress with startup |
+| Simulated Print RSS | 35.96 [35.95–35.96] MiB | 37.47 [37.47–37.50] MiB | Regression. Follow-up: [#42](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/42), panel recheck pending |
 
 Rows without a numeric budget use the paired A result for direction. The startup RSS budget applies at
 dispatch. Settled screens have their own RSS measurements.
 
-The sweep's `REPORT.md` records five direct cuts in B's 36 warmed Home–Files switches, compared with 36/36
+The Wave 3 panel sweep recorded five direct cuts in B's 36 warmed Home–Files switches, compared with 36/36
 completed slides in A. Press feedback was measured on longer contacts. The short-tap sampler did not verify
 buffered 5 ms presses. The hero latency row covers matched poses only. Matches fell from 145/528 to 72/552.
 The thumbnail measurement covers 24 B observations and has no paired A trace.
 
 At 43 MiB of synthetic headroom, RSS was 38.38 [38.30–38.87] MiB in A and 39.87 [39.67–39.87] MiB in B.
-The same report records 1.65 MiB shed from B's own warm state, with tracked cache use falling from
+B shed 1.65 MiB from its own warm state, with tracked cache use falling from
 4,415 [4,391–4,517] to 1,564 KiB. Wake to full brightness rose from 13.2 [13.1–17.8] to
 209.7 [198.7–222.0] ms with the 180 ms fade. B's first interactive wake frame took 5.0 [4.7–11.5] ms.
 The boot player used its static fallback. All three synchronized B starts accepted the handoff receipt
@@ -46,7 +45,7 @@ in 12/12 attempts per arm at 23.3 [17.8–37.2] ms in A and 23.7 [12.0–59.1] m
 
 ### Separate candidate arms
 
-The sweep's `REPORT.md` and `evidence-summary.txt` record these controlled comparisons separately from A/B:
+The Wave 3 panel sweep also ran separate controlled comparisons for the startup and tint candidates.
 
 - Startup compilation [#40](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/40), candidate
   `8a51528`. Startup RSS high-water mark fell from 36.25 [36.24–36.25] to 35.47 [35.46–35.51] MiB.

@@ -180,8 +180,11 @@ Every PR updates the `Unreleased` section.
 ### Known issues
 
 - Files drag cadence, Home hero scrub latency, startup time and simulated Print RSS regressed in the
-  [Wave 3 panel sweep](docs/PERFORMANCE.md#wave-3-panel-results). Fixes are in progress. The cold first
-  Files page also missed its thumbnail target.
+  [Wave 3 panel sweep](docs/PERFORMANCE.md#wave-3-panel-results). Panel rechecks are pending for
+  Files drag [#43](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/43),
+  hero scrub [#53](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/53),
+  and startup and Print RSS [#42](https://github.com/Maximus-Regent/kobra-s1-touchscreen/pull/42).
+  The cold first Files page also missed its thumbnail target.
 
 - Touch-down to settled tab slides misses the 150 ms median gate on four of five tabs by up to 3.1 ms
   (144.2–153.1 ms, 45 ms synthetic contacts, L17.11-REL panel hold). Release to settled is 97.6–106.5 ms. The
