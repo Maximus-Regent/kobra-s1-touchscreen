@@ -693,6 +693,7 @@ class Renderer:
             app.done_seen = seen
             app.render()
         self.print_live_cases()
+        self.thumbnail_cases()
         self.artwork_cases()
         self.filename_cases()
         self.catalogue_cases()
@@ -1044,6 +1045,24 @@ class Renderer:
         self.files([dark, missing])
         moon._meta[dark]['thumb'] = self.dark_thumbnail
         moon._meta[missing].pop('thumb')
+        app.nav('files')
+        self.shot('files-thumbnail-states', 'files', labels=('No preview',))
+
+        self.state(printer_state('printing'))
+        self.shot('print-thumbnail-loading', 'print')
+        moon._meta[JOB] = {'_revision': (JOB, 0, 0)}
+        app.render()
+        self.shot('print-thumbnail-unavailable', 'print', labels=('No preview',))
+
+
+    def thumbnail_detail_cases(self):
+        app, moon = self.app, self.app.moon
+        app.done_seen = app.print_seq
+        self.state(printer_state())
+        dark, missing = 'Slow dark vent.gcode.3mf', 'No thumbnail.gcode.3mf'
+        self.files([dark, missing])
+        moon._meta[dark]['thumb'] = self.dark_thumbnail
+        moon._meta[missing].pop('thumb')
         from files_thumb_layout import FallbackPaused
 
         def delay_tile(*_args):
@@ -1053,8 +1072,8 @@ class Renderer:
         with patch.object(app.files_thumbs, '_decode_tile', delay_tile):
             app.nav('files')
             self.shot('files-thumbnail-grace', 'files', exclude=loading, frames=1)
-            self.shot('files-thumbnail-loading', 'files', labels=loading + ('Dark vent',), frames=13)
-        self.shot('files-thumbnail-states', 'files', labels=('No preview',), exclude=loading)
+            self.shot('files-thumbnail-loading', 'files', labels=loading + ('Slow dark vent',), frames=13)
+        self.shot('files-thumbnail-resolved', 'files', labels=('No preview',), exclude=loading)
 
         metadata = moon._meta.pop(dark)
         app.open_start(dark)
@@ -1072,10 +1091,10 @@ class Renderer:
         printing['print_stats']['filename'] = waiting
         self.state(printing)
         self.shot('print-thumbnail-grace', 'print', exclude=loading, frames=1)
-        self.shot('print-thumbnail-loading', 'print', labels=loading, frames=13)
+        self.shot('print-thumbnail-delayed', 'print', labels=loading, frames=13)
         moon._meta[waiting] = {'_revision': (waiting, 0, 0)}
         app.render()
-        self.shot('print-thumbnail-unavailable', 'print', labels=('No preview',), exclude=loading)
+        self.shot('print-thumbnail-resolved', 'print', labels=('No preview',), exclude=loading)
 
         # The 32 px specimen from the audit, reconstructed at its native size.
         small = Image.new('RGBA', (32, 32))
@@ -1148,7 +1167,9 @@ def render_worker(source, output):
             renderer.matrix()
             renderer.home_retry_cases()
             renderer.filename_followup_cases()
-            renderer.thumbnail_cases()
+            # The injected thumbnail waits change the active job and the
+            # refresh deadlines. Keep the stock artwork sequence intact.
+            renderer.thumbnail_detail_cases()
             renderer.home_small_thumbnail_case()
         finally:
             for path in work.glob('app.log*'):
