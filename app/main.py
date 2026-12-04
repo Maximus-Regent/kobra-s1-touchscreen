@@ -5247,8 +5247,10 @@ class App:
         if kind in PENDING_LABELS:
             button(parent, 0, 0, 240, ACT_H, PENDING_LABELS[kind], 'busy')
         elif paused and runout_hold is not None:
-            button(parent, 0, 0, 240, ACT_H, 'Resume anyway', sub='Hold 1 s', outline=WARN, hold_color=WARN, hold_tip=None,
-                   on_hold=lambda: self.act('resume', what='Resume', runout_hold=runout_hold))
+            resume = button(parent, 0, 0, 240, ACT_H, 'Resume anyway', sub='Hold 1 s', outline=WARN,
+                            hold_color=WARN, hold_tip=None,
+                            on_hold=lambda: self.act('resume', what='Resume', runout_hold=runout_hold))
+            resume.set_style_outline_pad(-SEL_W, 0)  # Keep the ring within the clipped tile.
         elif paused and lock:
             button(parent, 0, 0, 240, ACT_H, 'Resume', 'dim', 'play', sub=lock)
         elif paused:
