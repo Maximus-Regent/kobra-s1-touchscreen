@@ -82,6 +82,7 @@ Every PR updates the `Unreleased` section.
 
 ### Fixed
 
+- Keep the latest acknowledged chamber light state when a later command fails and its readback is lost.
 - Use typographic apostrophes in Move copy, keep the thumbnail index usable when stale files cannot be
   removed, and skip stale Files rail captures or captures with an unreadable input state.
 - Publish host hero codec rebuilds atomically and report a missing host codec when staging App fixtures.

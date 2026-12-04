@@ -185,20 +185,27 @@ def check(replay):
     power = '/machine/device_power/device'
     gcode = '/printer/gcode/script'
     r.configure(post_error='Fixture rejected the light')
-    ack(r.tap('Light off'), 'Light…', 'light')
-    r.wait(lambda: r.toast('Light failed') and 'Light off' in r.labels())
-    assert r.count(power) == 1 and app.moon.light is False and not app.toast_modal
+    with hold_post_reply(r, power) as held:
+        ack(r.tap('Light off'), 'Light…', 'light')
+        r.wait(held.is_set)
+        r.tap('Light…')
+        r.wait(lambda: app.moon.command('light').value is False)
+        r.configure(post_error=None)
+    r.wait(lambda: r.toast('Light failed'))
+    assert not app.toast_modal
+    r.wait(lambda: 'Light off' in r.labels() and app.moon._light_preview is None and app.moon.notice is None)
+    assert r.count(power) == 2 and app.moon.light is False and not app.toast_modal
+    assert [parse_qs(post.query)['action'][0] for post in r.posts()] == ['on', 'off']
     r.shot('light-rollback')
-    r.configure(post_error=None)
     ack(r.tap('Light off'), 'Light…', 'light retry')
-    r.wait(lambda: r.count(power) == 2)
+    r.wait(lambda: r.count(power) == 3)
     r.configure(light=True)
     r.wait(lambda: 'Light on' in r.labels())
     assert app.moon.light is True
     r.configure(post_delay_ms=6600)
     ack(r.tap('Light on'), 'Light…', 'light timeout')
     r.wait(lambda: r.toast('Light · no reply') and 'Light on' in r.labels(), timeout=7)
-    assert r.count(power) == 3 and app.moon.light is True
+    assert r.count(power) == 4 and app.moon.light is True
 
     app.nav('controls')
     r.configure(post_delay_ms=600, post_disconnect=True)
