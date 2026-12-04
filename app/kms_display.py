@@ -412,6 +412,9 @@ class Scanout:
         """Borrow the cached, rotated 800x480 XRGB8888 frame."""
         return self._pixels
 
+    def shadow_is_current(self, page):
+        return self._front is self._shadow_page is page and not self._damage
+
     @property
     def busy(self):
         return self._pending is not None or self._transition is not None
@@ -937,7 +940,7 @@ class Scanout:
         self._mirror_at = None
         if not self._mirror_dirty:
             return
-        shadow_current = self._shadow_page is self._front and not self._damage
+        shadow_current = self.shadow_is_current(self._front)
         # The live loop mirrors only confirmed shadow damage. Uncached
         # scanout reads can block it, so reserve readback for shutdown.
         if not shutdown and (self._transition is not None or not shadow_current):
