@@ -126,7 +126,7 @@ class Renderer:
         fixtures.stage_app(work, source / 'app')
         self.thumbnails = make_thumbnails(work)
         for key in tuple(os.environ):
-            if key.startswith('KOBRA_') and key != 'KOBRA_HOST_LVGL':
+            if key.startswith('KOBRA_') and key not in ('KOBRA_HOST_LVGL', 'KOBRA_HERO_CODEC_LIB'):
                 del os.environ[key]
         os.environ.update(KOBRA_LVGL_STOCK='1', KOBRA_HERO_TINT_WORKER='0', KOBRA_INSTANT_NAV='0',
                           KOBRA_CACHE=str(work / 'cache'), KOBRA_MOONRAKER='http://127.0.0.1:1',

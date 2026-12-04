@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="docs/media/renders/hero.jpg?raw=true"><img src="docs/media/renders/hero.jpg" alt="Photoreal render of the Kobra S1 used as the Home screen hero" width="440"></a>
+  <a href="docs/media/renders/front_right.png?raw=true"><img src="docs/media/renders/front_right.webp" alt="Photoreal render of the Kobra S1 used as the Home screen hero" width="440"></a>
 </p>
 
 <h1 align="center">Kobra S1 Touchscreen</h1>
@@ -46,7 +46,7 @@ printers, next to the stock Klipper/Moonraker stack. The stock firmware stays un
 <p align="center">
   <a href="docs/media/renders/turntable.webp?raw=true"><img src="docs/media/renders/turntable.webp" alt="Home hero turntable loop" width="430"></a>
   &nbsp;&nbsp;
-  <a href="docs/media/renders/ace.png?raw=true"><img src="docs/media/renders/ace.png" alt="ACE Pro render used on the Filament screen" width="368"></a>
+  <a href="docs/media/renders/ace.png?raw=true"><img src="docs/media/renders/ace.jpg" alt="ACE Pro render used on the Filament screen" width="368"></a>
 </p>
 
 Click any image to open its full-resolution file.
@@ -56,9 +56,9 @@ Click any image to open its full-resolution file.
 
 | | | |
 |---|---|---|
-| <a href="docs/media/renders/front_right.png?raw=true"><img src="docs/media/renders/front_right.png" alt="Front right, white filament" width="260"></a> | <a href="docs/media/renders/front_left.png?raw=true"><img src="docs/media/renders/front_left.png" alt="Front left" width="260"></a> | <a href="docs/media/renders/rear_right.png?raw=true"><img src="docs/media/renders/rear_right.png" alt="Rear right, filament hub" width="260"></a> |
+| <a href="docs/media/renders/front_right.png?raw=true"><img src="docs/media/renders/front_right.webp" alt="Front right, white filament" width="260"></a> | <a href="docs/media/renders/front_left.png?raw=true"><img src="docs/media/renders/front_left.webp" alt="Front left" width="260"></a> | <a href="docs/media/renders/rear_right.png?raw=true"><img src="docs/media/renders/rear_right.webp" alt="Rear right, filament hub" width="260"></a> |
 | Front right | Front left | Rear and filament hub |
-| <a href="docs/media/renders/front_right_light_off.png?raw=true"><img src="docs/media/renders/front_right_light_off.png" alt="Chamber lamp off" width="260"></a> | <a href="docs/media/renders/front_right_red.png?raw=true"><img src="docs/media/renders/front_right_red.png" alt="Red filament loaded" width="260"></a> | |
+| <a href="docs/media/renders/front_right_light_off.png?raw=true"><img src="docs/media/renders/front_right_light_off.webp" alt="Chamber lamp off" width="260"></a> | <a href="docs/media/renders/front_right_red.png?raw=true"><img src="docs/media/renders/front_right_red.webp" alt="Red filament loaded" width="260"></a> | |
 | Chamber light off | Red filament | |
 
 </details>
@@ -90,8 +90,8 @@ Click any image to open its full-resolution file.
 <summary>Status faces</summary>
 
 <p align="center">
-  <a href="docs/media/renders/status-faces-r41-states.png?raw=true"><img src="docs/media/renders/status-faces-r41-states.png" alt="Seven status faces on the printer display" width="760"></a><br>
-  <a href="docs/media/renders/status-faces-r42-progress.png?raw=true"><img src="docs/media/renders/status-faces-r42-progress.png" alt="Printing and Heating progress faces before and after" width="760"></a><br>
+  <a href="docs/media/renders/status-faces-r41-states.png?raw=true"><img src="docs/media/renders/status-faces-r41-states.webp" alt="Seven status faces on the printer display" width="760"></a><br>
+  <a href="docs/media/renders/status-faces-r42-progress.png?raw=true"><img src="docs/media/renders/status-faces-r42-progress.webp" alt="Printing and Heating progress faces before and after" width="760"></a><br>
 </p>
 
 </details>

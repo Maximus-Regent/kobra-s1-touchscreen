@@ -99,11 +99,20 @@ printer memory or scanout performance.
 
 ## Documentation media
 
-Run `python3 tools/publish-renders.py --masters /path/to/4k-stills` to publish native Cycles PNGs and the JPEG hero.
+Run `python3 tools/publish-renders.py --masters /path/to/4k-stills` to publish native Cycles PNGs and the README's
+native-size WebP and ACE JPEG previews.
 Supply `--hero-still` or `--ace` to use a separate master. The publisher requires Pillow and strips PNG metadata
 without changing the encoded pixels. For a loop, use `--turntable --masters /path/to/4k-frames` with 36 numbered
-`turntable-000.png` through `turntable-035.png` at 3840 × 2160. FFmpeg must provide `libwebp_anim`. Use
-`--ffmpeg` for an executable outside PATH.
+`turntable-000.png` through `turntable-035.png` at 3840 × 2160. The loop uses the WebP tools `cwebp` and
+`webpmux`. Use `--cwebp` and `--webpmux` for executables outside PATH.
+
+Refresh the README's 800×480 and exact 4× screen pairs in one command from the checkout you want to capture.
+Use the screenshot matrix prerequisites above, set `KOBRA_HOST_LVGL`, and build the host hero codec first.
+The Wi-Fi capture also needs `arm-linux-gnueabihf-gcc` and `qemu-arm` for the file-backed native boot player.
+
+```sh
+python3 -B tools/tests/publish-readme-screens.py
+```
 
 Run `python3 tools/image-privacy.py docs/media` to audit PNG, JPEG and WebP metadata. Add `--strip-png` to
 remove PNG text, EXIF and XMP chunks in place. The same audit runs in `scripts/verify.sh` using standard Python.

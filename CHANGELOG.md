@@ -46,6 +46,8 @@ Every PR updates the `Unreleased` section.
 
 ### Improved
 
+- Serve lighter 4K previews in the README with click-throughs to the lossless PNGs. Refresh the hero loop
+  and the screen captures, including the current paused-runout ETA.
 - Sharpen the orange ACE Pro badge on the Filament screen with taller, heavier lettering.
 - Name both slots in Filament swap actions, give material and color their own lines in the Start slot
   picker, and show the printer's known IP address when Files is empty.
