@@ -8,13 +8,15 @@ import sys
 def stage_app(work, base):
     """Link the app into a private directory, with main.py logging into it."""
     codec = os.environ.get('KOBRA_HERO_CODEC_LIB')
-    host_codec = (Path(codec).resolve() if codec
-                  else base.parent / 'native/hero_codec/build/libhero_codec.so')
+    host_codec = Path(codec) if codec else base.parent / 'native/hero_codec/build/libhero_codec.so'
+    if not host_codec.is_file():
+        raise FileNotFoundError(f'Host hero codec missing at {host_codec}. '
+                                'Run bash native/hero_codec/build.sh --host-only or set '
+                                'KOBRA_HERO_CODEC_LIB to a host build.')
+    # Keep the host library available even if the test resets KOBRA_* overrides.
+    (work / 'libhero_codec.so').symlink_to(host_codec.resolve())
     for item in base.iterdir():
-        if item.name == 'libhero_codec.so' and host_codec.is_file():
-            # Use the host library even in tests that subsequently reset KOBRA_* overrides.
-            (work / item.name).symlink_to(host_codec)
-        elif item.name != 'main.py':
+        if item.name not in ('libhero_codec.so', 'main.py'):
             (work / item.name).symlink_to(item)
     text = (base / 'main.py').read_text()
     (work / 'main.py').write_text(text.replace("'/tmp/kobra-ui.log'", repr(str(work / 'app.log'))))
