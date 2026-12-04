@@ -79,16 +79,17 @@ from ui_motion import (Motion, EasedValue, LinearFill, ScrollSurface, SurfaceMot
 import print_tune
 from print_tune import SPEED_PRESETS
 import ui_type
-from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_BODY, DARK_RIM, DIM, FW, FX, G, H,
+from ui_type import (ACT_H, ACT_Y, BAD, BAD_S, BG, BODY_Y, CIRCLE, CW, DARK_RIM, DIM, FW, FX, G, H,
                      HAIR, HEAT, HOTPATH_TUNING, IC, IC_L, IC_S, LIGHT, M, OK, ONPRI, ONPRI2, PAD, PRI, PRI_P,
                      QR_LIGHT, R_CARD, R_CTL, R_DLG, R_IN, RAIL_W, S, S2, S3, SEL_W, SILVER, T, TOP_H, TOP_Y,
                      TX, TX2, TX3, TX_DISABLED_SUB, TXOFF, W, WARN, WELL, X0,
                      GlyphWarmup, _fonts, accent, baseline, box, color_dist, color_name, fit_lines,
                      font, hero_readout, hsl, icon, image_dsc_from_bin, image_from_dsc, lh, lv_color, measure,
-                     mix, name_text, preview_placeholder, recolor, rgb, ring_of, scroll_clip,
+                     mix, name_text, preview_placeholder, recolor, ring_of, scroll_clip,
                      set_fill, startup_event,
                      status_lines, text, ty, wrap)
 from controls_layout import controls_tabs, move_status
+from spool_pixels import SPOOL_SIZES, colored_spool
 from touch_gesture import Contact
 from start_layout import CHOICE_PITCH, CHOICE_Y, PREVIEW_H, draw_pending_choices, draw_slot_colors, filename_scroll, start_title
 from file_title import directory_context, refresh_file_title
@@ -644,84 +645,25 @@ def button(p, x, y, w, h, label, kind='n', ic=None, sub=None, cb=None, on_hold=N
     return o
 
 
-SPOOL_SIZES = (28, 32, 40, 48, 56, 88)
-SPOOL_PLANES = 10
-
-
-@lru_cache(maxsize=1)
-def spool_masks():
-    from pathlib import Path
-
-    data = Path(HERE, 'assets/icons/spools.pack').read_bytes()
-    if len(data) != SPOOL_PLANES * sum(size * size for size in SPOOL_SIZES):
-        raise OSError('incompatible spool mask pack')
-    return data
-
-
-
-@lru_cache(maxsize=48)
-def colored_spool(size, color, surface):
-    """Precompose the shaded filament, fixed hub and edge into one opaque bitmap."""
-    start = sum(s * s * SPOOL_PLANES for s in SPOOL_SIZES if s < size)
-    n = size * size
-    blob = spool_masks()
-    shade, lift, coverage, _, dark_rim, highlight = (
-        blob[start + i * n:start + (i + 1) * n] for i in range(6))
-    details = blob[start + 6 * n:start + SPOOL_PLANES * n]
-    dark = hsl(color)[2] < .3
-    base = rgb(color)[::-1]
-    if dark:
-        base = tuple(max(c, floor) for c, floor in zip(base, rgb(DARK_BODY)[::-1]))
-    flange = rgb(DARK_RIM)[::-1]
-    shine = rgb(SILVER)[::-1]
-    background = rgb(surface)[::-1]
-    blank = bytes((*background, 255))
-    pixels = bytearray()
-    for i, (value, alpha) in enumerate(zip(shade, coverage)):
-        if not alpha:
-            pixels.extend(blank)
-            continue
-        r, g, b, a = details[4 * i:4 * i + 4]
-        if dark:
-            rim_alpha = min(dark_rim[i], alpha)
-            gloss = min(highlight[i], rim_alpha)
-            winding = lift[i] * 255
-        for c, f, hi, fixed, bg in zip(base, flange, shine, (b, g, r), background):
-            if dark:
-                tone = min(255, round(c + (winding + (f - c) * rim_alpha + (hi - f) * gloss) / alpha))
-            else:
-                tone = min(255, round(c * value * 255 / (200 * alpha)))
-            tone = (tone * (255 - a) + fixed * a + 127) // 255
-            pixels.append((tone * alpha + bg * (255 - alpha) + 127) // 255)
-        pixels.append(255)
-    buf = lv.ffi.new('uint8_t[]', bytes(pixels))
-    dsc = lv.ffi.new('lv_image_dsc_t *')
-    dsc.header.magic, dsc.header.cf = 0x19, 0x11
-    dsc.header.w, dsc.header.h, dsc.header.stride = size, size, size * 4
-    dsc.data_size, dsc.data = len(pixels), buf
-    return dsc, buf
-
-
-
 def spool(p, x, y, s, c, empty=False, surface=BG, pressed=None):
     if empty or c is None:
         return box(p, x, y, s, s, r=CIRCLE, border=TXOFF, bw=3)
     if s in SPOOL_SIZES:
+        if pressed is None and getattr(p, '_base_fill', (None,))[0] == surface:
+            pressed = PRESS_COLORS.get(p._pointer)
         try:
-            descriptor, pixels = colored_spool(s, c, surface)
+            rest, down = colored_spool(s, c, surface, pressed)
         except OSError:
             pass
         else:
-            im = image_from_dsc(p, x, y, descriptor)
-            rest = im._spool_pixels = descriptor, pixels
-            if pressed is None and getattr(p, '_base_fill', (None,))[0] == surface:
-                pressed = PRESS_COLORS.get(p._pointer)
-            if pressed is not None and pressed != surface:
+            im = image_from_dsc(p, x, y, rest[0])
+            im._spool_pixels = rest
+            if down is not None:
                 variants = getattr(p, '_pressed_spools', None)
                 if variants is None:
                     p._pressed_spools = variants = {}
                 key = im._pointer
-                variants[key] = im, rest, colored_spool(s, c, pressed)
+                variants[key] = im, rest, down
                 widget_event(im, lambda _: variants.pop(key, None), lv.EVENT_CODE.DELETE)
                 if p._pointer in PRESSED_FILLS:
                     set_spool_press(p, True)

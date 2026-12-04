@@ -157,8 +157,9 @@ even when the raw sample produces no wake.
 - The app sets `oom_score_adj=250` so the kernel reclaims it before print services.
 
 Asset caches use `MemoryBudget.register_cache(name, order=..., cost_kib=..., shed=...)`. The UI thread sheds
-in ascending order: surface copies (5), thumbnail previews (10), Files grid (11), glyphs (20), hero frames (30)
-and rail snapshots (40). Surface copies shed under memory pressure. Without pressure, LEAN sheds thumbnails
+in ascending order: surface copies (5), thumbnail previews (10), Files grid (11), spool images (12),
+glyphs (20), hero frames (30) and rail snapshots (40). Surface copies and spool images shed under memory
+pressure. Without pressure, LEAN sheds thumbnails
 on entry and after retiring views. It preserves the visible Files page.
 Names break ties. Keep footprint reads O(1) and preserve displayed objects in shed callbacks. The glyph cache
 reports zero KiB because TinyTTF does not expose its resident footprint, and requests trimming when it clears.

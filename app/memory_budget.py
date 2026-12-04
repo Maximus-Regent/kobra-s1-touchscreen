@@ -22,6 +22,7 @@ SAMPLE_INTERVAL = .5
 PAGE_KIB = os.sysconf('SC_PAGE_SIZE') // 1024
 SOFT_SHED, HARD_SHED, LEAN_SHED = 1, 2, 3
 SURFACE_SHED_ORDER, THUMBNAIL_SHED_ORDER, FILES_SHED_ORDER = 5, 10, 11
+SPOOL_SHED_ORDER = 12
 GLYPH_SHED_ORDER, HERO_SHED_ORDER, RAIL_SHED_ORDER = 20, 30, 40
 SHED_FAILURE_LIMIT = 3
 log = logging.getLogger('ui.memory')
@@ -54,6 +55,7 @@ def psi_avg10():
 def register_asset_caches(app, thumbnails, *, home, files):
     """Register the optional assets owned by the current app."""
     from files_motion import grid_cost_kib
+    import spool_pixels
 
     budget = app.memory_budget
 
@@ -82,6 +84,10 @@ def register_asset_caches(app, thumbnails, *, home, files):
         if budget.level and app.glyph_warmup.shed():
             app.heap_trim.request(after_shed=True)
 
+    def shed_spools(_level):
+        if budget.level:
+            spool_pixels.shed()
+
     def hero_cost():
         hero = getattr(app.screens.get(home), 'hero3d', None)
         return hero.frame_cache_bytes // 1024 if hero is not None else 0
@@ -97,6 +103,8 @@ def register_asset_caches(app, thumbnails, *, home, files):
                           cost_kib=lambda: thumbnails.bytes // 1024, shed=shed_previews)
     budget.register_cache('Files grid', order=FILES_SHED_ORDER,
                           cost_kib=lambda: app.files_thumbs.ready_kib + grid_cost_kib(app, files), shed=shed_files)
+    budget.register_cache('spool images', order=SPOOL_SHED_ORDER,
+                          cost_kib=lambda: (spool_pixels.cached_bytes() + 1023) // 1024, shed=shed_spools)
     # TinyTTF does not expose the current native glyph footprint.
     budget.register_cache('glyphs', order=GLYPH_SHED_ORDER, cost_kib=lambda: 0, shed=shed_glyphs)
     budget.register_cache('hero frames', order=HERO_SHED_ORDER, cost_kib=hero_cost, shed=shed_hero)
