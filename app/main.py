@@ -4656,7 +4656,12 @@ class App:
             def live(obj=obj, cur=cur, stl=stl, tg=tg, ck=ck, tk=tk, sk=sk, sample=sample):
                 if self.ctl_tab != 'heat':
                     return
+                requested = obj in self.targets
                 t, tt = self.heater(obj)
+                if requested and obj not in self.targets:
+                    # Queue a structural refresh even when telemetry has not changed.
+                    self.current.last_parts = None
+                    self.ui_wake.notify()
                 self.set_formatted(ck, cur, round(t), '%d°')
                 if tt:
                     self.set_formatted(tk, tg, int(tt), '%d°')
@@ -4685,10 +4690,10 @@ class App:
             self.current.rail_labels.append(live)
 
         box(parent, 0, 164, w, HAIR, bg=S2)
-        def draw_stepper(parent, obj, cmd, delta, cap, pending):
+        def draw_stepper(parent, obj, cmd, delta, cap, pending, disabled):
             label = '…' if pending else '−' if delta < 0 else '+'
-            button(parent, 0, 0, 72, 72, label,
-                   cb=lambda: self.bump(obj, cmd, delta, cap), t='headline')
+            button(parent, 0, 0, 72, 72, label, 'dim' if disabled else 'n',
+                   cb=None if disabled else lambda: self.bump(obj, cmd, delta, cap), t='headline')
 
         def refresh():
             printing = self.printing()
@@ -4700,7 +4705,9 @@ class App:
             for region, obj, cmd, delta, cap in steppers:
                 step = self.temperature_steps.get((obj, delta))
                 pending = step is not None and not step.finished
-                changed = region.update(pending, draw_stepper, obj, cmd, delta, cap, pending) or changed
+                disabled = delta < 0 and self.requested_target(obj, self.heater(obj)[1]) <= 0
+                changed = region.update((pending, disabled), draw_stepper, obj, cmd, delta, cap,
+                                        pending, disabled) or changed
             for region, obj, pre, cmd in presets:
                 latest = self.moon.command(('temperature', obj))
                 pending = tuple(latest is not None and latest.value == v for _, v in pre)
@@ -4742,27 +4749,24 @@ class App:
 
     def controls_move(self, parent, w, printing, busy, homed, motors, jogs):
         jogs.clear()
-        if busy and not printing:
-            text(parent, 'Homing…', 0, 28, 'title')
-            text(parent, 'Wait for homing to finish before moving the printer.', 0, 60, 'caption', TX2, width=w)
-            return
+        locked = printing or busy
         bw = (w - 16) // 3
-        home = button(parent, 0, 4, bw, 72, 'Home all', 'dim' if printing else 'n' if homed else 'pri',
-                      IC['home'], sub='X Y Z', cb=None if printing else lambda: self.move_command(
+        home = button(parent, 0, 4, bw, 72, 'Home all', 'dim' if locked else 'n' if homed else 'pri',
+                      IC['home'], sub='X Y Z', cb=None if locked else lambda: self.move_command(
                           script='G28', timeout=180, long=True, tag='move', what='Homing', done='Homed'))
-        hint = outline_flash(home) if not printing and homed != 'xyz' else None
-        motors = not printing and motors
+        hint = outline_flash(home) if not locked and homed != 'xyz' else None
+        motors = not locked and motors
         button(parent, bw + 8, 4, bw, 72, 'Disabling…' if motors else 'Motors off',
-               'dim' if printing else 'busy' if motors else 'n', IC['power'],
-               cb=None if printing else lambda: self.move_command(
+               'dim' if locked else 'busy' if motors else 'n', IC['power'],
+               cb=None if locked else lambda: self.move_command(
                    key='motors_off', script='M84', what='Motors off', done='Motors off'))
-        move_status(parent, 2 * (bw + 8) + 6, bw, printing, homed)
+        move_status(parent, 2 * (bw + 8) + 6, bw, printing, busy, homed)
 
         def jog(ax, s, feed, key):
             self.move_command(ax, key=key, scripts=['G91', 'G1 %s%d F%d' % (ax, s, feed)],
                               after=['G90'], tag='jog', what='Move')
 
-        move_jog_rows(parent, w, printing, homed, hint, self.moon, self.show_jog_busy, jog, jogs, button, tap)
+        move_jog_rows(parent, w, locked, homed, hint, self.moon, self.show_jog_busy, jog, jogs, button, tap)
 
     def move_command(self, axis=None, **command):
         homing = self.moon.busy.get('move')
