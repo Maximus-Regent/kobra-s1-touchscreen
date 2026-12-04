@@ -703,21 +703,35 @@ class Renderer:
             if supports_retry:
                 listing = moon.refresh_files
 
+                class RetryFinished(Exception):
+                    pass
+
                 def refresh(**kwargs):
                     listing(**kwargs)
-                    finished.set()
+                    # The production loop runs for the life of the app. This fixture
+                    # owns one dispatch and stops before the loop can poll again.
+                    raise RetryFinished
 
-                # Start the real worker only after the host captures the pre-dispatch state.
-                with moon._refresh:
-                    moon._refresh_work.clear()
-                self.tap(452, 384)
-                moon.retry_files()
-                assert moon._refresh_work == {'files_retry'}
-                hold_retry = True
-                start = len(self.catalogue_trace)
-                with patch.object(moon, 'refresh_files', refresh):
+                def run_retry():
+                    try:
+                        self.moon.Moon._refresh_loop(moon)
+                    except RetryFinished:
+                        finished.set()
+
+                # Isolate the dispatch from work queued by the surrounding cases.
+                with (patch.object(moon, '_background', Event()),
+                      patch.object(moon, '_refresh_work', set()),
+                      patch.object(moon, '_file_events', []),
+                      patch.object(moon, '_light_check', None),
+                      patch.object(moon, 'refresh_files', refresh)):
+                    self.tap(452, 384)
+                    moon.retry_files()
+                    assert moon._refresh_work == {'files_retry'}
+                    hold_retry = True
+                    start = len(self.catalogue_trace)
+                    worker = Thread(target=run_retry, daemon=True)
                     moon._background.set()
-                    Thread(target=self.moon.Moon._refresh_loop, args=(moon,), daemon=True).start()
+                    worker.start()
                     try:
                         assert started.wait(5), 'Retry never reached the file-list request'
                         moon.retry_files()
@@ -725,7 +739,9 @@ class Renderer:
                         self.shot('files-catalogue-retrying', 'files', labels=('Loading files',))
                     finally:
                         release.set()
-                    assert finished.wait(5), 'Retry worker did not publish its result'
+                        worker.join(timeout=5)
+                        assert not worker.is_alive(), 'Retry worker did not stop'
+                    assert finished.is_set(), 'Retry worker did not publish its result'
                 assert self.catalogue_trace[start:] == ['Files GET /server/files/list?root=gcodes']
             else:
                 self.shot('files-catalogue-retrying', 'files', labels=expected_failure)
