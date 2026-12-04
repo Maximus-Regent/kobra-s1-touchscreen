@@ -186,6 +186,7 @@ fi
 mkdir "$incoming/90-kobra-ui"
 cd "$incoming/90-kobra-ui"
 tar -xf "$incoming/kobra-ui-first-install.tar"
+# The archive sidecar covers bundled bytecode. This manifest covers tracked app files.
 sha256sum -c SHA256SUMS >/dev/null || { echo "App checksum failed. Upload a verified archive." >&2; exit 1; }
 python -I -B reboot_guard.py panel-check
 chmod 755 ./*.sh boot-player hero_tint_worker

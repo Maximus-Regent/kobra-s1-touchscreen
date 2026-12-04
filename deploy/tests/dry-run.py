@@ -261,6 +261,17 @@ def verify_live(live, expected):
     assert not (live / '.disabled').exists()
 
 
+def verify_bytecode(root):
+    for source in root.rglob('*.py'):
+        pyc = source.parent / '__pycache__' / f'{source.stem}.cpython-311.pyc'
+        with pyc.open('rb') as stream:
+            header = stream.read(16)
+        assert header[:8] == b'\xa7\r\r\n\0\0\0\0', pyc
+        attrs = source.stat()
+        assert int.from_bytes(header[8:12], 'little') == int(attrs.st_mtime), source
+        assert int.from_bytes(header[12:16], 'little') == attrs.st_size, source
+
+
 def rehearsal(parent):
     src = parent / 'new-src'
     make_new(src)
@@ -273,12 +284,7 @@ def rehearsal(parent):
     assert all(not (dest / name).exists() for name in ('tests', 'fixtures', 'check-fail.py',
                                                        'pack_turntable.py', 'artifacts/tuned'))
     assert (dest / 'hero_tint_worker').stat().st_mode & 0o111 == 0o111
-    for source in dest.rglob('*.py'):
-        pyc, = source.parent.glob(f'__pycache__/{source.stem}.cpython-311.pyc')
-        data = pyc.read_bytes()
-        assert data[:4] == b'\xa7\r\r\n'
-        assert int.from_bytes(data[4:8], 'little') == 0
-        assert int.from_bytes(data[8:12], 'little') == int(source.stat().st_mtime)
+    verify_bytecode(dest)
     print('PASS package manifest, modes, exclusions and 3.11 bytecode', flush=True)
 
     for name in ('fx_snapshot.so', 'libinstant_fx.so'):
@@ -335,6 +341,7 @@ def rehearsal(parent):
         installed = call('deploy.sh', package, env=env)
         assert 'Healthy main.py' in installed.stdout
         verify_live(live, expected_new)
+        verify_bytecode(live)
         backups = live.parent.parent / '.kobra-ui-backups'
         backup, = backups.glob('good-*')
         manifest = json.loads((backup / 'manifest.json').read_text())

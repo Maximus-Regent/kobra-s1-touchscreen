@@ -4,6 +4,9 @@ import os
 import time
 
 
+RAIL_MAX_SLOTS = 17  # Matches the native transition state.
+
+
 def ease_out(t):
     return 1 - (1 - t) ** 3
 

@@ -2,12 +2,13 @@
 from collections import deque
 from dataclasses import dataclass
 from errno import ENOMEM
+from functools import cached_property, lru_cache
 import json
 import logging
 import math
 import os
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 import time
 from weakref import finalize
 import zlib
@@ -19,12 +20,6 @@ from hero_layout import BOOT_FRAME_PERIOD, HOME_HERO_RECT
 from filament_color import dark_tube
 from turntable import FrameQueue, pack_geometry
 from ui_motion import FRAME_MS, FLICK, FLICK_SAMPLE_MS, FLICK_STALE_MS, SETTLE, ease_in_out
-
-try:
-    from hero_tint import (asset_key, available_kib, MIN_AVAILABLE_KIB, RUN_MIN_AVAILABLE_KIB,
-                           worker_command, worker_plan)
-except ImportError:  # An installation with only the turntable can still draw live filament.
-    asset_key = None
 
 log = logging.getLogger(__name__)
 NATIVE_TINT = Path(__file__).with_name('hero_tint_worker')
@@ -78,14 +73,11 @@ class _Assets:
         self.size = self.width * self.height * 4
         self.frame_cf = lv.COLOR_FORMAT.XRGB8888
         self.has_layers = [False] * len(LAYERS)
-        self.encoded_size = 0
-        self.frames = []
-        self.checksums = []
+        self.tint_result = None
         screen = manifest.get('display')
         has_screen = (isinstance(screen, dict) and screen.get('texture') == DISPLAY_TEXTURE
                       and screen.get('blend') == 'additive' and screen.get('uv_bits') == 8)
-        self.display_layers = [] if has_screen else None
-        self.display_pixels = 0
+        self.has_display = has_screen
         display_limit = max(128 * 128, self.width * self.height // 8)
         stats = {}
         packed = 'pack_id' in manifest
@@ -119,21 +111,25 @@ class _Assets:
                 if size > expected + 4096:
                     raise ValueError('oversized display payload')
                 compressed = path.endswith(('.z', '.zlib')) or size != expected
-                if compressed:
-                    self.encoded_size = max(self.encoded_size, size)
                 files.append((path, size, compressed))
-            self.display_pixels = max(self.display_pixels, w * h)
             return rect, files
 
         rows = sorted(manifest['frames'], key=lambda row: row['index'])
         if [row['index'] for row in rows] != list(range(self.count)):
             raise ValueError('frame indices must be contiguous')
+        if any('spool_masks' in row or 'empty_patches' in row for row in rows):
+            raise ValueError('Home requires the printer-only asset pack')
         for row in rows:
-            if 'spool_masks' in row or 'empty_patches' in row:
-                raise ValueError('Home requires the printer-only asset pack')
+            for layers in row.get('filament', {}).values():
+                for i, layer in enumerate(LAYERS):
+                    self.has_layers[i] |= layers.get(layer) is not None
+
+        @lru_cache(maxsize=None)
+        def frame(n):
+            row = rows[n]
             base = []
             filament = []
-            n = row['index']
+            encoded_size = 0
             for variant in ('light_off', 'light_on'):
                 path, size = file(row.get(variant, f'{variant}/f{n:03d}.{self.codec}'),
                                   row.get('bytes', {}).get(variant),
@@ -141,7 +137,7 @@ class _Assets:
                 if self.compressed:
                     if size > hero_codec.encoded_limit(self.size, self.codec):
                         raise ValueError(f'oversized compressed frame {path}')
-                    self.encoded_size = max(self.encoded_size, size)
+                    encoded_size = max(encoded_size, size)
                 base.append((path, size))
                 refs = row.get('filament', {}).get(variant, {})
                 layers = []
@@ -156,24 +152,74 @@ class _Assets:
                     path, size = file(rect['file'], rect.get('bytes'))
                     if size > w * h * (1 if layer == 'mask' else 4) + 4096:
                         raise ValueError(f'oversized compressed filament {layer} {path}')
-                    self.encoded_size = max(self.encoded_size, size)
-                    self.has_layers[i] = True
+                    encoded_size = max(encoded_size, size)
                     layers.append((path, x, y, w, h, size))
                 filament.append(layers)
-            self.frames.append((base, filament))
-            self.checksums.append(tuple(hero_codec.frame_crc(row, variant, self.codec)
-                                        for variant in ('light_off', 'light_on')))
+            checksums = tuple(hero_codec.frame_crc(row, variant, self.codec)
+                              for variant in ('light_off', 'light_on'))
+            entries = [None, None]
             if has_screen:
                 entries = []
                 for variant in ('light_off', 'light_on'):
                     try:
                         entry = (row.get('display') or {}).get(variant)
-                        entries.append(display_layer(entry) if entry else None)
+                        layer = display_layer(entry) if entry else None
+                        if layer is not None:
+                            for _, size, compressed in layer[1]:
+                                if compressed:
+                                    encoded_size = max(encoded_size, size)
+                        entries.append(layer)
                     except (OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
                         log.warning('Home display frame %d %s unavailable: %s', n, variant, exc)
                         entries.append(None)
-                self.display_layers.append(entries)
-        self.identity = asset_key(manifest, stats) if asset_key is not None else None
+            return base, filament, checksums, entries, encoded_size
+
+        self.frame = frame
+        frame(0)
+
+        def prepare_tint():
+            # Finish validating the pack away from the renderer. The receipt and
+            # an early scrub can still load any individual frame immediately.
+            try:
+                os.setpriority(os.PRIO_PROCESS, 0, 19)
+            except OSError:
+                pass
+            try:
+                import hero_tint
+                import rich_tints
+                import subprocess  # Warm the optional tint-worker launch.
+                frames = tuple(frame(n) for n in range(self.count))
+                identity = hero_tint.asset_key(manifest, stats.copy())
+            except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, MemoryError) as exc:
+                log.warning('Home tint unavailable: %s', exc)
+                result = None, None
+            else:
+                # Drop the raw JSON and parsing state after all rows are available.
+                self.frame = frames.__getitem__
+                result = hero_tint, identity
+            self.prepare_tint = None
+            self.tint_result = result
+
+        self.prepare_tint = prepare_tint
+
+    @property
+    def identity(self):
+        result = self.tint_result
+        return result[1] if result is not None else None
+
+    @property
+    def tint(self):
+        result = self.tint_result
+        return result[0] if result is not None else None
+
+    @cached_property
+    def frames(self):
+        return [self.frame(n)[:2] for n in range(self.count)]
+
+    @cached_property
+    def display_layers(self):
+        if self.has_display:
+            return [self.frame(n)[3] for n in range(self.count)]
 
 
 def _read_into(path, view, size):
@@ -357,10 +403,11 @@ class _FrameReader:
     def boot_base(self, index):
         a = self.assets
         base = _Pixels(a.size)
-        (path, size) = a.frames[index][0][False]
+        bases, _, checksums, _, _ = a.frame(index)
+        path, size = bases[False]
         inflater = _Inflater(size) if a.compressed else None
         if a.codec == 'lz4':
-            inflater.load_lz4(path, base, size, a.checksums[index][False])
+            inflater.load_lz4(path, base, size, checksums[False])
         else:
             base.load(path, size, inflater)
         return base
@@ -371,26 +418,27 @@ class _FrameReader:
         if not self.can_cache():
             epoch = None
         try:
-            if self.inflater is None:
-                baked_size = (hero_codec.encoded_limit(a.size, a.codec) + (4 if a.codec == "lz4" else 0)
-                              if a.identity and a.compressed else 0)
-                capacity = max(a.encoded_size, baked_size)
-                self.inflater = _Inflater(capacity) if capacity else None
-            return self._read(key, a, self.inflater, epoch)
+            record = a.frame(key[0])
+            baked_size = (hero_codec.encoded_limit(a.size, a.codec) + (4 if a.codec == 'lz4' else 0)
+                          if key[3] is not None else 0)
+            capacity = max(record[-1], baked_size)
+            if capacity and (self.inflater is None or len(self.inflater.encoded) < capacity):
+                self.inflater = _Inflater(capacity)
+            return self._read(key, a, self.inflater, epoch, record)
         except (MemoryError, OSError) as exc:
             if isinstance(exc, MemoryError) or exc.errno == ENOMEM:
                 self.inflater = None
                 self.storage.shed()
                 raise MemoryError('hero pixel allocation failed') from None
             return _Frame(key, error=exc.with_traceback(None))
-        except (ValueError, zlib.error) as exc:
+        except (ValueError, TypeError, KeyError, AttributeError, zlib.error) as exc:
             # Do not retain pixel allocations through an exception traceback.
             return _Frame(key, error=exc.with_traceback(None))
 
-    def _read(self, key, a, inflater, epoch):
+    def _read(self, key, a, inflater, epoch, record):
         index, light, color, cache = key
         base = self.storage.borrow(a.size, epoch)
-        bases, filament = a.frames[index]
+        bases, filament, checksums, display_layers, _ = record
         baked = False
         if cache is not None:
             path = cache / ('light_on' if light else 'light_off') / f'f{index:03d}.{a.codec}'
@@ -409,7 +457,7 @@ class _FrameReader:
         if not baked:
             path, size = bases[light]
             if a.codec == 'lz4':
-                inflater.load_lz4(path, base, size, a.checksums[index][light])
+                inflater.load_lz4(path, base, size, checksums[light])
             else:
                 base.load(path, size, inflater if a.compressed else None)
             patch, mask = filament[light]
@@ -430,7 +478,7 @@ class _FrameReader:
                 layers.append((i, (x, y, w, h), pixels))
                 used += w * h * 4
         display = None
-        if a.display_layers and (entry := a.display_layers[index][light]) is not None:
+        if (entry := display_layers[light]) is not None:
             rect, files = entry
             count = rect[2] * rect[3]
             try:
@@ -462,10 +510,11 @@ class Hero3D:
         self.is_printing = is_printing or (lambda: not self.can_animate())
         self.cache_dir = Path(cache_dir or (Path(os.environ.get('KOBRA_CACHE') or Path(app_dir) / 'cache') / 'hero'))
         self.cache_worker = None
+        self.tint_preparing = False
         self.worker_sig = None
         self.worker_stopping = False
         self.worker_retry = 0.0
-        self.cache_sig = None
+        self.cache_sig = self.cache_identity = None
         self.cache_path = None
         self.from_cache = False
         self.image = None
@@ -535,7 +584,7 @@ class Hero3D:
             self._present()
 
     def _set_color(self, color):
-        if color == self.color:
+        if not self.ok or (color == self.color and self.cache_identity == self.assets.identity):
             return False
         self.color = color
         dark = dark_tube(color)
@@ -545,7 +594,10 @@ class Hero3D:
 
     def _locate_cache(self):
         self.cache_path = None
-        if not self.ok or not self.cache_sig or not self.assets.identity or not self.assets.compressed:
+        if not self.ok:
+            return
+        self.cache_identity = self.assets.identity
+        if not self.cache_sig or not self.cache_identity or not self.assets.compressed:
             return
         from rich_tints import rich_source
 
@@ -569,6 +621,8 @@ class Hero3D:
             except ProcessLookupError:
                 pass
         if reap and worker is not None:
+            import subprocess
+
             # Teardown: poll_tint() won't run again, so collect the exit status here.
             try:
                 worker.wait(timeout=.2)
@@ -592,8 +646,11 @@ class Hero3D:
                 self.cache_worker = None
             return
         self.set_color(color)
+        if not self.pressed and not self.motion and not self.intro_pending:
+            self.prepare_tint()
         if not self.assets.identity or not self.assets.compressed:
             return
+        tint = self.assets.tint
         if self.cache_path is None:
             self._locate_cache()
         complete = self.cache_path is not None and (self.cache_path / 'complete').is_file()
@@ -604,7 +661,7 @@ class Hero3D:
         if self.cache_worker is not None:
             status = self.cache_worker.poll()
             if status is None:
-                if not self._tint_memory(RUN_MIN_AVAILABLE_KIB):
+                if not self._tint_memory(tint.RUN_MIN_AVAILABLE_KIB):
                     self.worker_retry = time.monotonic() + 30
                     self._stop_worker()
                 elif not can_work or self.worker_sig != self.cache_sig:
@@ -616,7 +673,7 @@ class Hero3D:
                 self.worker_retry = time.monotonic() + 10
         if not can_work or complete or time.monotonic() < self.worker_retry or not os.access(NATIVE_TINT, os.X_OK):
             return
-        if not self._tint_memory(MIN_AVAILABLE_KIB):
+        if not self._tint_memory(tint.MIN_AVAILABLE_KIB):
             return
         import subprocess
         from tempfile import TemporaryFile
@@ -629,11 +686,11 @@ class Hero3D:
                 self.worker_retry = time.monotonic() + 30
                 return
             with TemporaryFile() as plan:
-                worker_plan(self.assets, plan)
-                if not self._tint_memory(MIN_AVAILABLE_KIB):
+                tint.worker_plan(self.assets, plan)
+                if not self._tint_memory(tint.MIN_AVAILABLE_KIB):
                     return
                 self.cache_worker = subprocess.Popen(
-                    worker_command(NATIVE_TINT, self.assets, self.cache_dir, self.cache_sig, os.getpid()),
+                    tint.worker_command(NATIVE_TINT, self.assets, self.cache_dir, self.cache_sig, os.getpid()),
                     stdin=plan, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
             self.worker_sig = self.cache_sig
@@ -642,12 +699,21 @@ class Hero3D:
             log.warning('Could not start hero tint worker: %s', exc)
             self.worker_retry = time.monotonic() + 10
 
-    @staticmethod
-    def _tint_memory(threshold):
+    def _tint_memory(self, threshold):
         try:
-            return available_kib() >= threshold
+            return self.assets.tint.available_kib() >= threshold
         except OSError:
             return False
+
+    def prepare_tint(self):
+        if self.ok and self.assets.compressed and not self.tint_preparing:
+            self.tint_preparing = True
+            try:
+                Thread(target=self.assets.prepare_tint, name='hero-assets', daemon=True).start()
+            except RuntimeError:
+                self.assets.prepare_tint = None
+                self.assets.tint_result = None, None
+                log.exception('Could not prepare Home tint')
 
     def adopt_boot_frame(self, receipt):
         """Keep the outgoing light-off frame verbatim until BootReveal releases it."""
@@ -666,7 +732,7 @@ class Hero3D:
                 base = shown.base
             else:
                 base = _FrameReader(assets).boot_base(index)
-        except (*FRAME_ERRORS, MemoryError):
+        except (*FRAME_ERRORS, TypeError, KeyError, AttributeError, MemoryError):
             return False
         if hashlib.sha256(base.view).hexdigest() != receipt.digest:
             return False
@@ -865,16 +931,15 @@ class Hero3D:
             self.on_display_visibility(self.shows_display_status)
 
     def _prepare_display(self):
-        if self.display_status is None or not self.assets.display_pixels or self._display_unavailable:
+        if self.display_status is None or not self.assets.has_display or self._display_unavailable:
             return
         try:
             if self._display_buffers is None:
                 from hero_display import FaceTexture
 
                 library = os.environ.get('KOBRA_HERO_DISPLAY_LIB') or Path(__file__).with_name('libhero_display.so')
-                pixels = _Pixels(self.assets.display_pixels * 4)
                 face = FaceTexture(native=library)
-                self._display_buffers = face, _ImageSource(lv.COLOR_FORMAT.ARGB8888), pixels
+                self._display_buffers = face, _ImageSource(lv.COLOR_FORMAT.ARGB8888), None
             self._display_buffers[0].prepare(self.display_status)
         except (ImportError, OSError, ValueError, TypeError, KeyError, zlib.error, AttributeError) as exc:
             log.warning('Home display unavailable: %s', exc)
@@ -893,6 +958,9 @@ class Hero3D:
             return
         face, source, tile = self._display_buffers
         (x, y, w, h), gain, uv = layer
+        if tile is None or len(tile.data) < w * h * 4:
+            tile = _Pixels(w * h * 4)
+            self._display_buffers = face, source, tile
         face.gather(tile.data, gain.data, uv.data, w * h)
         child = self._display_image
         if child is None:
@@ -1039,7 +1107,7 @@ class Hero3D:
         self.bank, self.frame, self.variant = bank, frame, light
         self.from_cache = decoded.baked
         self.shown = decoded
-        if a.display_layers is not None:
+        if a.has_display:
             self._display_key = None
             self._present_display()
         self.display.get_refr_timer().ready()

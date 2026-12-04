@@ -1,15 +1,14 @@
 """Produce native-cadence navigation frames for the KMS page-flip loop."""
 from pathlib import Path
 
-from ui_motion import ease_out
+from ui_motion import RAIL_MAX_SLOTS, ease_out
 
 
 WIDTH, HEIGHT, CONTENT_WIDTH = 800, 480, 696
 STRIDE = WIDTH * 4
 PERIOD_NS = 13_120_000
 # Leave a vblank for repairing the destination before a rail slide.
-MAX_SLOTS = 17  # Matches the native transition state.
-STEPS = {'slide': 7, 'fade': 17}
+STEPS = {'slide': 7, 'fade': RAIL_MAX_SLOTS}
 
 
 class Neon:

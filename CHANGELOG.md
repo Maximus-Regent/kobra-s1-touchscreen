@@ -28,6 +28,8 @@ Every PR updates the `Unreleased` section.
 - Reverse #42’s glyph reset on entering Print. Keep warmed glyphs across Print and LEAN to improve
   first paint, and clear them under memory pressure. Host testing measured about 170 KiB more live
   LVGL allocations at Print, with settled Print RSS within run-to-run noise.
+- Ship CPython 3.11 import caches in the first-install release archive and prepare later Home hero frames
+  after first paint. Start Moonraker's background workers without waiting for each thread on the UI.
 - Decode the latest Home hero pose on the render tick during a drag and rotate and copy partial KMS
   damage in native code to reduce touch-to-screen delay.
 - Bake boot status icons from the touchscreen's shipped icon pack and a fixed loader mask. Rebuild the SSID

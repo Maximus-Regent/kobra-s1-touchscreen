@@ -79,6 +79,12 @@ If SSH is unreachable, wait until the printer is idle and boot with an empty `.d
 
 ## Package and backup details
 
+Release first-install and update archives contain timestamp caches for CPython 3.11,
+including the source files and their original archived timestamps. The updater
+preserves those timestamps through extraction and the directory swap. Rollback
+copies the saved tree with its timestamps intact. The supervisor's direct
+`python main.py` launch compiles the entry script and uses the caches for imports.
+
 Build from the integrated app with the ARM transition library, tint worker and PID-tagged touch-grab marker. The app root must hold the [pinned ARM `fx_snapshot.so`](../native/fx_snapshot/README.md). The packager rejects a missing file or any SHA-256 other than `b0cab191175b3bdb39dfaafbcb27fb680cf95830a22f84d0b856883d3922a76d`. Stock LVGL relies on this companion for snapshot capture. The legacy `libinstant_fx.so` composer remains optional and is checksummed when bundled. Use CPython 3.11 with SSL and CFFI.
 
 ~~~sh

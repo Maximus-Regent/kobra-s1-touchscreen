@@ -495,10 +495,19 @@ class Moon:
         if self._background.is_set():
             return
         self._background.set()
-        threading.Thread(target=self._refresh_loop, daemon=True).start()
-        threading.Thread(target=self._meta_loop, daemon=True).start()
-        for jobs in (self._jobs, self._urgent, self._long):
-            threading.Thread(target=self._job_loop, args=(jobs,), daemon=True).start()
+        threading.Thread(target=self._start_workers, name='moon-refresh', daemon=True).start()
+
+    def _start_workers(self):
+        # Thread.start waits for each worker to enter Python. Keep the fan-out
+        # off the UI thread so the first scanout can go straight into dispatch.
+        workers = ((self._meta_loop, ()), *((self._job_loop, (jobs,))
+                                            for jobs in (self._jobs, self._urgent, self._long)))
+        for target, args in workers:
+            try:
+                threading.Thread(target=target, args=args, daemon=True).start()
+            except RuntimeError:
+                log.exception('Could not start Moonraker worker %s', target.__name__)
+        self._refresh_loop()
 
     def retry_connection(self):
         self._retry_subscription.set()
